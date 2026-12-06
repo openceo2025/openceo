@@ -16,6 +16,18 @@ import { COORDINATION_TOOLS, CoordinationDesk } from "./coordination.ts";
 import { expiredWaitNotes, waitStaleness } from "./wait-notes.ts";
 import { mkdir, stat } from "node:fs/promises";
 import { teamColour } from "./team-colours.ts";
+import {
+  checkpoint,
+  handoffNotice,
+  isHandoff,
+  wipMessage,
+  withOneResume,
+  writtenPaths,
+  type Candidate,
+  type Checkpoint,
+  type Handoff,
+  type WorktreePort,
+} from "./handoff.ts";
 import type {
   OwnerWords,
   PublicationReviews,
@@ -367,6 +379,12 @@ export interface ServiceOptions {
    * the child's room and most tests: hiring from them is then refused.
    */
   readonly localModels?: LocalModelsPort | null;
+  /**
+   * Git on this PC, to keep what a run left in the employee's own worktree
+   * (ADR 0153). Absent in most tests and the child's room: nothing is
+   * committed then.
+   */
+  readonly worktrees?: WorktreePort | null;
 }
 
 /** What the service needs to show an employee's screen (ADR 0095). */
@@ -521,6 +539,11 @@ export class CompanyService {
   private readonly runTokens = new Map<string, string>();
   private readonly previews: PreviewPort | null;
   private readonly localModels: LocalModelsPort | null;
+  private readonly worktrees: WorktreePort | null;
+  /** The files each running turn wrote, by turn id (ADR 0153). */
+  private readonly written = new Map<string, Set<string>>();
+  /** A running reply being saved, by turn id, for its end to wait for. */
+  private readonly replySaves = new Map<string, Promise<void>>();
   /** Work an employee gave themselves, to start when their talk ends. */
   private readonly selfWork = new Map<
     string,
@@ -633,6 +656,7 @@ export class CompanyService {
     this.child = options.child === true;
     this.previews = options.previews ?? null;
     this.localModels = options.localModels ?? null;
+    this.worktrees = options.child ? null : (options.worktrees ?? null);
     if (this.publisher && options.colleagueServer) {
       const poll = () => {
         void this.pollPublisher().catch(() => undefined);
@@ -656,6 +680,8 @@ export class CompanyService {
         void this.runDueSchedules()
           .catch(() => 0)
           .then(() => this.deliverWaiting())
+          .catch(() => undefined)
+          .then(() => this.runRoutines())
           .catch(() => undefined);
       }, SCHEDULE_CHECK_MS);
       (clock as { unref?: () => void }).unref?.();
@@ -3147,6 +3173,12 @@ export class CompanyService {
       ) {
         ended = event["status"];
       }
+      // Which files the run wrote, to keep them if it stops (ADR 0153).
+      for (const path of writtenPaths(event)) {
+        const paths = this.written.get(turn.id) ?? new Set<string>();
+        paths.add(path);
+        this.written.set(turn.id, paths);
+      }
       const model = modelOf(event);
       if (model) {
         this.runModels.set(turn.id, model);
@@ -3166,18 +3198,33 @@ export class CompanyService {
       ) {
         reply += event["delta"];
         const now = Date.now();
-        if (now - lastSaved > 400) {
+        // Once the owner stops it, the stopped record is the last word: a
+        // late reply must not write the running turn back over it (ADR 0114).
+        const ending =
+          this.stopping.has(turn.id) || this.stopEnded.has(turn.id);
+        if (!ending && now - lastSaved > 400) {
           lastSaved = now;
-          await this.store.saveTurn({
-            ...turn,
-            ...((await this.store.turn(turn.id)) ?? turn),
-            // The block at the end is never for the owner's window (ADR 0129).
-            reply: this.child ? reply : withoutStateBlock(reply),
-            approvals:
-              (await this.store.turn(turn.id))?.approvals ??
-              turn.approvals ??
-              [],
-          });
+          // Kept so the turn's end waits for it rather than being written
+          // over by it (ADR 0114).
+          const save = (async () => {
+            await this.store.saveTurn({
+              ...turn,
+              ...((await this.store.turn(turn.id)) ?? turn),
+              // The block at the end is never for the owner's window (ADR 0129).
+              reply: this.child ? reply : withoutStateBlock(reply),
+              approvals:
+                (await this.store.turn(turn.id))?.approvals ??
+                turn.approvals ??
+                [],
+            });
+          })();
+          this.replySaves.set(turn.id, save);
+          try {
+            await save;
+          } finally {
+            if (this.replySaves.get(turn.id) === save)
+              this.replySaves.delete(turn.id);
+          }
         }
         return;
       }
@@ -3403,6 +3450,21 @@ export class CompanyService {
       error: description?.error ?? "",
       ok: completed && text !== "",
     });
+    // What the run left in the employee's own worktree is kept as wip,
+    // however it ended (ADR 0153).
+    const saved = await this.keepWhatWasLeft(
+      profile,
+      turn,
+      stopped
+        ? "社長が止めました"
+        : parked
+          ? "再起動のために区切りました"
+          : outOfPlan
+            ? "利用枠で止まりました"
+            : completed
+              ? "回の終わり"
+              : "失敗で止まりました",
+    );
     if (completed && text && !stopped && !parked) {
       await this.store.remember(profile.id, { kind: "self", text });
       await this.store.appendLog({
@@ -3464,11 +3526,242 @@ export class CompanyService {
           ? ""
           : "返事が空でした。"
         : resume
-          ? `利用枠の上限に達しました。${this.whenText(resume)}ごろ、自動で続きを始めます（社長がすることはありません）。`
+          ? // No time here: the resume's time moves with the plan's, and the
+            // office and the reports show it as it is (ADR 0153).
+            `利用枠の上限に達しました。利用枠が戻ったら、自動で続きを始めます（社長がすることはありません）。`
           : failureReason(description?.error || reply, status),
       ...(resume ? { resuming: true } : {}),
     });
-    if (resume) await this.keepResume(profile, turn, resume);
+    if (resume) {
+      await this.keepResume(profile, turn, resume);
+      await this.handOver(profile, turn, text, saved).catch(
+        async (error: unknown) => {
+          await this.store.diagnose(error).catch(() => undefined);
+        },
+      );
+    }
+  }
+
+  /**
+   * Commits what a run left in the employee's own worktree as wip, and names
+   * a shared one it may not commit (ADR 0153). Null when nothing was written.
+   */
+  private async keepWhatWasLeft(
+    profile: HiredEmployee,
+    turn: TurnView,
+    why: string,
+  ): Promise<Checkpoint | null> {
+    const paths = this.written.get(turn.id);
+    this.written.delete(turn.id);
+    if (!this.worktrees || !paths || paths.size === 0) return null;
+    try {
+      const saved = await checkpoint(
+        this.worktrees,
+        paths,
+        wipMessage({
+          name: profile.name,
+          why,
+          said: turn.said,
+          turnId: turn.id,
+        }),
+      );
+      for (const one of saved.commits) {
+        await this.store.appendLog({
+          from: OPENCEO_SPEAKER,
+          to: profile.id,
+          text: `（${profile.name}の作業フォルダの途中の変更を、ブランチ ${one.branch} に ${one.commit} としてコミットしました: ${why}）`,
+        });
+      }
+      return saved;
+    } catch (error) {
+      await this.store.diagnose(error).catch(() => undefined);
+      return null;
+    }
+  }
+
+  private async handoffs(): Promise<Handoff[]> {
+    const kept = (await this.store.companyRecord("handoffs")) as {
+      handoffs?: unknown;
+    } | null;
+    return Array.isArray(kept?.handoffs) ? kept.handoffs.filter(isHandoff) : [];
+  }
+
+  private async saveHandoffs(list: readonly Handoff[]): Promise<void> {
+    await this.store.saveCompanyRecord("handoffs", {
+      handoffs: list.slice(-100),
+    });
+  }
+
+  /**
+   * Somebody stopped at their plan's limit: a card of what they left, and a
+   * notice to each leader of their teams, who may hand it to somebody awake
+   * on another provider (ADR 0153).
+   */
+  private async handOver(
+    profile: HiredEmployee,
+    turn: TurnView,
+    last: string,
+    saved: Checkpoint | null,
+  ): Promise<void> {
+    const leaders = [
+      ...new Set(
+        teamsOf(await this.store.teams(), profile.id).flatMap(
+          (team) => team.leaders,
+        ),
+      ),
+    ].filter((id) => id !== profile.id);
+    const grant =
+      grantOf(turn.granted) ??
+      (ownersOwnTurn(turn)
+        ? { said: turn.said, at: turn.startedAt, turnId: turn.id }
+        : undefined);
+    const card: Handoff = {
+      id: globalThis.crypto.randomUUID(),
+      employeeId: profile.id,
+      turnId: turn.resumeOf ?? turn.id,
+      at: this.now().toISOString(),
+      reason: "limit",
+      said: turn.said,
+      ...(turn.projectId ? { projectId: turn.projectId } : {}),
+      ...(grant ? { granted: grant } : {}),
+      commits: saved?.commits ?? [],
+      left: saved?.left ?? [],
+      last: last.replace(/\s+/gu, " ").trim().slice(-400),
+    };
+    await this.saveHandoffs([...(await this.handoffs()), card]);
+    if (leaders.length === 0) return;
+    await this.store.saveNotices([
+      ...(await this.store.notices()),
+      ...leaders.map((to) => ({
+        id: globalThis.crypto.randomUUID(),
+        to,
+        turnId: card.turnId,
+        tries: 0,
+        notBefore: this.now().toISOString(),
+        handoff: card.id,
+      })),
+    ]);
+    const everybody = await this.store.employees();
+    await this.store.appendLog({
+      from: OPENCEO_SPEAKER,
+      to: profile.id,
+      text: `（${profile.name}が利用枠で止まったので、引き継ぎのカードを作り、リーダーの${leaders
+        .map((id) => everybody.find((one) => one.id === id)?.name ?? "")
+        .filter(Boolean)
+        .join("、")}に知らせました）`,
+    });
+  }
+
+  /** How an employee works, for others to read: the tool and the contract. */
+  private providerLabel(profile: HiredEmployee): string {
+    return `${TOOL_LABELS[profile.tool]}・${agencyOf(profile.agency).label}`;
+  }
+
+  /**
+   * Who could take on a stopped employee's work for this leader: in a team
+   * the leader leads with them, awake, and paid by another provider, so the
+   * same plan's limit does not stop them too (ADR 0153).
+   */
+  private async candidatesFor(
+    leaderId: string,
+    stopped: HiredEmployee,
+  ): Promise<Candidate[]> {
+    const shared = teamsOf(await this.store.teams(), stopped.id).filter(
+      (team) => team.leaders.includes(leaderId),
+    );
+    const ids = new Set(
+      shared.flatMap((team) => team.members).filter((id) => id !== stopped.id),
+    );
+    const onLeave = await this.store.onLeave();
+    const vendor = agencyOf(stopped.agency).vendor;
+    const out: Candidate[] = [];
+    for (const one of await this.store.employees()) {
+      if (!ids.has(one.id) || onLeave.includes(one.id)) continue;
+      if (agencyOf(one.agency).vendor === vendor) continue;
+      if ((await this.restingOf(one)) !== null) continue;
+      if (await this.fallen(one, await this.store.latestTurn(one.id))) continue;
+      out.push({ name: one.name, provider: this.providerLabel(one) });
+    }
+    return out;
+  }
+
+  /** When a stopped turn's resume comes, in words, or "" with none. */
+  private async backText(turnId: string): Promise<string> {
+    const resume = (await this.store.schedules()).find(
+      (one) => one.resume?.turnId === turnId,
+    );
+    return resume ? `${this.whenText(resume)}ごろ` : "";
+  }
+
+  /**
+   * What a leader is told of a handover card, or null when there is nothing
+   * to tell: the card is gone, taken on, or its own resume has carried it on.
+   */
+  private async handoffSaid(
+    id: string,
+    leaderId: string,
+  ): Promise<string | null> {
+    const card = (await this.handoffs()).find((one) => one.id === id);
+    if (!card || card.takenBy) return null;
+    const waiting = (await this.store.schedules()).some(
+      (one) => one.resume?.turnId === card.turnId,
+    );
+    if (!waiting) return null;
+    const stopped = await this.store.employee(card.employeeId);
+    if (!stopped) return null;
+    const project = card.projectId
+      ? ((await this.store.projects()).find((one) => one.id === card.projectId)
+          ?.name ?? "")
+      : "";
+    return handoffNotice({
+      handoff: card,
+      name: stopped.name,
+      provider: this.providerLabel(stopped),
+      project,
+      back: await this.backText(card.turnId),
+      candidates: await this.candidatesFor(leaderId, stopped),
+    });
+  }
+
+  /** The words for whoever takes a card on: what was asked, where it stands. */
+  private async handoffRequest(card: Handoff, asked: string): Promise<string> {
+    const stopped = await this.store.employee(card.employeeId);
+    const where = card.commits.length
+      ? card.commits
+          .map((one) => `${one.root} のブランチ ${one.branch}（${one.commit}）`)
+          .join("、")
+      : "コミットした途中の作業はありません";
+    return [
+      asked,
+      ``,
+      `（OpenCEO から・引き継ぎ）${stopped?.name ?? "同僚"}が利用枠で止まった仕事です。`,
+      `頼まれていたこと: ${card.said}`,
+      `途中の作業: ${where}。その作業フォルダとブランチから続け、git log と git status でどこまで済んだかを確かめてから進めてください。`,
+      `最後の言葉: ${card.last || "（ありません）"}`,
+    ].join("\n");
+  }
+
+  /** A card was taken on: its resume is cancelled so it runs once (ADR 0153). */
+  private async takeHandoff(
+    card: Handoff,
+    taker: HiredEmployee,
+  ): Promise<void> {
+    await this.saveHandoffs(
+      (await this.handoffs()).map((one) =>
+        one.id === card.id
+          ? { ...one, takenBy: taker.id, takenAt: this.now().toISOString() }
+          : one,
+      ),
+    );
+    await this.editSchedules((all) =>
+      all.filter((one) => one.resume?.turnId !== card.turnId),
+    );
+    const stopped = await this.store.employee(card.employeeId);
+    await this.store.appendLog({
+      from: OPENCEO_SPEAKER,
+      to: taker.id,
+      text: `（${stopped?.name ?? "同僚"}が止まった仕事を、${taker.name}が引き継ぎました。${stopped?.name ?? "同僚"}の再開の予約は取り消しました）`,
+    });
   }
 
   /**
@@ -3555,7 +3848,9 @@ export class CompanyService {
     turn: TurnView,
     resume: Schedule,
   ): Promise<void> {
-    await this.editSchedules((all) => [...all, resume]);
+    // One resume per turn: a second stop of the same turn replaces the first
+    // rather than carrying it on twice (ADR 0153).
+    await this.editSchedules((all) => withOneResume(all, resume));
     // Not news for the owner: the plan ran out and it goes on by itself.
     const seen = (await this.store.seenTurns()).filter(
       (one) => one !== turn.id,
@@ -3564,8 +3859,50 @@ export class CompanyService {
     await this.store.appendLog({
       from: OPENCEO_SPEAKER,
       to: profile.id,
-      text: `（利用枠の上限で止まりました。${this.whenText(resume)}ごろ、自動で続きを始めます）`,
+      text: `（利用枠の上限で止まりました。利用枠が戻ったら、自動で続きを始めます）`,
     });
+  }
+
+  /**
+   * A resume never comes before its employee's plan does: when the plan's
+   * time is known or moves, the resume moves with it, so every screen shows
+   * one time (ADR 0153).
+   */
+  private async alignResumes(): Promise<void> {
+    const moves = new Map<string, string>();
+    for (const one of await this.store.schedules()) {
+      if (!one.resume) continue;
+      const profile = await this.store.employee(one.employeeId);
+      if (!profile) continue;
+      const until = Date.parse((await this.restingOf(profile))?.until ?? "");
+      if (Number.isFinite(until) && until + 60_000 > Date.parse(one.at))
+        moves.set(one.id, new Date(until + 60_000).toISOString());
+    }
+    if (moves.size === 0) return;
+    await this.editSchedules((all) =>
+      all.map((one) => {
+        const at = moves.get(one.id);
+        return at ? { ...one, at } : one;
+      }),
+    );
+  }
+
+  private routinesRunning = false;
+
+  /**
+   * What OpenCEO does on its own every minute, after the schedules
+   * (ADR 0153): resumes kept with their plans.
+   */
+  async runRoutines(): Promise<void> {
+    if (this.routinesRunning || this.child) return;
+    this.routinesRunning = true;
+    try {
+      await this.alignResumes().catch(async (error: unknown) => {
+        await this.store.diagnose(error).catch(() => undefined);
+      });
+    } finally {
+      this.routinesRunning = false;
+    }
   }
 
   /**
@@ -3606,6 +3943,9 @@ export class CompanyService {
       }
     }
     this.runModels.delete(turn.id);
+    this.written.delete(turn.id);
+    // A running reply still being saved would otherwise land after the end.
+    await this.replySaves.get(turn.id)?.catch(() => undefined);
     const stored = await this.store.turn(turn.id);
     const mode =
       this.turnModes.get(turn.id) ??
@@ -3767,28 +4107,41 @@ export class CompanyService {
         (one) => one.id === ended.projectId,
       );
       const asked = (ended.approvals ?? []).filter((one) => !one.auto);
-      const said = !ended.projectId
-        ? [
-            `OpenCEO: ${worker?.name ?? "同僚"}が、預けていたあなたの相談に${
-              ended.status === "completed"
-                ? "答えました"
-                : "答えられませんでした"
-            }。`,
-            `相談したこと: ${ended.said}`,
-            `${worker?.name ?? "同僚"}の答え: ${ended.reply || ended.error || "（答えはありません）"}`,
-            `社長の依頼に関わるなら、結果を社長に短く報告してください。`,
-          ].join("\n")
-        : [
-            `OpenCEO: ${worker?.name ?? "同僚"}に回した「${project?.name ?? "プロジェクト"}」の仕事が${
-              ended.status === "completed" ? "終わりました" : "止まりました"
-            }。`,
-            `頼んだこと: ${ended.said}`,
-            `${worker?.name ?? "同僚"}の報告: ${ended.reply || ended.error || "（報告はありません）"}`,
-            asked.length
-              ? `社長の承認: ${asked.map((one) => `${one.decision === "allowed" ? "許可" : one.decision === "denied" ? "却下" : "時間切れ"} ${one.summary.slice(0, 80)}`).join(" / ")}`
-              : `社長の承認: なし`,
-            `結果を確かめて、社長に短く報告してください。まだ足りなければ、続きを回してかまいません。`,
-          ].join("\n");
+      // A handover card for a leader (ADR 0153); gone once taken on or
+      // carried on by its own resume.
+      const handover = notice.handoff
+        ? await this.handoffSaid(notice.handoff, assigner.id)
+        : undefined;
+      if (handover === null) {
+        await this.store.saveNotices(
+          (await this.store.notices()).filter((one) => one.id !== notice.id),
+        );
+        continue;
+      }
+      const said =
+        handover ??
+        (!ended.projectId
+          ? [
+              `OpenCEO: ${worker?.name ?? "同僚"}が、預けていたあなたの相談に${
+                ended.status === "completed"
+                  ? "答えました"
+                  : "答えられませんでした"
+              }。`,
+              `相談したこと: ${ended.said}`,
+              `${worker?.name ?? "同僚"}の答え: ${ended.reply || ended.error || "（答えはありません）"}`,
+              `社長の依頼に関わるなら、結果を社長に短く報告してください。`,
+            ].join("\n")
+          : [
+              `OpenCEO: ${worker?.name ?? "同僚"}に回した「${project?.name ?? "プロジェクト"}」の仕事が${
+                ended.status === "completed" ? "終わりました" : "止まりました"
+              }。`,
+              `頼んだこと: ${ended.said}`,
+              `${worker?.name ?? "同僚"}の報告: ${ended.reply || ended.error || "（報告はありません）"}`,
+              asked.length
+                ? `社長の承認: ${asked.map((one) => `${one.decision === "allowed" ? "許可" : one.decision === "denied" ? "却下" : "時間切れ"} ${one.summary.slice(0, 80)}`).join(" / ")}`
+                : `社長の承認: なし`,
+              `結果を確かめて、社長に短く報告してください。まだ足りなければ、続きを回してかまいません。`,
+            ].join("\n"));
       this.delivering.add(notice.id);
       try {
         await this.startTurn(assigner, { said, notice: notice.id });
@@ -6725,10 +7078,28 @@ export class CompanyService {
         reason: `${colleague.name} はあなたの部下でも、あなたがリーダーのチームのメンバーでもありません。仕事を頼めるのは、秘書と、上司と、その人のチームのリーダーだけです。talk_to_colleague で相談するか、社長に回してください。`,
       };
     }
+    // Work a stopped colleague left, from its card (ADR 0153).
+    const handoffId =
+      typeof fields["handoff"] === "string" ? fields["handoff"].trim() : "";
+    const card = handoffId
+      ? (await this.handoffs()).find((one) => one.id === handoffId)
+      : undefined;
+    if (handoffId && (!card || card.takenBy)) {
+      return {
+        answered: false,
+        reply: "",
+        reason: card
+          ? "その引き継ぎは、もうほかの人に回っています。"
+          : "その引き継ぎのカードはありません。",
+      };
+    }
     const wanted =
       typeof fields["project"] === "string" ? fields["project"].trim() : "";
     const project = (await this.store.projects()).find(
-      (one) => one.name === wanted || one.id === wanted,
+      (one) =>
+        one.name === wanted ||
+        one.id === wanted ||
+        (!wanted && card?.projectId === one.id),
     );
     if (!project) {
       return {
@@ -6737,16 +7108,20 @@ export class CompanyService {
         reason: `「${wanted}」というプロジェクトはありません。list_projects で確かめてください。プロジェクトを足せるのは社長だけです。`,
       };
     }
-    const request = parseTalk(
+    const asked = parseTalk(
       { text: fields["request"] },
       MAX_EMPLOYEE_REQUEST,
     ).text;
+    const request = card ? await this.handoffRequest(card, asked) : asked;
     // Asked by the owner in the conversation this comes from: the owner's
-    // words are the work's approval, within their scope (ADR 0098).
+    // words are the work's approval, within their scope (ADR 0098). Work
+    // taken on from a card carries the owner's words it began with.
     const asking = await this.ownerAsking(caller.id);
-    const granted = asking
-      ? { said: asking.said, at: this.now().toISOString(), turnId: asking.id }
-      : undefined;
+    const granted = card?.granted
+      ? { ...card.granted }
+      : asking
+        ? { said: asking.said, at: this.now().toISOString(), turnId: asking.id }
+        : undefined;
     if (self) {
       // The caller is still in this conversation: their work begins as soon
       // as it ends (ADR 0074).
@@ -6773,6 +7148,7 @@ export class CompanyService {
         ...(granted ? { granted } : {}),
         ...(reportTo && reportTo !== caller.id ? { reportTo } : {}),
       });
+      if (card) await this.takeHandoff(card, colleague);
       return {
         answered: true,
         // Told to the employee, not to be passed on: the owner knows the
@@ -6801,14 +7177,15 @@ export class CompanyService {
         work: project,
         ...(granted ? { granted } : {}),
       });
-      return started.turn.status === "failed"
-        ? { answered: false, reply: "", reason: started.turn.error }
-        : {
-            answered: true,
-            turnId: started.turn.id,
-            reply: `${colleague.name} が ${project.name} で仕事を始めました。書き換えやコマンドは社長の承認を待ちます。結果は Mind Atlas のスペースの枝と会社の会話に残ります。`,
-            reason: "",
-          };
+      if (started.turn.status === "failed")
+        return { answered: false, reply: "", reason: started.turn.error };
+      if (card) await this.takeHandoff(card, colleague);
+      return {
+        answered: true,
+        turnId: started.turn.id,
+        reply: `${colleague.name} が ${project.name} で仕事を始めました。書き換えやコマンドは社長の承認を待ちます。結果は Mind Atlas のスペースの枝と会社の会話に残ります。`,
+        reason: "",
+      };
     } catch (error) {
       return { answered: false, reply: "", reason: describe(error) };
     }

@@ -664,8 +664,13 @@ const TOOLS = [
           description:
             "What to do, standing alone: the goal, what done looks like, and anything the owner said that matters.",
         },
+        handoff: {
+          type: "string",
+          description:
+            "The id of a handover card OpenCEO told you of, when this takes on work a stopped colleague left. The project and the owner's words come from the card when not given; the stopped colleague's resume is cancelled so the work runs once.",
+        },
       },
-      required: ["name", "project", "request"],
+      required: ["name", "request"],
     },
   },
   {

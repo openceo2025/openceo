@@ -16,6 +16,7 @@ import {
   type AttentionChannel,
 } from "./attention-channels.ts";
 import { HttpBridge, type BridgePort } from "./bridge.ts";
+import { gitWorktrees } from "./handoff.ts";
 import { HttpLocalModels, localServersFromEnv } from "./local-models.ts";
 import {
   CallsLeftToTabs,
@@ -152,6 +153,8 @@ export function companyService(options?: {
     // Restarts itself when the owner booked it (ADR 0150): on Windows, by
     // the same script an employee restarts it with.
     restarter: recorded || childMode() ? null : restarterHere(),
+    // Git, to keep what a stopped run left in its own worktree (ADR 0153).
+    worktrees: recorded || childMode() ? null : gitWorktrees,
   });
   if (!options) {
     holder[KEY] = service;

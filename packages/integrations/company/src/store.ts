@@ -42,6 +42,7 @@ import {
   type CompanyRecord,
   type CompanyRecords,
   type RestNote,
+  type RecordName,
   type RunUsageRecord,
   type SessionRecord,
   type WorkNotice,
@@ -748,6 +749,14 @@ export class CompanyStore implements CompanyRecords {
     await writeJson(join(this.root, "models.json"), {
       models: { ...models, [id]: model },
     });
+  }
+
+  async companyRecord(name: RecordName): Promise<unknown> {
+    return await readJson<unknown>(join(this.root, `${name}.json`));
+  }
+
+  async saveCompanyRecord(name: RecordName, value: unknown): Promise<void> {
+    await writeJson(join(this.root, `${name}.json`), value);
   }
 
   async notices(): Promise<WorkNotice[]> {

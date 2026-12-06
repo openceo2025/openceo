@@ -10214,7 +10214,7 @@
     },
     {
       "id": "CO-135",
-      "status": "pending",
+      "status": "done",
       "priority": 357,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -10259,7 +10259,10 @@
       ],
       "evidence": [
         "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
-        "2026-11-06 21:47 Aoi, Mitsuki and Ren stopped together; their work stayed uncommitted, Mitsuki and Ren had two resumes each, and times read 22:02 and 01:31"
+        "2026-11-06 21:47 Aoi, Mitsuki and Ren stopped together; their work stayed uncommitted, Mitsuki and Ren had two resumes each, and times read 22:02 and 01:31",
+        "handoff.test.ts: paths from Write/Edit and file_change; own worktrees committed, a shared checkout and a failed commit only named; with real git in a temp folder only the linked worktree got the wip commit; one resume per turn; the leader's notice names the card, the branch and candidates",
+        "service.test.ts: at a limit stop the own worktree is committed, a card is kept, the stop names no time, the leader is told with a Codex candidate and not one on Sora's provider, assign_work with the card starts from it, cancels the resume, and a second hand-over is refused; a resume moves with its plan's time",
+        "Found while testing: a running reply's save could land after the owner's stop and drop its stopped mark (the ADR 0114 test failed 5 of 8 runs); the end now waits for that save (10 of 10)"
       ]
     },
     {

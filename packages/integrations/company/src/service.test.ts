@@ -31,6 +31,7 @@ import { budgetsFrom } from "./ledger.ts";
 import type { ProviderMetric } from "./usage.ts";
 import { CompanyStore, writeJson } from "./store.ts";
 import type { Schedule } from "./records.ts";
+import type { WorktreePort } from "./handoff.ts";
 import type { TurnView } from "./types.ts";
 import { attentionCalls } from "./attention.ts";
 import { scheduleResultFrom } from "./answer-inbox.ts";
@@ -3479,6 +3480,242 @@ test("carried on work keeps its project and the owner's words, and a carried on 
         one.status === "completed",
     );
     assert.equal(handed?.granted?.said, "r10 で明日の分も準備して");
+  } finally {
+    await app.cleanup();
+  }
+});
+
+/** Each run as its own script, in the order the runs start. */
+class TurnByTurnBridge extends LimitBridge {
+  scripts: {
+    events: Omit<RunEvent, "sequence">[];
+    final: Partial<RunDescription>;
+  }[] = [];
+
+  private script(runId: string) {
+    const n = Number(runId.replace(/\D/gu, "")) - 1;
+    return (
+      this.scripts[n] ?? {
+        events: [{ kind: "lifecycle", status: "completed" }],
+        final: { status: "completed", text: "はい。" },
+      }
+    );
+  }
+
+  private waiting: (() => void) | null = null;
+
+  override release(): void {
+    this.holdNext = false;
+    this.waiting?.();
+    this.waiting = null;
+  }
+
+  override async follow(
+    runId: string,
+    onEvent: (event: RunEvent) => Promise<void> | void,
+  ): Promise<void> {
+    if (this.holdNext) {
+      // Only the next run is held.
+      this.holdNext = false;
+      await new Promise<void>((resolve) => {
+        this.waiting = resolve;
+      });
+    }
+    let sequence = 0;
+    for (const event of this.script(runId).events) {
+      sequence += 1;
+      await onEvent({ ...event, sequence } as RunEvent);
+    }
+  }
+
+  override async describe(runId: string): Promise<RunDescription | null> {
+    const base = await super.describe(runId);
+    return base ? { ...base, ...this.script(runId).final } : base;
+  }
+}
+
+/** Git as a test sees it: one own worktree, one shared checkout. */
+class FakeWorktrees implements WorktreePort {
+  commits: { root: string; message: string }[] = [];
+  async find(path: string) {
+    return path.startsWith("C:\\shared")
+      ? { root: "C:\\shared", linked: false, branch: "main" }
+      : { root: "C:\\wt\\sora", linked: true, branch: "sora/notes" };
+  }
+  async changed() {
+    return 2;
+  }
+  async commitWip(root: string, message: string) {
+    this.commits.push({ root, message });
+    return "abc1234";
+  }
+}
+
+test("at a plan's limit OpenCEO keeps the employee's own worktree, writes a card and tells the leader; taking it on cancels the resume (ADR 0153)", async () => {
+  const bridge = new TurnByTurnBridge();
+  bridge.windows = claudeWindows(100);
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const folder = await mkdtemp(join(tmpdir(), "openceo-project-"));
+  const store = new CompanyStore(dir);
+  const worktrees = new FakeWorktrees();
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    now: () => new Date("2026-10-19T12:00:00.000Z"),
+    worktrees,
+    colleagueServer: {
+      command: "node",
+      args: ["colleague-mcp.js"],
+      origin: "http://127.0.0.1:3000",
+    },
+  });
+  try {
+    const sora = await service.hire(hireSora);
+    const hire = (
+      name: string,
+      agency: AgencyKind,
+      tool: "claude-code" | "codex",
+    ) =>
+      store.hire({ name, look: "look-a", agency, tool, model: "", effort: "" });
+    const ken = await hire("ケン", "deepseek-api", "claude-code");
+    const yuki = await hire("ユキ", "openai-plan", "codex");
+    const hana = await hire("ハナ", "anthropic-plan", "claude-code");
+    await service.saveTeams({
+      basedOn: "",
+      teams: [
+        {
+          name: "記事チーム",
+          members: [sora.id, ken.id, yuki.id, hana.id],
+          leaders: [ken.id],
+        },
+      ],
+    });
+    await store.addProject({ name: "記事", folder, atlasCard: "記事" });
+    const project = (await store.projects())[0]!;
+    bridge.emptyAfter = claudeWindows(0, "2026-10-19T18:00:00.000Z");
+    bridge.scripts = [
+      {
+        events: [
+          {
+            kind: "tool_started",
+            tool: "Write",
+            detail: JSON.stringify({ file_path: "C:\\wt\\sora\\draft.md" }),
+          },
+          {
+            kind: "tool_started",
+            tool: "Edit",
+            detail: { file_path: "C:\\shared\\notes.md" },
+          },
+          { kind: "message_completed", text: "2本目まで書きました。" },
+          { kind: "lifecycle", status: "failed" },
+        ],
+        final: { status: "failed", text: "", error: LIMIT_ERROR },
+      },
+    ];
+    const work = await service.work(sora.id, {
+      projectId: project.id,
+      text: "記事の下書きを3本書いて",
+    });
+    await work.done;
+
+    // Kept as wip in Sora's own worktree; the shared checkout only named.
+    assert.equal(worktrees.commits.length, 1);
+    assert.equal(worktrees.commits[0]?.root, "C:\\wt\\sora");
+    assert.match(
+      worktrees.commits[0]?.message ?? "",
+      /^wip\(ソラ\): 利用枠で止まりました/u,
+    );
+    const kept = (await store.companyRecord("handoffs")) as {
+      handoffs: { id: string; turnId: string; left: { why: string }[] }[];
+    };
+    const card = kept.handoffs[0]!;
+    assert.equal(card.turnId, work.turn.id);
+    assert.deepEqual(
+      card.left.map((one) => one.why),
+      ["shared"],
+    );
+    const [resume] = await store.schedules();
+    assert.equal(resume?.resume?.turnId, work.turn.id);
+    assert.doesNotMatch(
+      (await store.turn(work.turn.id))?.error ?? "",
+      /\d{1,2}:\d{2}/u,
+      "no time is written into the stop",
+    );
+
+    // The leader hears of it, with somebody awake on another provider. Their
+    // talk is held open while they hand it over.
+    bridge.holdNext = true;
+    const delivering = service.deliverNotices();
+    for (let i = 0; i < 400 && bridge.started.length < 2; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    const told = bridge.started.at(-1);
+    assert.match(told?.prompt ?? "", /OpenCEO: ソラ（/u);
+    assert.match(told?.prompt ?? "", /ユキ（Codex/u);
+    assert.doesNotMatch(
+      told?.prompt ?? "",
+      /ハナ（/u,
+      "Hana is on Sora's provider",
+    );
+    assert.match(told?.prompt ?? "", new RegExp(`handoff: "${card.id}"`, "u"));
+
+    // Ken hands it to Yuki: the work starts from the card, once.
+    const answer = (await service.useTool(tokenOf(told), {
+      tool: "assign_work",
+      args: { name: "ユキ", request: "続きをお願いします", handoff: card.id },
+    })) as { answered: boolean };
+    assert.equal(answer.answered, true);
+    const handed = bridge.started.at(-1);
+    assert.match(
+      handed?.prompt ?? "",
+      /（OpenCEO から・引き継ぎ）ソラが利用枠で止まった仕事です/u,
+    );
+    assert.match(handed?.prompt ?? "", /ブランチ sora\/notes（abc1234）/u);
+    assert.deepEqual(await store.schedules(), [], "Sora's resume is cancelled");
+    const taken = (await store.companyRecord("handoffs")) as {
+      handoffs: { takenBy?: string }[];
+    };
+    assert.equal(taken.handoffs[0]?.takenBy, yuki.id);
+    // A second hand-over of the same card is refused.
+    const again = (await service.useTool(tokenOf(told), {
+      tool: "assign_work",
+      args: { name: "ユキ", request: "もう一度", handoff: card.id },
+    })) as { answered: boolean; reason: string };
+    assert.equal(again.answered, false);
+    bridge.release();
+    await delivering;
+  } finally {
+    bridge.release();
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a resume moves with its employee's plan, so one time is shown everywhere (ADR 0153)", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  const app = await limitCompany(bridge);
+  try {
+    const sora = await app.service.hire(hireSora);
+    bridge.events = [{ kind: "lifecycle", status: "failed" }];
+    bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+    // Nobody says when the plan comes back yet.
+    bridge.emptyAfter = claudeWindows(0);
+    await (
+      await app.service.talk(sora.id, { text: "調べて" })
+    ).done;
+    const [first] = await app.store.schedules();
+    assert.equal(first?.at, "2026-10-19T12:15:00.000Z");
+    // Then it is known: the resume follows it, and only one is kept.
+    bridge.windows = claudeWindows(0, "2026-10-19T18:00:00.000Z");
+    bridge.emptyAfter = null;
+    app.advance(61_000);
+    await app.service.runRoutines();
+    const after = await app.store.schedules();
+    assert.equal(after.length, 1);
+    assert.equal(after[0]?.at, "2026-10-19T18:01:00.000Z");
   } finally {
     await app.cleanup();
   }

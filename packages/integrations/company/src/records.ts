@@ -336,16 +336,22 @@ export interface AtlasBaseline {
   readonly at: string;
 }
 
+/** The company-wide records kept whole by name (ADR 0153). */
+export type RecordName =
+  "handoffs" | "decisions" | "digests" | "autonomy" | "routines";
+
 /** Telling whoever assigned work that it ended, until it is told. */
 export interface WorkNotice {
   readonly id: string;
-  /** The employee who assigned the work. */
+  /** The employee who assigned the work, or the leader told of a handover. */
   readonly to: string;
   /** The work turn that ended. */
   readonly turnId: string;
   readonly tries: number;
   /** Not before this time (UTC ISO). */
   readonly notBefore: string;
+  /** A handover card the leader is told of instead (ADR 0153). */
+  readonly handoff?: string;
 }
 
 /**
@@ -501,6 +507,13 @@ export interface CompanyRecords {
   /** Where the owner moved the room's furniture, by piece (ADR 0078). */
   layout(): Promise<RoomLayout>;
   saveLayout(layout: RoomLayout): Promise<void>;
+  /**
+   * A small company-wide record kept whole (ADR 0153): handover cards, the
+   * owner's decisions, reports, autonomy settings and routine times. The
+   * caller checks what it reads.
+   */
+  companyRecord(name: RecordName): Promise<unknown>;
+  saveCompanyRecord(name: RecordName, value: unknown): Promise<void>;
   /** Notices of ended work not yet delivered (ADR 0068). */
   notices(): Promise<WorkNotice[]>;
   saveNotices(list: readonly WorkNotice[]): Promise<void>;
@@ -952,6 +965,16 @@ export class MemoryRecords implements CompanyRecords {
 
   async saveLayout(layout: RoomLayout): Promise<void> {
     this.moved = { ...layout };
+  }
+
+  private readonly companyRecords = new Map<RecordName, unknown>();
+
+  async companyRecord(name: RecordName): Promise<unknown> {
+    return this.companyRecords.get(name) ?? null;
+  }
+
+  async saveCompanyRecord(name: RecordName, value: unknown): Promise<void> {
+    this.companyRecords.set(name, structuredClone(value));
   }
 
   async notices(): Promise<WorkNotice[]> {
