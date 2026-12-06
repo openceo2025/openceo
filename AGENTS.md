@@ -11,6 +11,8 @@
 - dirty worktreeにある既存変更はユーザーの作業です。無関係な変更を破棄、整形、移動、コミットしません。
 - 開発エージェント（Codex、Claude など）は、それぞれ自分の作業フォルダ（git worktree）で作業します。`corepack pnpm run worktree new <agent> <task>` で `../OpenCEO-worktrees/<agent>-<task>` と branch `<agent>/<task>` ができ、パッケージはそこに入れます（ほかの checkout の `node_modules` にリンクしません）。ユーザーが同じフォルダでの作業を指示したときは、それに従います（ADR 0096）。
 - 1件のタスクが終わるごとにコミットします。未コミットのまま、次のタスクや別のエージェントへ渡しません。片付けは `corepack pnpm run worktree done <agent> <task>` で、未コミットの変更があると断ります。
+- 終える前に `gate` を通してコミットします。通らないまま止めるとき（利用枠、時間切れ、検査の失敗）は、メッセージを `wip:` で始めて途中としてコミットし、どこまでやったかと残りを本文に書きます。OpenCEO の社員が利用枠などで止まったときは、その社員が書いていた専用の作業フォルダを OpenCEO が `wip:` でコミットし、チームのリーダーに引き継ぎを知らせます（ADR 0153）。
+- `main` へまとめるのは、プロジェクトのチームのリーダー（または、リーダーが回した社員）です。毎日、終わったブランチを `main` に入れ、全体の `gate` を通します。`wip:` のブランチは入れません（ADR 0153）。
 - `.git` に書けない実行環境（Codex の workspace-write の sandbox など）では、worktree もコミットも作れません。共有の作業フォルダで代わりに作業せず、何も変えずに止まって、書き込みの許可が要ることを報告します。
 - 不明な仕様、URL、料金、法的要件、実測値、実装状態を推測で埋めません。`unknown`、未確認、未実装として扱います。
 - 文書に書かれた目標技術と、現在インストール済み・実装済みの技術を区別します。
@@ -118,6 +120,7 @@ domain -X-> framework/provider SDK/database/web UI
 `tasks/backlog.json` がタスク状態の機械可読な正本です。
 
 - IDは一度発行したら再利用しません。
+- 新しいタスク ID と ADR 番号は、書く前に `corepack pnpm run id next CO`、`corepack pnpm run id next ADR` で取り、出た番号だけを使います。全部の作業フォルダとブランチを見て、一か所で振ります（ADR 0153）。
 - `pending` から開始し、依存が全て `done` のものだけ着手できます。
 - 同時に `in_progress` にするタスクは原則1件です。
 - 着手時にstatusを `in_progress` にし、完了時にacceptance criteriaとverificationを満たして `done` にします。

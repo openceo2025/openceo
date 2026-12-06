@@ -10161,6 +10161,345 @@
         "2026-12-06 the owner: 公開したものを会社で使う; the company PC has Codex (Enterprise)",
         "2026-12-06: prepareDefaultTools run with no Python and no sibling folders finished and printed R10 memory: off, Desktop Task Memory knowledge: off"
       ]
+    },
+    {
+      "id": "CO-134",
+      "status": "done",
+      "priority": 356,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-134"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "title": "Task ids and ADR numbers from one place; finish with the gate or a wip commit",
+      "allowed_paths": [
+        "scripts/next-id.mjs",
+        "scripts/lib/next-id.mjs",
+        "tests/next-id.test.mjs",
+        "package.json",
+        "AGENTS.md",
+        "docs/decisions/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-101"],
+      "outcome": "Every worktree and branch takes new task ids and ADR numbers from one command, and agents end with the gate or a wip commit.",
+      "scope": [
+        "`corepack pnpm run id next CO|ADR` over all worktrees, branches and numbers handed out",
+        "AGENTS.md rules for ids, wip commits and integration"
+      ],
+      "non_goals": ["No renumbering of existing ids"],
+      "invariants": ["INV-018"],
+      "acceptance_criteria": [
+        "The next number passes every worktree on disk, every local branch and every number handed out",
+        "Two numbers asked for one after another differ, and who took each is recorded",
+        "AGENTS.md says how to take numbers and how to stop with wip"
+      ],
+      "evidence": [
+        "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
+        "2026-11-06 CO-081 and ADR 0107 were taken twice, by a cloud branch and claude/local-models"
+      ]
+    },
+    {
+      "id": "CO-135",
+      "status": "pending",
+      "priority": 357,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-135"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "title": "OpenCEO commits a stopped employee's own worktree and hands the work to the team leader",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-134"],
+      "outcome": "When a run ends, OpenCEO commits what it left in the employee's own worktree as wip; at a plan limit it writes a handover card and tells the leader, and one resume per turn shows the same return time everywhere.",
+      "scope": [
+        "Worktrees found from the run's own edit events",
+        "wip commits in linked worktrees only",
+        "Handover cards and leader notices",
+        "One resume per turn and one return time"
+      ],
+      "non_goals": ["No push, merge or commit in a shared checkout"],
+      "invariants": ["INV-006", "INV-010"],
+      "acceptance_criteria": [
+        "A run that edited files in a linked worktree leaves them committed as wip; a shared checkout is only named",
+        "A plan limit stop writes a card and notices the leader with awake candidates on another provider",
+        "Assigning with the card cancels the stopped employee's resume",
+        "The same turn never has two resumes, and its return time is the later of the resume and the rest"
+      ],
+      "evidence": [
+        "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
+        "2026-11-06 21:47 Aoi, Mitsuki and Ren stopped together; their work stayed uncommitted, Mitsuki and Ren had two resumes each, and times read 22:02 and 01:31"
+      ]
+    },
+    {
+      "id": "CO-136",
+      "status": "pending",
+      "priority": 358,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-136"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "title": "Owner decisions as one question with buttons, a deadline and a default; waits OpenCEO can check clear themselves",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-135"],
+      "outcome": "Employees ask the owner with ask_owner; the owner answers with one press, a default arrives at the deadline without being an approval, and checkable waits clear themselves.",
+      "scope": [
+        "ask_owner and the decision record",
+        "Decision marks, cards and calls in the office",
+        "done_when on note_my_wait: merged, posted, decision"
+      ],
+      "non_goals": ["No change to what counts as the owner's approval"],
+      "invariants": ["INV-010", "INV-019"],
+      "acceptance_criteria": [
+        "A decision has one question, two to four options, a default and a deadline",
+        "The owner's press reaches the employee as the owner's words; the default reaches them as OpenCEO's notice",
+        "A wait whose condition is met is cleared by OpenCEO"
+      ],
+      "evidence": [
+        "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
+        "2026-11-06 three owner-action waits stayed after they were settled elsewhere"
+      ]
+    },
+    {
+      "id": "CO-137",
+      "status": "pending",
+      "priority": 359,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-137"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "title": "Morning and evening three-line reports",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-136"],
+      "outcome": "At 8:00 and 21:00 the owner gets three lines made from the company's records: what moved, what stopped (who, why, back when) and what needs the owner.",
+      "scope": ["A digest built without a model", "Its mark, card and call"],
+      "non_goals": ["No model call to write it"],
+      "invariants": ["INV-016"],
+      "acceptance_criteria": [
+        "The report has exactly the three lines and names who, why and when for what stopped",
+        "It is made once per time, kept, and marked read by the owner"
+      ],
+      "evidence": [
+        "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
+        "Since 10/27, 21 of 203 owner messages asked how things stood"
+      ]
+    },
+    {
+      "id": "CO-138",
+      "status": "pending",
+      "priority": 360,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-138"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "title": "Waiting employees and autonomous employees",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-137"],
+      "outcome": "The owner can make an employee autonomous with a mission, done criteria, an interval, a daily token cap and quiet hours; OpenCEO wakes them and they move their work one step and report one line.",
+      "scope": [
+        "The autonomy setting and its office dialog",
+        "Waking at the interval and when the plan comes back",
+        "One-line progress in the report"
+      ],
+      "non_goals": ["No owner authority from a wake"],
+      "invariants": ["INV-010"],
+      "acceptance_criteria": [
+        "A waiting employee is never woken",
+        "An autonomous employee is woken at its interval unless busy, resting, on leave, fallen, in quiet hours or over its daily tokens",
+        "The first line of the woken turn's reply reaches the report"
+      ],
+      "evidence": [
+        "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main."
+      ]
+    },
+    {
+      "id": "CO-139",
+      "status": "pending",
+      "priority": 361,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-139"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "title": "Fewer tokens: Artifact only where chosen, tools by role, own team only, capped work runs, tokens per request",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "scripts/lib/company-env.mjs",
+        "tests/company-env.test.mjs",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-138"],
+      "outcome": "Runs carry only the tools and brief their employee needs, long work is cut into fresh runs, and the request list shows what each request cost.",
+      "scope": [
+        "Artifact per employee through the room's Claude Code settings",
+        "Colleague tools and the Publisher paragraph by role",
+        "Own team and own rows of the org table",
+        "A step cap with wip and continuation for work runs",
+        "Tokens per request"
+      ],
+      "non_goals": ["No change to Mind Atlas's bridge"],
+      "invariants": ["INV-016"],
+      "acceptance_criteria": [
+        "Without the setting a room denies the Artifact tools; with it the room's settings turn them on",
+        "Tools that change the company go only to secretaries and leaders; Publisher tools only to posting employees and Publisher work",
+        "The brief describes only the employee's own teams and rows",
+        "A work run past the cap is stopped, committed as wip and continued in a new run",
+        "Each request in the list shows its measured tokens and unmeasured runs"
+      ],
+      "evidence": [
+        "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
+        "2026-11-07 on this PC Claude Code 2.1.302 read 39,913 tokens first with the Artifact tools and 27,375 with them denied in the room's settings"
+      ]
+    },
+    {
+      "id": "CO-140",
+      "status": "pending",
+      "priority": 362,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-140"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "title": "The team leader integrates each project daily",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-139"],
+      "outcome": "Each day OpenCEO tells one leader per project which branches are ahead of main and which worktrees hold uncommitted work, so finished work is merged and checked together.",
+      "scope": [
+        "A mechanical scan of each project's worktrees and branches",
+        "One daily notice per project to one team leader",
+        "The brief's rule to end with the gate or wip"
+      ],
+      "non_goals": ["No merging by OpenCEO itself"],
+      "invariants": ["INV-010"],
+      "acceptance_criteria": [
+        "A project with branches ahead of main or dirty worktrees gets one notice a day to one leader",
+        "A project with nothing to integrate gets none"
+      ],
+      "evidence": [
+        "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
+        "2026-11-06 the lost schedule update showed only when Mitsuki's and Shin's work were merged together"
+      ]
     }
   ]
 }

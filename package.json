@@ -31,6 +31,7 @@
     "format": "prettier --write . --ignore-path .gitignore --ignore-path config/prettierignore",
     "format:check": "prettier --check . --ignore-path .gitignore --ignore-path config/prettierignore",
     "gate": "node scripts/gate.mjs",
+    "id": "node scripts/next-id.mjs",
     "infra:doctor": "node scripts/infra.mjs doctor",
     "infra:down": "node scripts/infra.mjs down",
     "infra:reset": "node scripts/infra.mjs reset",
