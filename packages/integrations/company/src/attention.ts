@@ -20,7 +20,8 @@ export type CallKind =
   | "fallen"
   | "needed"
   | "missed"
-  | "decision";
+  | "decision"
+  | "digest";
 
 export interface AttentionCall {
   /** The same call keeps the same key until it is answered. */
@@ -45,6 +46,11 @@ export interface AttentionCall {
    * goes on with its reminders instead of starting them again (CO-128).
    */
   readonly since?: string;
+  /**
+   * A morning or evening report (ADR 0153): how many moved, stopped and
+   * need the owner. Numbers only, so a call can leave this PC.
+   */
+  readonly counts?: readonly [number, number, number];
 }
 
 /**
@@ -209,6 +215,20 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
       about: shortWords(decision.question),
     });
   }
+  // The morning or evening report the owner has not read (ADR 0153). It is
+  // OpenCEO's, so it names no employee.
+  if (view.digest)
+    calls.push({
+      key: `digest:openceo:${view.digest.id}`,
+      kind: "digest",
+      employeeId: "",
+      name: view.digest.title,
+      urgent: false,
+      project: "",
+      about: "",
+      counts: view.digest.counts,
+      since: view.digest.at,
+    });
   return calls.sort((a, b) => Number(b.urgent) - Number(a.urgent));
 }
 
@@ -363,6 +383,7 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
     needed: `${call.name}が社長の操作を待っています`,
     missed: `${call.name}の予定が始まれませんでした`,
     decision: `${call.name}が決めてほしいことがあります`,
+    digest: call.name,
   };
   const again = count > 1 ? `（${String(count)}回目）` : "";
   // Which work (CO-076): a project's work, or a conversation.
@@ -372,6 +393,21 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
       : call.project
         ? `「${call.project}」の仕事`
         : "会話";
+  // A report says its three numbers and nothing else: who and what stay on
+  // this PC (INV-017).
+  if (call.kind === "digest") {
+    const [moved, stopped, needs] = call.counts ?? [0, 0, 0];
+    return {
+      key: call.key,
+      kind: call.kind,
+      employeeId: "",
+      title: `${what.digest}${again}`,
+      body: `進んだこと ${String(moved)}件・止まっていること ${String(stopped)}件・社長に要ること ${String(needs)}件。開くと、3行の報告が出ます。`,
+      detail: "",
+      urgent: false,
+      count,
+    };
+  }
   return {
     key: call.key,
     kind: call.kind,

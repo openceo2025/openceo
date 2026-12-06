@@ -7,6 +7,7 @@ import type { LedgerView } from "./ledger.ts";
 import type { DreamingView } from "./posting-memory.ts";
 import type {
   AttentionView,
+  AutonomyChange,
   BroadcastView,
   CompanyView,
   DeviceSummary,
@@ -340,6 +341,28 @@ export class CompanyClient {
     return this.call<unknown>(`/decisions/${encodeURIComponent(id)}/answer`, {
       method: "POST",
       body: { option },
+    });
+  }
+
+  /**
+   * Makes somebody an autonomous employee, sets them back to a waiting one,
+   * or changes how they are woken (ADR 0153). Only what is given changes.
+   */
+  setAutonomy(
+    employeeId: string,
+    change: AutonomyChange,
+  ): Promise<EmployeeView> {
+    return this.call<EmployeeView>(
+      `/employees/${encodeURIComponent(employeeId)}/autonomy`,
+      { method: "POST", body: change },
+    );
+  }
+
+  /** The owner read a morning or evening report (ADR 0153). */
+  readDigest(id: string): Promise<unknown> {
+    return this.call<unknown>(`/digests/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+      body: {},
     });
   }
 

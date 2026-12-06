@@ -513,3 +513,42 @@ test("a missed start is not called once read, or while they sleep off a plan's l
     "missed",
   );
 });
+
+test("an unread morning or evening report calls once, with numbers and no names or words (ADR 0153)", () => {
+  const calls = attentionCalls(
+    view([employee()], {
+      digest: {
+        id: "20261206T230000000Z",
+        at: "2026-12-06T23:00:20.000Z",
+        title: "朝の報告（12/07 08:00）",
+        lines: [
+          "進んだこと: 依頼1件（ナオ「記事を書いて」）",
+          "止まっていること: なし",
+          "社長に要ること: 判断1件（ナオ「X の投稿を再開しますか？」）",
+        ],
+        counts: [1, 0, 1],
+      },
+    }),
+  );
+  assert.deepEqual(
+    calls.map((one) => one.key),
+    ["digest:openceo:20261206T230000000Z"],
+  );
+  const [call] = calls;
+  assert.ok(call);
+  assert.equal(call.urgent, false);
+  assert.deepEqual(reminderMinutes(call), [0]);
+  const note = noteFor(call, 1);
+  assert.equal(note.title, "朝の報告（12/07 08:00）");
+  assert.equal(
+    note.body,
+    "進んだこと 1件・止まっていること 0件・社長に要ること 1件。開くと、3行の報告が出ます。",
+  );
+  // What may leave this PC names nobody and quotes nothing (INV-017).
+  assert.doesNotMatch(
+    `${note.title}${note.body}${note.detail}`,
+    /ナオ|記事|投稿/u,
+  );
+  // Read, it is not in the view and calls nobody.
+  assert.deepEqual(attentionCalls(view([employee()])), []);
+});

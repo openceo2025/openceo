@@ -83,6 +83,7 @@ export {
   worksThePc,
 } from "./attention.ts";
 export type { AttentionCall, CallKind } from "./attention.ts";
+export { DEFAULT_AUTONOMY, intervalText } from "./autonomy.ts";
 export type {
   AttentionView,
   BridgeStatus,
@@ -98,7 +99,10 @@ export type {
   PermissionsRow,
   PermissionsView,
   PublicationBinding,
+  AutonomyChange,
+  AutonomyView,
   DecisionView,
+  DigestView,
   ScheduleView,
   ServiceError,
   TalkRequest,

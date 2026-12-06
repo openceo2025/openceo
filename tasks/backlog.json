@@ -10318,7 +10318,7 @@
     },
     {
       "id": "CO-137",
-      "status": "pending",
+      "status": "done",
       "priority": 359,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -10343,6 +10343,8 @@
         "packages/integrations/company/**",
         "apps/web/**",
         "docs/**",
+        "README.md",
+        "README.ja.md",
         "tasks/backlog.json"
       ],
       "depends_on": ["CO-136"],
@@ -10361,7 +10363,7 @@
     },
     {
       "id": "CO-138",
-      "status": "pending",
+      "status": "done",
       "priority": 360,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -10386,13 +10388,15 @@
         "packages/integrations/company/**",
         "apps/web/**",
         "docs/**",
+        "README.md",
+        "README.ja.md",
         "tasks/backlog.json"
       ],
       "depends_on": ["CO-137"],
       "outcome": "The owner can make an employee autonomous with a mission, done criteria, an interval, a daily token cap and quiet hours; OpenCEO wakes them and they move their work one step and report one line.",
       "scope": [
         "The autonomy setting and its office dialog",
-        "Waking at the interval and when the plan comes back",
+        "Waking at the interval; after a plan comes back, at the next minute once the interval has passed",
         "One-line progress in the report"
       ],
       "non_goals": ["No owner authority from a wake"],

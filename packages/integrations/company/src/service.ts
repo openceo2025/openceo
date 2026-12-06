@@ -245,9 +245,30 @@ import {
   type OwnerDecision,
 } from "./decisions.ts";
 import {
+  DEFAULT_AUTONOMY,
+  changedAutonomy,
+  movedNothing,
+  progressLine,
+  readAutonomyRecord,
+  saysDone,
+  spentOn,
+  wakeCheck,
+  wakeWords,
+  withSpent,
+  type AutonomyRecord,
+} from "./autonomy.ts";
+import {
+  digestLines,
+  digestTitle,
+  isDigest,
+  latestSlot,
+  type Digest,
+} from "./digest.ts";
+import {
   DEFAULT_TIME_ZONE,
   catchUpMs,
   clockIn,
+  dayIn,
   isRepeat,
   isTimeZone,
   nextAt,
@@ -295,7 +316,9 @@ import type {
   ColleagueView,
   PermissionsView,
   ScheduleView,
+  AutonomyView,
   DecisionView,
+  DigestView,
 } from "./types.ts";
 
 /**
@@ -440,6 +463,10 @@ const NOTICE_RETRY_MINUTES = 15;
 const NOTICE_CHECK_MS = 5 * 60_000;
 /** How often schedules are looked at (ADR 0109). */
 const SCHEDULE_CHECK_MS = 60_000;
+/** How many one-line progress reports are kept (ADR 0153). */
+const PROGRESS_KEPT = 200;
+/** How many morning and evening reports are kept: a month of them. */
+const DIGESTS_KEPT = 60;
 /** How often a booked restart looks for its moment (ADR 0150). */
 const RESTART_CHECK_MS = 5_000;
 /**
@@ -830,6 +857,8 @@ export class CompanyService {
       ...(this.child ? { child: true } : {}),
       // What employees asked the owner to decide (ADR 0153).
       ...(!this.child ? { decisions: await this.decisionViews() } : {}),
+      // The morning or evening report the owner has not read (ADR 0153).
+      ...(!this.child ? await this.unreadDigest() : {}),
       // Which calls go out besides the browser's, so the office does not
       // show the same one twice (ADR 0102). Never the ntfy topic.
       ...(!this.child
@@ -1029,8 +1058,10 @@ export class CompanyService {
       !busy && (queuedWork || this.starting.has(profile.id))
         ? { what: (queuedWork?.request ?? "").slice(0, 80) }
         : null;
+    const autonomy = this.child ? null : await this.autonomyView(profile.id);
     return {
       id: profile.id,
+      ...(autonomy ? { autonomy } : {}),
       ...(startingWork ? { startingWork } : {}),
       ...(this.publicationReviews
         ? {
@@ -1525,6 +1556,412 @@ export class CompanyService {
         ),
       );
     }
+  }
+
+  // ------------------------------------------------------------ autonomy
+
+  private async autonomy(): Promise<AutonomyRecord> {
+    return readAutonomyRecord(await this.store.companyRecord("autonomy"));
+  }
+
+  private autonomyWrites: Promise<unknown> = Promise.resolve();
+
+  /** One change at a time, made on what is kept then, so none is lost. */
+  private changeAutonomy(
+    change: (kept: AutonomyRecord) => AutonomyRecord,
+  ): Promise<AutonomyRecord> {
+    const next = this.autonomyWrites.then(async () => {
+      const value = change(await this.autonomy());
+      const kept = {
+        ...value,
+        progress: value.progress.slice(-PROGRESS_KEPT),
+      };
+      await this.store.saveCompanyRecord("autonomy", kept);
+      return kept;
+    });
+    this.autonomyWrites = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Somebody's setting as the office shows it; null for one never set. */
+  private async autonomyView(employeeId: string): Promise<AutonomyView | null> {
+    const kept = await this.autonomy();
+    const setting = kept.settings[employeeId];
+    if (!setting) return null;
+    const last = kept.progress.findLast((one) => one.employeeId === employeeId);
+    return {
+      ...setting,
+      spentToday: spentOn(
+        kept.state[employeeId],
+        dayIn(this.now(), this.timeZone),
+      ),
+      ...(last ? { lastLine: { at: last.at, line: last.line } } : {}),
+    };
+  }
+
+  /**
+   * The owner makes somebody an autonomous employee, sets them back to a
+   * waiting one, or changes how they are woken (ADR 0153). Only what is
+   * given changes.
+   */
+  async setAutonomy(employeeId: string, body: unknown): Promise<EmployeeView> {
+    this.refuseInChildRoom();
+    const profile = await this.requireEmployee(employeeId);
+    const current =
+      (await this.autonomy()).settings[profile.id] ?? DEFAULT_AUTONOMY;
+    const changed = changedAutonomy(current, body);
+    if (!changed.ok) throw new ServiceRefusal(changed.problem);
+    await this.changeAutonomy((kept) => ({
+      ...kept,
+      settings: { ...kept.settings, [profile.id]: changed.value },
+      // A changed setting waits its own interval from the start again.
+      state: {
+        ...kept.state,
+        [profile.id]: { ...kept.state[profile.id], idle: 0 },
+      },
+    }));
+    if (changed.value.on !== current.on) {
+      await this.store.remember(profile.id, {
+        kind: "note",
+        text: changed.value.on
+          ? "社長があなたを自律的社員にしました。OpenCEO が決まった間隔であなたを起こします。起こす言葉は社長の言葉ではなく、何の承認でもありません。"
+          : "社長があなたを指示待ち社員に戻しました。OpenCEO はあなたを起こしません。",
+      });
+      await this.store.appendLog({
+        from: OPENCEO_SPEAKER,
+        to: profile.id,
+        text: changed.value.on
+          ? `（社長が${profile.name}を自律的社員にしました）`
+          : `（社長が${profile.name}を指示待ち社員に戻しました）`,
+      });
+    }
+    return await this.employeeView(profile);
+  }
+
+  /**
+   * Wakes the autonomous employees whose time has come (ADR 0153). A waiting
+   * employee is never woken. Waking is OpenCEO's own words: the turn is a
+   * system turn, so nothing in it is the owner's approval.
+   */
+  private async wakeAutonomous(): Promise<void> {
+    if (await this.restartHeld()) return;
+    const kept = await this.autonomy();
+    const now = this.now();
+    const day = dayIn(now, this.timeZone);
+    const free = {
+      onLeave: false,
+      resting: false,
+      fallen: false,
+      busy: false,
+      day,
+    };
+    for (const [id, setting] of Object.entries(kept.settings)) {
+      // The clock, the quiet hours and the day's tokens first: they need
+      // nothing read.
+      if (!wakeCheck(setting, kept.state[id], free, now, this.timeZone).wake)
+        continue;
+      const profile = await this.store.employee(id);
+      if (!profile) continue;
+      const check = wakeCheck(
+        setting,
+        kept.state[id],
+        {
+          onLeave: (await this.store.onLeave()).includes(id),
+          resting: (await this.restingOf(profile)) !== null,
+          fallen: await this.fallen(profile, await this.store.latestTurn(id)),
+          busy:
+            (await this.busy(id)) ||
+            this.starting.has(id) ||
+            this.selfWork.has(id) ||
+            (await this.store.queue()).some((one) => one.to === id),
+          day,
+        },
+        now,
+        this.timeZone,
+      );
+      if (!check.wake) continue;
+      // Mind Atlas is not there, or their tool is not: nothing they start
+      // would run, and a failed turn every interval helps nobody. Asked
+      // anew, as starting a turn asks.
+      if (!(await this.reach(profile, true)).ok) continue;
+      const organization = withSecretary(await this.store.organization());
+      const role = organization.roles[id];
+      const mine = new Set(
+        (await this.store.assignments())
+          .filter((one) => one.employeeId === id)
+          .map((one) => one.projectId),
+      );
+      let started: { turn: TurnView };
+      try {
+        started = await this.startTurn(profile, {
+          said: wakeWords({
+            name: profile.name,
+            role: role ? { title: role.title, mission: role.mission } : null,
+            doneWhen: setting.doneWhen,
+            wait: (await this.waitNotes())[id]?.what ?? "",
+            projects: (await this.store.projects())
+              .filter((one) => mine.has(one.id))
+              .map((one) => one.name),
+          }),
+          company: true,
+          source: { origin: "system" },
+        });
+      } catch (error) {
+        await this.store.diagnose(error).catch(() => undefined);
+        continue;
+      }
+      // One that could not begin has no end to read: it counts as a wake
+      // that moved nothing, so what keeps failing is tried less often.
+      const began = started.turn.status !== "failed";
+      await this.changeAutonomy((record) => ({
+        ...record,
+        state: {
+          ...record.state,
+          [id]: {
+            ...record.state[id],
+            lastWakeAt: now.toISOString(),
+            ...(began
+              ? { wakeTurnId: started.turn.id }
+              : { idle: (record.state[id]?.idle ?? 0) + 1 }),
+          },
+        },
+      }));
+    }
+  }
+
+  /**
+   * A woken turn ended: its first line is what moved, for the reports. A
+   * turn that moved nothing lengthens the wait; one that says the done
+   * condition is met sets its employee back to waiting (ADR 0153).
+   */
+  private async noteWakeEnd(
+    turn: TurnView,
+    outcome: { status: string; resuming?: boolean; stopped?: boolean },
+  ): Promise<void> {
+    // After the write that names the woken turn, however soon it ended.
+    await this.autonomyWrites;
+    const kept = await this.autonomy();
+    const id = turn.employeeId;
+    const woke = kept.state[id]?.wakeTurnId;
+    if (!woke || (woke !== turn.id && woke !== turn.resumeOf)) return;
+    // Carried on when the plan comes back: that turn's end is read instead.
+    if (outcome.resuming) return;
+    // Not news one by one: its first line goes into the next report. One
+    // that failed stays unread, so the owner sees why.
+    if (outcome.status === "completed") {
+      const seen = (await this.store.seenTurns()).filter(
+        (one) => one !== turn.id,
+      );
+      await this.store.saveSeenTurns([...seen, turn.id]);
+    }
+    const line =
+      outcome.status === "completed" && !outcome.stopped
+        ? progressLine(turn.reply)
+        : "";
+    const nothing = movedNothing(line);
+    const done = !nothing && saysDone(line);
+    const at = this.now().toISOString();
+    await this.changeAutonomy((record) => {
+      const state = { ...record.state[id] };
+      delete (state as { wakeTurnId?: string }).wakeTurnId;
+      const setting = record.settings[id];
+      return {
+        settings:
+          done && setting
+            ? { ...record.settings, [id]: { ...setting, on: false } }
+            : record.settings,
+        state: {
+          ...record.state,
+          [id]: {
+            ...state,
+            // The owner stopping it says nothing about what there is to do.
+            idle: outcome.stopped
+              ? (state.idle ?? 0)
+              : nothing
+                ? (state.idle ?? 0) + 1
+                : 0,
+          },
+        },
+        progress: nothing
+          ? record.progress
+          : [...record.progress, { employeeId: id, at, turnId: turn.id, line }],
+      };
+    });
+    if (done) {
+      const name = (await this.store.employee(id))?.name ?? "";
+      await this.store.appendLog({
+        from: OPENCEO_SPEAKER,
+        to: id,
+        text: `（${name}が完了の条件を満たしたと報告したので、指示待ち社員に戻しました:「${line}」）`,
+      });
+    }
+  }
+
+  /** Somebody left the company: their waking goes with them. */
+  private async forgetAutonomy(employeeId: string): Promise<void> {
+    if (!(await this.autonomy()).settings[employeeId]) return;
+    const without = <T>(all: Readonly<Record<string, T>>): Record<string, T> =>
+      Object.fromEntries(
+        Object.entries(all).filter(([id]) => id !== employeeId),
+      );
+    await this.changeAutonomy((record) => ({
+      ...record,
+      settings: without(record.settings),
+      state: without(record.state),
+    }));
+  }
+
+  /** A run's measured tokens count toward an autonomous employee's day. */
+  private async noteSpent(
+    employeeId: string,
+    tokens: number | null,
+  ): Promise<void> {
+    if (this.child || tokens === null || tokens <= 0) return;
+    if (!(await this.autonomy()).settings[employeeId]?.on) return;
+    const day = dayIn(this.now(), this.timeZone);
+    await this.changeAutonomy((record) => ({
+      ...record,
+      state: {
+        ...record.state,
+        [employeeId]: withSpent(record.state[employeeId], day, tokens),
+      },
+    }));
+  }
+
+  // -------------------------------------------- the morning and evening report
+
+  private async digests(): Promise<Digest[]> {
+    const kept = (await this.store.companyRecord("digests")) as {
+      digests?: unknown;
+    } | null;
+    return Array.isArray(kept?.digests) ? kept.digests.filter(isDigest) : [];
+  }
+
+  /**
+   * At 8:00 and 21:00 on the owner's clock, three lines from the company's
+   * own records, with no model (ADR 0153): what moved, what stopped, what
+   * needs the owner. Made once per time and kept. One with nothing in any
+   * line is kept as read: it is not shown and calls nobody.
+   */
+  private async makeDigest(): Promise<void> {
+    const now = this.now();
+    const slot = latestSlot(now, this.timeZone);
+    // The time it is for, without the marks an address would need escaped.
+    const id = slot.at.toISOString().replace(/[-:.]/gu, "");
+    const all = await this.digests();
+    if (all.some((one) => one.id === id)) return;
+    // After the last report and up to now: what ends while this one is
+    // being written is the next one's, so nothing is said twice or missed.
+    const since =
+      all.at(-1)?.at ??
+      new Date(slot.at.getTime() - 13 * 3600_000).toISOString();
+    const until = now.toISOString();
+    const view = await this.view();
+    const autonomy = await this.autonomy();
+    const nameOf = (employeeId: string) =>
+      view.employees.find((one) => one.id === employeeId)?.name ?? "";
+    const requests: { name: string; said: string }[] = [];
+    const work: { name: string; said: string }[] = [];
+    for (const one of view.employees) {
+      for (const turn of await this.store.turnsOf(one.id)) {
+        if (
+          turn.status !== "completed" ||
+          !turn.finishedAt ||
+          turn.finishedAt <= since ||
+          turn.finishedAt > until ||
+          turn.system
+        )
+          continue;
+        if (turn.projectId) work.push({ name: one.name, said: turn.said });
+        else if (ownersOwnTurn(turn))
+          requests.push({ name: one.name, said: turn.said });
+      }
+    }
+    const said = digestLines({
+      requests,
+      work,
+      progress: autonomy.progress
+        .filter((one) => one.at > since && one.at <= until)
+        .map((one) => ({ name: nameOf(one.employeeId), line: one.line })),
+      stopped: view.employees.flatMap((one) =>
+        one.onLeave
+          ? []
+          : one.resting
+            ? [
+                {
+                  name: one.name,
+                  why: "利用枠",
+                  // Not every plan says when it comes back.
+                  back: one.resting.until
+                    ? clockIn(new Date(one.resting.until), this.timeZone)
+                    : "",
+                },
+              ]
+            : one.fallen
+              ? [{ name: one.name, why: "ログイン切れ", back: "" }]
+              : [],
+      ),
+      decisions: (view.decisions ?? []).map((one) => ({
+        name: one.name,
+        question: one.question,
+      })),
+      approvals: view.employees
+        .filter((one) => one.approval)
+        .map((one) => one.name),
+      ownerWaits: view.employees.flatMap((one) =>
+        (one.pending ?? []).flatMap((wait) =>
+          wait.kind === "waiting" && wait.ownerAction && !wait.stale
+            ? [{ name: one.name, what: wait.what }]
+            : [],
+        ),
+      ),
+    });
+    const digest: Digest = {
+      id,
+      at: until,
+      title: digestTitle(slot.time, slot.at, this.timeZone),
+      lines: said.lines,
+      counts: said.counts,
+      ...(said.counts.every((count) => count === 0) ? { readAt: until } : {}),
+    };
+    await this.store.saveCompanyRecord("digests", {
+      digests: [...all, digest].slice(-DIGESTS_KEPT),
+    });
+  }
+
+  /** The newest report of the last day the owner has not read, if any. */
+  private async unreadDigest(): Promise<{ digest?: DigestView }> {
+    const newest = (await this.digests()).at(-1);
+    if (
+      !newest ||
+      newest.readAt ||
+      this.now().getTime() - Date.parse(newest.at) > 24 * 3600_000
+    )
+      return {};
+    return {
+      digest: {
+        id: newest.id,
+        at: newest.at,
+        title: newest.title,
+        lines: newest.lines,
+        counts: newest.counts,
+      },
+    };
+  }
+
+  /** The owner read a report: it and the ones before it are read. */
+  async readDigest(id: string): Promise<{ read: boolean }> {
+    this.refuseInChildRoom();
+    const all = await this.digests();
+    const at = all.findIndex((one) => one.id === id);
+    if (at < 0) throw new ServiceRefusal("その報告は見つかりません。", 404);
+    const readAt = this.now().toISOString();
+    await this.store.saveCompanyRecord("digests", {
+      digests: all.map((one, index) =>
+        index <= at && !one.readAt ? { ...one, readAt } : one,
+      ),
+    });
+    return { read: true };
   }
 
   // -------------------------------------------------------------- hiring
@@ -3653,6 +4090,11 @@ export class CompanyService {
       },
       runId ? record : undefined,
     );
+    await this.noteSpent(profile.id, counted.totalTokens).catch(
+      async (error: unknown) => {
+        await this.store.diagnose(error).catch(() => undefined);
+      },
+    );
     // What an Anthropic API employee spent, as Claude Code reports it.
     const spent =
       profile.agency === "anthropic-api"
@@ -4156,7 +4598,9 @@ export class CompanyService {
 
   /**
    * What OpenCEO does on its own every minute, after the schedules
-   * (ADR 0153): resumes kept with their plans.
+   * (ADR 0153): resumes kept with their plans, decisions past their
+   * deadline, waits it can see are over, autonomous employees whose time
+   * has come, and the morning and evening report.
    */
   async runRoutines(): Promise<void> {
     if (this.routinesRunning || this.child) return;
@@ -4166,6 +4610,8 @@ export class CompanyService {
         () => this.alignResumes(),
         () => this.settleDecisions(),
         () => this.clearDoneWaits(),
+        () => this.wakeAutonomous(),
+        () => this.makeDigest(),
       ]) {
         await routine().catch(async (error: unknown) => {
           await this.store.diagnose(error).catch(() => undefined);
@@ -4245,6 +4691,9 @@ export class CompanyService {
     };
     await this.store.saveTurn(done);
     if (!this.child) {
+      await this.noteWakeEnd(done, outcome).catch(async (error: unknown) => {
+        await this.store.diagnose(error).catch(() => undefined);
+      });
       await this.measureTurn(done, mode, outcome).catch(
         async (error: unknown) => {
           await this.store.diagnose(error).catch(() => undefined);
@@ -7167,6 +7616,8 @@ export class CompanyService {
         (one) => one.to !== profile.id && one.from !== profile.id,
       ),
     );
+    // Nobody who is gone is woken (ADR 0153).
+    await this.forgetAutonomy(profile.id);
     const organization = await this.store.organization();
     for (const [id, role] of Object.entries(organization.roles)) {
       if (id !== profile.id && role.reportsTo === profile.id) {

@@ -62,6 +62,8 @@ export const LINES = {
     needed: "{name}が社長の操作を待っています",
     /** {name} — a decision they asked for (ADR 0153). */
     decision: "{name}が決めてほしいことがあります",
+    /** {name} — the report's own title: 朝の報告（12/07 08:00）(ADR 0153). */
+    digest: "{name}",
     /** {name} — a run asked the owner something (ADR 0102). */
     question: "{name}が質問しています",
     /** {name} */
@@ -381,6 +383,8 @@ export const LINES = {
     notify: "通知をこのタブで受け取る",
     /** {n} — decisions employees asked the owner for (ADR 0153). */
     decisions: "判断 {n}",
+    /** A morning or evening report the owner has not read (ADR 0153). */
+    digest: "報告あり",
   },
   /** A decision an employee asked the owner for (ADR 0153). */
   decision: {
@@ -899,6 +903,42 @@ export const LINES = {
     /** Under the name of somebody on leave (ADR 0080). */
     onLeaveWord: "休職中",
     /** How hard somebody thinks, set by the owner (ADR 0080). */
+    /**
+     * Waiting employees and autonomous employees (ADR 0153): whether OpenCEO
+     * wakes somebody, how often, and where it stops.
+     */
+    autonomy: "自律",
+    /** {name}, {interval} */
+    autonomyOff:
+      "{name}は指示待ち社員です。話しかけたときと、頼まれたときだけ動きます。\n自律的社員にすると、OpenCEO が{interval}ごとに起こし、役割に向けて一歩ずつ進めます。進んだことは、朝と夜の報告に1行で出ます。\n起こす言葉は社長の承認ではありません。公開・送信・支払い・削除は、今までどおり許可を待ちます。",
+    /** {name}, {interval}, {tokens}, {spent}, {quiet}, {done}, {last} */
+    autonomyOn:
+      "{name}は自律的社員です。\n起こす間隔: {interval}（進めることがなければ、間隔を延ばします）\n1日の上限: {tokens} トークン（今日 {spent}）\n起こさない時間: {quiet}\n完了の条件: {done}\n最後の報告: {last}",
+    /** After either: the role is what an autonomous employee works toward. */
+    autonomyNoRole:
+      "\n（役割がまだ決まっていません。先に「役割」を書くと、起きたときに何を進めるかが分かります）",
+    autonomyStart: "自律的社員にする",
+    autonomyStop: "指示待ち社員に戻す",
+    autonomyInterval: "間隔を変える",
+    autonomyTokens: "1日の上限を変える",
+    autonomyQuiet: "起こさない時間を変える",
+    autonomyDone: "完了の条件を書く",
+    autonomyBack: "もどる",
+    /** {name}, {interval} */
+    autonomyIntervalAsk:
+      "{name}を、どのくらいの間隔で起こしますか？　いま: {interval}",
+    /** {name}, {tokens} */
+    autonomyTokensAsk:
+      "{name}の1日の上限は、何トークンにしますか？　いま: {tokens}\nその日に測れた使用量がここに届くと、次の日まで起こしません。",
+    /** {name}, {quiet} */
+    autonomyQuietAsk: "{name}を起こさない時間帯は？　いま: {quiet}",
+    autonomyQuietNone: "なし",
+    autonomyDonePlaceholder:
+      "何ができたら完了か（例: 一覧のページが公開できる状態になっている）",
+    autonomyDoneNone: "（まだ書かれていません）",
+    autonomyLastNone: "（まだありません）",
+    /** {error} */
+    autonomyFailed: "（変えられませんでした。{error}）",
     effort: "考える深さ",
     /** {name}, {effort} */
     effortAsk:

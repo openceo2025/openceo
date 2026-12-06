@@ -100,6 +100,11 @@ test("an urgent push is priority 5; the topic is never in an error", async () =>
     ntfyMessage(note({ kind: "reply" }), settings, "")["priority"],
     3,
   );
+  // A morning or evening report stops nobody: as quiet as a reply (ADR 0153).
+  assert.equal(
+    ntfyMessage(note({ kind: "digest" }), settings, "")["priority"],
+    3,
+  );
   assert.equal("click" in ntfyMessage(note(), settings, ""), false);
   // The owner's words never leave this PC.
   assert.doesNotMatch(

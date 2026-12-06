@@ -6,10 +6,13 @@ import {
   type ToolKind,
 } from "@openceo/domain";
 import type {
+  AutonomyChange,
+  AutonomyView,
   BroadcastView,
   CompanyView,
   DecisionView,
   DeviceSummary,
+  DigestView,
   ImprovementsView,
   LedgerView,
   LogEntry,
@@ -24,9 +27,11 @@ import type {
   PublicationBinding,
 } from "@openceo/integration-company";
 import {
+  DEFAULT_AUTONOMY,
   MAX_EMPLOYEE_REQUEST,
   MAX_ROOM_EXTRA,
   attentionCalls,
+  intervalText,
   employeesFor,
   lastRoomRow,
   roomExtraOf,
@@ -346,6 +351,13 @@ export interface CompanyLink {
   ): Promise<unknown>;
   /** The owner answers a decision an employee asked for (ADR 0153). */
   answerDecision?(id: string, option: number): Promise<unknown>;
+  /**
+   * Makes somebody an autonomous employee, sets them back to a waiting one,
+   * or changes how they are woken (ADR 0153).
+   */
+  setAutonomy?(employeeId: string, change: AutonomyChange): Promise<unknown>;
+  /** The owner read a morning or evening report (ADR 0153). */
+  readDigest?(id: string): Promise<unknown>;
   /** Turns the secretary's automatic retrospective on or off (ADR 0078). */
   setRetrospectiveAuto?(auto: boolean): Promise<unknown>;
   /** The notebook open in Mind Atlas now is the right one (ADR 0078). */
@@ -1474,7 +1486,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         }
       }
       if (count === 0) continue;
-      if (call.urgent || call.kind !== "reply")
+      // A reply and a report do not ring: nobody is stopped for them.
+      if (call.urgent || (call.kind !== "reply" && call.kind !== "digest"))
         company?.alert?.({ urgent: call.urgent });
       const tell = company?.notify;
       if (!tell || covered) continue;
@@ -1505,6 +1518,15 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     view: CompanyView,
     count: number,
   ): { title: string; body: string; tag: string; urgent: boolean } {
+    // A report is OpenCEO's: its title, then its three lines (ADR 0153).
+    if (call.kind === "digest") {
+      return {
+        title: fill(LINES.notify.digest, { name: call.name }),
+        body: (view.digest?.lines ?? []).join("\n"),
+        tag: call.key,
+        urgent: false,
+      };
+    }
     const employee = view.employees.find((one) => one.id === call.employeeId);
     const title =
       (call.urgent ? LINES.notify.urgent : "") +
@@ -1572,6 +1594,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   let renameFor: { person: Person; employeeId: string } | null = null;
   /** Whose role the text box takes, while it is open. */
   let roleFor: { person: Person; employeeId: string } | null = null;
+  /** Whose done condition the text box takes, while it is open (ADR 0153). */
+  let doneFor: { person: Person; employeeId: string } | null = null;
   /** True while the text box takes what the owner says to everybody. */
   let toEverybody = false;
   /** True while the text box takes where new projects go (ADR 0086). */
@@ -1757,6 +1781,21 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       if (decision) {
         if (menu.open) closeMenu();
         showDecision(decision);
+      }
+      return;
+    }
+    // A report opens as its three lines (ADR 0153); one already read is
+    // not shown again.
+    if (key.startsWith("digest:")) {
+      if (!companyView) {
+        callToOpen = key;
+        return;
+      }
+      callToOpen = null;
+      const digest = companyView.digest;
+      if (digest && digest.id === key.split(":")[2]) {
+        if (menu.open) closeMenu();
+        showDigest(digest);
       }
       return;
     }
@@ -2768,6 +2807,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       !waking &&
       !budgetFor &&
       !roleFor &&
+      !doneFor &&
       !renameFor &&
       !toEverybody &&
       !addingProject &&
@@ -2789,6 +2829,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     waking = null;
     budgetFor = null;
     roleFor = null;
+    doneFor = null;
     compose.hidden = true;
     field.value = "";
     send.disabled = false;
@@ -3334,6 +3375,14 @@ export function mountOffice(options: MountOptions): OfficeHandle {
             },
           ]
         : []),
+      ...(settings && company?.setAutonomy
+        ? [
+            {
+              label: LINES.company.autonomy,
+              action: () => showAutonomy(person, current),
+            },
+          ]
+        : []),
       ...(settings && company?.setAccess
         ? [
             {
@@ -3440,6 +3489,234 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         CLOSE(),
       ],
     );
+  }
+
+  /** "22:00〜07:00", or that there are none. */
+  const quietText = (quiet: AutonomyView["quiet"]): string =>
+    quiet ? `${quiet.from}〜${quiet.to}` : LINES.company.autonomyQuietNone;
+
+  /**
+   * Whether OpenCEO wakes somebody, how often and where it stops (ADR 0153).
+   * A waiting employee is offered one button; an autonomous one their
+   * setting, today's use and the last line they reported.
+   */
+  function showAutonomy(person: Person, employee: EmployeeView): void {
+    if (!company?.setAutonomy) return;
+    const now = employee.autonomy;
+    const noRole = employee.role?.title ? "" : LINES.company.autonomyNoRole;
+    const again = () => employeeOf(employee.id) ?? employee;
+    if (!now?.on) {
+      say(
+        person,
+        fill(LINES.company.autonomyOff, {
+          name: employee.name,
+          interval: intervalText(
+            now?.everyMinutes ?? DEFAULT_AUTONOMY.everyMinutes,
+          ),
+        }) + noRole,
+        [
+          {
+            label: LINES.company.autonomyStart,
+            action: () => changeAutonomy(person, employee, { on: true }),
+          },
+          CLOSE(),
+        ],
+      );
+      return;
+    }
+    say(
+      person,
+      fill(LINES.company.autonomyOn, {
+        name: employee.name,
+        interval: intervalText(now.everyMinutes),
+        tokens: now.dailyTokens.toLocaleString(),
+        spent: now.spentToday.toLocaleString(),
+        quiet: quietText(now.quiet),
+        done: now.doneWhen || LINES.company.autonomyDoneNone,
+        last: now.lastLine
+          ? `${localTime(now.lastLine.at)} ${now.lastLine.line}`
+          : LINES.company.autonomyLastNone,
+      }) + noRole,
+      [
+        {
+          label: LINES.company.autonomyInterval,
+          action: () => chooseInterval(person, again()),
+        },
+        {
+          label: LINES.company.autonomyTokens,
+          action: () => chooseDailyTokens(person, again()),
+        },
+        {
+          label: LINES.company.autonomyQuiet,
+          action: () => chooseQuiet(person, again()),
+        },
+        {
+          label: LINES.company.autonomyDone,
+          action: () => openDoneWhen(person, again()),
+        },
+        {
+          label: LINES.company.autonomyStop,
+          action: () => changeAutonomy(person, employee, { on: false }),
+        },
+        CLOSE(),
+      ],
+    );
+  }
+
+  /** Sends one change, then shows the setting as it stands. */
+  function changeAutonomy(
+    person: Person,
+    employee: EmployeeView,
+    change: AutonomyChange,
+  ): void {
+    const setAutonomy = company?.setAutonomy;
+    if (!setAutonomy) return;
+    setAutonomy
+      .call(company, employee.id, change)
+      .then(() => {
+        const before = employeeOf(employee.id)?.autonomy ?? employee.autonomy;
+        const autonomy: AutonomyView = {
+          ...DEFAULT_AUTONOMY,
+          spentToday: 0,
+          ...before,
+          ...change,
+        };
+        if (companyView) {
+          applyView({
+            ...companyView,
+            employees: companyView.employees.map((one) =>
+              one.id === employee.id ? { ...one, autonomy } : one,
+            ),
+          });
+        }
+        closeCompose();
+        showAutonomy(person, { ...employee, autonomy });
+      })
+      .catch((error: unknown) => {
+        say(
+          person,
+          fill(LINES.company.autonomyFailed, { error: messageOf(error) }),
+          [CLOSE()],
+        );
+      });
+  }
+
+  /** One button per choice, and the way back to the setting. */
+  function autonomyChoices(
+    person: Person,
+    employee: EmployeeView,
+    text: string,
+    options: readonly { label: string; change: AutonomyChange }[],
+  ): void {
+    say(person, text, [
+      ...options.map(({ label, change }) => ({
+        label,
+        action: () => changeAutonomy(person, employee, change),
+      })),
+      {
+        label: LINES.company.autonomyBack,
+        action: () => showAutonomy(person, employeeOf(employee.id) ?? employee),
+      },
+    ]);
+  }
+
+  function chooseInterval(person: Person, employee: EmployeeView): void {
+    autonomyChoices(
+      person,
+      employee,
+      fill(LINES.company.autonomyIntervalAsk, {
+        name: employee.name,
+        interval: intervalText(
+          employee.autonomy?.everyMinutes ?? DEFAULT_AUTONOMY.everyMinutes,
+        ),
+      }),
+      [30, 60, 120, 240, 480, 1440].map((everyMinutes) => ({
+        label: intervalText(everyMinutes),
+        change: { everyMinutes },
+      })),
+    );
+  }
+
+  function chooseDailyTokens(person: Person, employee: EmployeeView): void {
+    autonomyChoices(
+      person,
+      employee,
+      fill(LINES.company.autonomyTokensAsk, {
+        name: employee.name,
+        tokens: (
+          employee.autonomy?.dailyTokens ?? DEFAULT_AUTONOMY.dailyTokens
+        ).toLocaleString(),
+      }),
+      [100_000, 500_000, 1_000_000, 3_000_000, 10_000_000].map(
+        (dailyTokens) => ({
+          label: dailyTokens.toLocaleString(),
+          change: { dailyTokens },
+        }),
+      ),
+    );
+  }
+
+  function chooseQuiet(person: Person, employee: EmployeeView): void {
+    const hours: readonly AutonomyView["quiet"][] = [
+      { from: "22:00", to: "07:00" },
+      { from: "00:00", to: "06:00" },
+      null,
+    ];
+    autonomyChoices(
+      person,
+      employee,
+      fill(LINES.company.autonomyQuietAsk, {
+        name: employee.name,
+        quiet: quietText(employee.autonomy?.quiet ?? null),
+      }),
+      hours.map((quiet) => ({ label: quietText(quiet), change: { quiet } })),
+    );
+  }
+
+  /** What done looks like, in the owner's words: the text box takes it. */
+  function openDoneWhen(person: Person, employee: EmployeeView): void {
+    choices.replaceChildren();
+    choiceButtons = [];
+    composing = null;
+    enteringCode = false;
+    waking = null;
+    budgetFor = null;
+    doneFor = { person, employeeId: employee.id };
+    compose.hidden = false;
+    attachShown();
+    field.value = employee.autonomy?.doneWhen ?? "";
+    field.placeholder = LINES.company.autonomyDonePlaceholder;
+    send.disabled = false;
+    field.focus();
+  }
+
+  function sendDoneWhen(): void {
+    if (!doneFor) return;
+    const { person, employeeId } = doneFor;
+    const employee = employeeOf(employeeId);
+    if (!employee) return;
+    // Sent once; the text box closes when the answer comes, either way.
+    send.disabled = true;
+    // Nothing written takes the condition away.
+    changeAutonomy(person, employee, { doneWhen: field.value.trim() });
+  }
+
+  /**
+   * The morning or evening report (ADR 0153): three lines, under its own
+   * title. Shown is read: the mark goes, here and on the owner's other
+   * devices.
+   */
+  function showDigest(digest: DigestView): void {
+    say(null, digest.lines.join("\n"), [CLOSE()], digest.title);
+    if (companyView?.digest?.id === digest.id) {
+      const rest: Record<string, unknown> = { ...companyView };
+      delete rest["digest"];
+      applyView(rest as unknown as CompanyView);
+      alertsKey = "";
+      renderAlerts();
+    }
+    // Unsaid, it is offered again with the next view; nothing is lost.
+    company?.readDigest?.call(company, digest.id).catch(() => undefined);
   }
 
   /** How hard somebody thinks, from what their model takes (ADR 0080). */
@@ -3980,6 +4257,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       sendRole();
       return;
     }
+    if (doneFor) {
+      sendDoneWhen();
+      return;
+    }
     if (renameFor) {
       sendRename();
       return;
@@ -4158,6 +4439,14 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       closeCompose();
       const employee = employeeOf(employeeId);
       if (employee) showRole(person, employee);
+      else closeDialogue();
+      return;
+    }
+    if (doneFor) {
+      const { person, employeeId } = doneFor;
+      closeCompose();
+      const employee = employeeOf(employeeId);
+      if (employee) showAutonomy(person, employee);
       else closeDialogue();
       return;
     }
@@ -7741,7 +8030,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       company && companyView && !companyView.child
         ? (companyView.decisions ?? [])
         : [];
-    const key = `${urgent.map((one) => one.key).join(",")}|${waiting.map((one) => `${one.id}:${one.approval?.requestId ?? ""}`).join(",")}|${proposals}|${unread.map(({ employee, turn }) => `${employee.id}:${turn.id}`).join(",")}|${askNotify}|${companyView?.autoApprove === true}|${companyView?.restart?.reserved === true}|${decisions.map((one) => one.id).join(",")}`;
+    // The morning or evening report not read yet (ADR 0153).
+    const digest =
+      company?.readDigest && companyView && !companyView.child
+        ? companyView.digest
+        : undefined;
+    const key = `${urgent.map((one) => one.key).join(",")}|${waiting.map((one) => `${one.id}:${one.approval?.requestId ?? ""}`).join(",")}|${proposals}|${unread.map(({ employee, turn }) => `${employee.id}:${turn.id}`).join(",")}|${askNotify}|${companyView?.autoApprove === true}|${companyView?.restart?.reserved === true}|${decisions.map((one) => one.id).join(",")}|${digest?.id ?? ""}`;
     if (key === alertsKey) return;
     alertsKey = key;
     menuBadge.textContent = unread.length === 0 ? "" : String(unread.length);
@@ -7794,6 +8088,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       mark(approvalLine(first, waiting.length), () => {
         const person = roster.find((one) => one.id === first.id);
         if (person) talkToEmployee(person, employeeOf(first.id) ?? first);
+      });
+    }
+    if (digest) {
+      mark(LINES.alerts.digest, () => {
+        if (menu.open) closeMenu();
+        showDigest(digest);
       });
     }
     const firstUnread = unread[0];

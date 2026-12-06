@@ -348,6 +348,14 @@ function room(
         work.push(`decision:${id}:${String(option)}`);
         return Promise.resolve([]);
       },
+      setAutonomy(employeeId, change) {
+        work.push(`autonomy:${employeeId}:${JSON.stringify(change)}`);
+        return Promise.resolve({});
+      },
+      readDigest(id) {
+        work.push(`digest-read:${id}`);
+        return Promise.resolve({ read: true });
+      },
       setRetrospectiveAuto(auto) {
         work.push(`auto:${String(auto)}`);
         return Promise.resolve({});
@@ -5482,4 +5490,127 @@ test("a decision an employee asked for is a mark and a card whose buttons answer
   });
   app.office.openCall("decision:e1:d2");
   assert.match(app.line(), /note も止めますか？/u);
+});
+
+test("the owner makes somebody an autonomous employee, sets how they are woken, and sets them back (ADR 0153)", async () => {
+  const app = room();
+  app.show(company([employee()]));
+  app.office.tap(DESK.x, DESK.y);
+  app.choose(LINES.company.manage);
+  app.choose(LINES.company.autonomy);
+  // A waiting employee: what changes, and that waking approves nothing.
+  assert.match(app.line(), /ソラは指示待ち社員です/u);
+  assert.match(app.line(), /2時間ごとに起こし/u);
+  assert.match(app.line(), /社長の承認ではありません/u);
+  assert.match(app.line(), /役割がまだ決まっていません/u);
+  app.choose(LINES.company.autonomyStart);
+  await settle();
+  assert.deepEqual(app.work, ['autonomy:e1:{"on":true}']);
+  assert.match(app.line(), /ソラは自律的社員です/u);
+  assert.match(app.line(), /起こす間隔: 2時間/u);
+  assert.match(app.line(), /1日の上限: 500,000 トークン（今日 0）/u);
+  assert.match(app.line(), /起こさない時間: 22:00〜07:00/u);
+  assert.match(app.line(), /完了の条件: （まだ書かれていません）/u);
+
+  app.choose(LINES.company.autonomyInterval);
+  assert.match(app.line(), /どのくらいの間隔で/u);
+  app.choose("30分");
+  await settle();
+  assert.match(app.line(), /起こす間隔: 30分/u);
+  app.choose(LINES.company.autonomyTokens);
+  app.choose("1,000,000");
+  await settle();
+  assert.match(app.line(), /1日の上限: 1,000,000 トークン/u);
+  app.choose(LINES.company.autonomyQuiet);
+  app.choose(LINES.company.autonomyQuietNone);
+  await settle();
+  assert.match(app.line(), /起こさない時間: なし/u);
+  // What done looks like goes through the text box.
+  app.choose(LINES.company.autonomyDone);
+  const field = app.find("office__field") as Element & { value: string };
+  field.value = "下書きが3本そろう";
+  app.find("office__send").click();
+  await settle();
+  assert.match(app.line(), /完了の条件: 下書きが3本そろう/u);
+  app.choose(LINES.company.autonomyStop);
+  await settle();
+  assert.match(app.line(), /ソラは指示待ち社員です/u);
+  assert.deepEqual(app.work.slice(1), [
+    'autonomy:e1:{"everyMinutes":30}',
+    'autonomy:e1:{"dailyTokens":1000000}',
+    'autonomy:e1:{"quiet":null}',
+    'autonomy:e1:{"doneWhen":"下書きが3本そろう"}',
+    'autonomy:e1:{"on":false}',
+  ]);
+});
+
+test("an autonomous employee's card shows today's use and the last line they reported (ADR 0153)", () => {
+  const app = room();
+  app.show(
+    company([
+      employee({
+        role: { title: "記事担当", mission: "記事を出す", reportsTo: "owner" },
+        autonomy: {
+          on: true,
+          everyMinutes: 240,
+          dailyTokens: 500_000,
+          quiet: { from: "22:00", to: "07:00" },
+          doneWhen: "下書きが3本そろう",
+          spentToday: 12_345,
+          lastLine: {
+            at: "2026-11-07T03:00:00.000Z",
+            line: "下書きを1本進めました",
+          },
+        },
+      }),
+    ]),
+  );
+  app.office.tap(DESK.x, DESK.y);
+  app.choose(LINES.company.manage);
+  app.choose(LINES.company.autonomy);
+  assert.match(app.line(), /起こす間隔: 4時間/u);
+  assert.match(app.line(), /今日 12,345/u);
+  assert.match(app.line(), /最後の報告: .* 下書きを1本進めました/u);
+  assert.doesNotMatch(app.line(), /役割がまだ決まっていません/u);
+});
+
+test("the morning or evening report is a mark and three lines; shown is read (ADR 0153)", async () => {
+  const digest = {
+    id: "20261106T230000000Z",
+    at: "2026-11-06T23:00:20.000Z",
+    title: "朝の報告（11/07 08:00）",
+    lines: [
+      "進んだこと: 依頼1件（ソラ「記事を書いて」）",
+      "止まっていること: なし",
+      "社長に要ること: 判断1件（ソラ「X の投稿を再開しますか？」）",
+    ] as const,
+    counts: [1, 0, 1] as const,
+  };
+  const marked = (app: ReturnType<typeof room>) =>
+    app
+      .find("office__alerts")
+      .children.find((one) => one.textContent === LINES.alerts.digest) as
+      (Element & { click(): void }) | undefined;
+  const app = room();
+  app.show({ ...company([employee()]), digest });
+  const mark = marked(app);
+  assert.ok(mark, "the room shows that there is a report");
+  mark.click();
+  assert.equal(app.line(), digest.lines.join("\n"));
+  assert.equal(app.find("office__speaker").textContent, digest.title);
+  await settle();
+  assert.deepEqual(app.work, [`digest-read:${digest.id}`]);
+  assert.equal(marked(app), undefined, "read, the mark is gone");
+
+  // Opened from a notification, it is the same three lines; one that was
+  // read already opens nothing.
+  const other = room();
+  other.show({ ...company([employee()]), digest });
+  other.office.openCall(`digest:openceo:${digest.id}`);
+  assert.equal(other.line(), digest.lines.join("\n"));
+  await settle();
+  assert.deepEqual(other.work, [`digest-read:${digest.id}`]);
+  other.office.openCall(`digest:openceo:${digest.id}`);
+  await settle();
+  assert.deepEqual(other.work, [`digest-read:${digest.id}`]);
 });

@@ -203,6 +203,9 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
       rename: (employeeId, name) => client.rename(employeeId, name),
       setAccess: (employeeId, level) => client.setAccess(employeeId, level),
       answerDecision: (id, option) => client.answerDecision(id, option),
+      setAutonomy: (employeeId, change) =>
+        client.setAutonomy(employeeId, change),
+      readDigest: (id) => client.readDigest(id),
       setRetrospectiveAuto: (auto) => client.setRetrospectiveAuto(auto),
       acceptAtlas: () => client.acceptAtlas(),
       moveFurniture: (key, x, y) => client.moveFurniture(key, x, y),

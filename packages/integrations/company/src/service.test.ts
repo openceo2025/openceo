@@ -3882,6 +3882,379 @@ test("a decision is a card the owner answers with one press; a default comes as 
   }
 });
 
+/** A company on the owner's clock in Tokyo, at noon, with a clock to move. */
+async function autonomyCompany(start = "2026-10-19T03:00:00.000Z") {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const store = new CompanyStore(dir);
+  let at = new Date(start);
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    now: () => at,
+    timeZone: "Asia/Tokyo",
+  });
+  return {
+    bridge,
+    store,
+    service,
+    advance: (minutes: number) => {
+      at = new Date(at.getTime() + minutes * 60_000);
+    },
+    /** What the next runs answer, and what they are measured to cost. */
+    answers: (text: string, totalTokens = 0): void => {
+      bridge.events = [
+        { kind: "message_completed", text },
+        ...(totalTokens
+          ? [
+              {
+                kind: "usage_updated" as const,
+                usage: { scope: "turn" as const, totalTokens },
+              },
+            ]
+          : []),
+        { kind: "lifecycle", status: "completed" },
+      ];
+      bridge.final = { status: "completed", text };
+    },
+    /** How many turns OpenCEO began by waking somebody. */
+    wakes: async (employeeId: string) =>
+      (await store.turnsOf(employeeId)).filter((one) =>
+        one.said.startsWith("（OpenCEO からの知らせ：自律の時間です"),
+      ),
+    /** The routines, then every run they began, to its end. */
+    routines: async () => {
+      await service.runRoutines();
+      await service.idle();
+    },
+    cleanup: async () => {
+      bridge.release();
+      await service.idle().catch(() => undefined);
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a waiting employee is never woken; an autonomous one is woken at its interval with OpenCEO's words, and its first line reaches the report (ADR 0153)", async () => {
+  const app = await autonomyCompany();
+  const { service, store, bridge } = app;
+  try {
+    const sora = await service.hire(hireSora);
+    const riku = await service.hire({ ...hireSora, name: "リク" });
+    await store.setRole(sora.id, {
+      title: "記事担当",
+      mission: "週に3本の記事を出す",
+      reportsTo: "社長",
+    });
+    // Everybody waits until the owner says otherwise.
+    await app.routines();
+    assert.equal(bridge.started.length, 0);
+    assert.equal((await service.view()).employees[0]?.autonomy, undefined);
+    app.advance(1);
+
+    await assert.rejects(
+      service.setAutonomy(sora.id, { on: true, everyMinutes: 5 }),
+      /15 分から/u,
+    );
+    const set = await service.setAutonomy(sora.id, {
+      on: true,
+      everyMinutes: 60,
+      doneWhen: "下書きが3本そろう",
+    });
+    assert.equal(set.autonomy?.on, true);
+    assert.equal(set.autonomy?.everyMinutes, 60);
+
+    // Woken: OpenCEO's words, with the role and the done condition.
+    app.answers(
+      "記事の下書きを1本進めました。\nくわしくは Mind Atlas に。",
+      120,
+    );
+    await app.routines();
+    const [woke] = await app.wakes(sora.id);
+    assert.ok(woke);
+    assert.equal(woke.status, "completed");
+    assert.equal(woke.system, true);
+    assert.equal(ownersOwnTurn(woke), false);
+    assert.match(woke.said, /使命: 記事担当（週に3本の記事を出す）/u);
+    assert.match(woke.said, /完了の条件: 下書きが3本そろう/u);
+    assert.deepEqual(await app.wakes(riku.id), []);
+    // Its first line is kept for the report; the reply itself calls nobody.
+    const after = await service.view();
+    const soraNow = after.employees.find((one) => one.id === sora.id);
+    assert.equal(
+      soraNow?.autonomy?.lastLine?.line,
+      "記事の下書きを1本進めました。",
+    );
+    assert.equal(soraNow?.autonomy?.spentToday, 120);
+    assert.ok((await store.seenTurns()).includes(woke.id));
+    assert.deepEqual(
+      attentionCalls(after).filter((one) => one.kind === "reply"),
+      [],
+    );
+
+    // Not again before the interval.
+    app.advance(30);
+    await app.routines();
+    assert.equal((await app.wakes(sora.id)).length, 1);
+    // At the interval, nothing to move: no line, and the next wait doubles.
+    app.advance(31);
+    app.answers("進めることなし");
+    await app.routines();
+    assert.equal((await app.wakes(sora.id)).length, 2);
+    assert.equal(
+      (await service.view()).employees.find((one) => one.id === sora.id)
+        ?.autonomy?.lastLine?.line,
+      "記事の下書きを1本進めました。",
+    );
+    app.advance(61);
+    await app.routines();
+    assert.equal((await app.wakes(sora.id)).length, 2);
+    // Done: back to a waiting employee, and it is said in the company's log.
+    app.advance(60);
+    app.answers("完了：下書きが3本そろいました。");
+    await app.routines();
+    assert.equal((await app.wakes(sora.id)).length, 3);
+    const done = (await service.view()).employees.find(
+      (one) => one.id === sora.id,
+    );
+    assert.equal(done?.autonomy?.on, false);
+    assert.equal(
+      done?.autonomy?.lastLine?.line,
+      "完了：下書きが3本そろいました。",
+    );
+    app.advance(300);
+    await app.routines();
+    assert.equal((await app.wakes(sora.id)).length, 3);
+
+    // The evening report says what they moved, in their own first lines.
+    app.advance(60);
+    await app.routines();
+    const report = (await service.view()).digest;
+    assert.equal(report?.title, "夜の報告（10/19 21:00）");
+    assert.match(
+      report?.lines[0] ?? "",
+      /^進んだこと: 自律2件（ソラ「記事の下書きを1本進めました。」、ソラ「完了：下書きが3本そろいました。」）$/u,
+    );
+    assert.deepEqual(report?.counts, [2, 0, 0]);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("an autonomous employee is not woken while busy, on leave, asleep on a used-up plan, in the quiet hours or past the day's tokens (ADR 0153)", async () => {
+  const app = await autonomyCompany();
+  const { service, bridge } = app;
+  try {
+    const sora = await service.hire(hireSora);
+    await service.setAutonomy(sora.id, {
+      on: true,
+      everyMinutes: 60,
+      dailyTokens: 10_000,
+    });
+    const count = async () => (await app.wakes(sora.id)).length;
+
+    // Busy with the owner's words: not woken until they are free.
+    app.answers("はい。");
+    bridge.holdNext = true;
+    const talk = await service.talk(sora.id, { text: "おはよう" });
+    for (let i = 0; i < 400 && bridge.started.length === 0; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    await service.runRoutines();
+    assert.equal(await count(), 0);
+    bridge.release();
+    await talk.done;
+
+    // On leave: not woken; back: woken.
+    await service.setLeave(sora.id, { onLeave: true });
+    await app.routines();
+    assert.equal(await count(), 0);
+    await service.setLeave(sora.id, { onLeave: false });
+    app.answers("下書きを進めました。", 12_000);
+    await app.routines();
+    assert.equal(await count(), 1);
+
+    // Past the day's tokens: not woken again that day, whatever the clock.
+    app.advance(61);
+    await app.routines();
+    assert.equal(await count(), 1);
+    assert.equal(
+      (await service.view()).employees[0]?.autonomy?.spentToday,
+      12_000,
+    );
+
+    // The quiet hours (22:00 to 7:00): not woken at 1:00 the next day,
+    // though the tokens are a new day's.
+    app.advance(12 * 60);
+    await app.routines();
+    assert.equal(await count(), 1);
+    // 8:01: a new day, awake hours.
+    app.advance(7 * 60);
+    app.answers("進めることなし");
+    await app.routines();
+    assert.equal(await count(), 2);
+
+    // Asleep on a used-up plan: not woken until it is back.
+    app.advance(121);
+    bridge.windows = claudeWindows(0, "2026-10-20T09:00:00.000Z");
+    await app.routines();
+    assert.equal(await count(), 2);
+    // The plan's windows are read again after a minute.
+    bridge.windows = claudeWindows(100);
+    app.advance(2);
+    await app.routines();
+    assert.equal(await count(), 3);
+
+    // Mind Atlas gone: nothing would run, so nothing is started, and it
+    // is tried again once it is back.
+    app.advance(8 * 60);
+    bridge.unreachable = true;
+    await app.routines();
+    assert.equal(await count(), 3);
+    assert.equal((await app.store.turnsOf(sora.id)).length, 4);
+    bridge.unreachable = false;
+    app.advance(2);
+    await app.routines();
+    assert.equal(await count(), 4);
+
+    // Let go, their waking goes with them.
+    await service.dismiss(sora.id, { confirm: true });
+    assert.deepEqual(
+      ((await app.store.companyRecord("autonomy")) as { settings: object })
+        .settings,
+      {},
+    );
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("a signed-out autonomous employee is not woken until they are signed in again (ADR 0153)", async () => {
+  const bridge = new SigningBridge();
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = {
+    status: "failed",
+    text: "",
+    error:
+      "Failed to authenticate. API Error: 401 OAuth access token has been revoked.",
+  };
+  const { service, store, cleanup } = await company(bridge);
+  const wakes = async (employeeId: string) =>
+    (await store.turnsOf(employeeId)).filter((one) => one.system === true)
+      .length;
+  try {
+    const sora = await service.hire(hireSora);
+    // No quiet hours: this test runs on the real clock.
+    await service.setAutonomy(sora.id, { on: true, quiet: null });
+    await (
+      await service.talk(sora.id, { text: "おはよう" })
+    ).done;
+    assert.equal((await service.view()).employees[0]?.fallen, true);
+    // Nothing they start would run, so nothing is started.
+    await service.runRoutines();
+    await service.idle();
+    assert.equal(await wakes(sora.id), 0);
+
+    const wake = await service.wake(sora.id);
+    await service.wakeWithCode(sora.id, {
+      loginId: wake.loginId,
+      code: "good",
+    });
+    bridge.events = [
+      { kind: "message_completed", text: "進めることなし" },
+      { kind: "lifecycle", status: "completed" },
+    ];
+    bridge.final = { status: "completed", text: "進めることなし" };
+    await service.runRoutines();
+    await service.idle();
+    assert.equal(await wakes(sora.id), 1);
+  } finally {
+    await service.idle().catch(() => undefined);
+    await cleanup();
+  }
+});
+
+test("at 8:00 and 21:00 OpenCEO writes three lines from its own records, once; a report with nothing to say calls nobody, and one read is gone (ADR 0153)", async () => {
+  const app = await autonomyCompany();
+  const { service, store, bridge } = app;
+  const kept = async () =>
+    (
+      (await store.companyRecord("digests")) as {
+        digests: { id: string; readAt?: string; lines: string[] }[];
+      }
+    ).digests;
+  try {
+    const sora = await service.hire(hireSora);
+    // Noon, nothing happened: the morning's report is kept, and not shown.
+    await app.routines();
+    assert.equal((await kept()).length, 1);
+    assert.ok((await kept())[0]?.readAt);
+    assert.equal((await service.view()).digest, undefined);
+    assert.equal(bridge.started.length, 0);
+    app.advance(1);
+
+    // The owner asks for something, and it is done.
+    app.answers("書きました。");
+    const talk = await service.talk(sora.id, { text: "記事を書いて" });
+    await talk.done;
+    // Still the morning's time: nothing new.
+    app.advance(60);
+    await app.routines();
+    assert.equal((await kept()).length, 1);
+
+    // 21:05: the evening's report.
+    app.advance(8 * 60 + 4);
+    await app.routines();
+    await app.routines();
+    assert.equal((await kept()).length, 2);
+    const view = await service.view();
+    assert.equal(view.digest?.title, "夜の報告（10/19 21:00）");
+    assert.deepEqual(view.digest?.lines, [
+      "進んだこと: 依頼1件（ソラ「記事を書いて」）",
+      "止まっていること: なし",
+      "社長に要ること: なし",
+    ]);
+    // It calls the owner once, with numbers only: no name, no words.
+    const call = attentionCalls(view).find((one) => one.kind === "digest");
+    assert.ok(call);
+    assert.deepEqual(call.counts, [1, 0, 0]);
+    assert.equal(call.key, `digest:openceo:${view.digest?.id ?? ""}`);
+    assert.doesNotMatch(call.key.slice("digest:openceo:".length), /[-:.]/u);
+
+    // Read: gone from the room, kept in the record.
+    await assert.rejects(service.readDigest("nope"), /見つかりません/u);
+    assert.deepEqual(await service.readDigest(view.digest?.id ?? ""), {
+      read: true,
+    });
+    assert.equal((await service.view()).digest, undefined);
+    assert.equal((await kept()).length, 2);
+
+    // The next morning, with Sora asleep on a used-up plan that does not
+    // say when it comes back.
+    bridge.windows = claudeWindows(0);
+    app.advance(11 * 60);
+    await app.routines();
+    const morning = (await service.view()).digest;
+    assert.equal(morning?.title, "朝の報告（10/20 08:00）");
+    assert.equal(morning?.lines[1], "止まっていること: ソラ（利用枠）");
+    assert.deepEqual(morning?.counts, [0, 1, 0]);
+    // That evening the plan says when: midnight on the owner's clock.
+    bridge.windows = claudeWindows(0, "2026-10-20T15:00:00.000Z");
+    app.advance(13 * 60);
+    await app.routines();
+    const evening = (await service.view()).digest;
+    assert.equal(evening?.title, "夜の報告（10/20 21:00）");
+    assert.equal(
+      evening?.lines[1],
+      "止まっていること: ソラ（利用枠・10/21 00:00に戻る）",
+    );
+  } finally {
+    await app.cleanup();
+  }
+});
+
 test("schedule changes made at once all land, one after another", async () => {
   // A store slow to write: changes that each read the list before another
   // wrote it would keep only the last one, as a due schedule moving on once

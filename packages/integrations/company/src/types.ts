@@ -130,6 +130,44 @@ export interface EmployeeView {
    * desk says so, not that they are free.
    */
   readonly startingWork?: { readonly what: string };
+  /**
+   * How OpenCEO wakes them, once the owner has set it (ADR 0153). Absent
+   * or `on: false`: a waiting employee, never woken.
+   */
+  readonly autonomy?: AutonomyView;
+}
+
+/** An autonomous employee's setting and how today went (ADR 0153). */
+export interface AutonomyView {
+  readonly on: boolean;
+  readonly everyMinutes: number;
+  readonly dailyTokens: number;
+  /** The owner's clock, "HH:MM"; null for none. */
+  readonly quiet: { readonly from: string; readonly to: string } | null;
+  readonly doneWhen: string;
+  /** Tokens measured for them today, on the owner's day. */
+  readonly spentToday: number;
+  /** What their last woken turn said it moved. */
+  readonly lastLine?: { readonly at: string; readonly line: string };
+}
+
+/** The owner's change to somebody's waking: only what is given changes. */
+export interface AutonomyChange {
+  readonly on?: boolean;
+  readonly everyMinutes?: number;
+  readonly dailyTokens?: number;
+  readonly quiet?: { readonly from: string; readonly to: string } | null;
+  readonly doneWhen?: string;
+}
+
+/** A morning or evening report: three lines (ADR 0153). */
+export interface DigestView {
+  readonly id: string;
+  readonly at: string;
+  readonly title: string;
+  /** What moved, what stopped, what needs the owner. */
+  readonly lines: readonly [string, string, string];
+  readonly counts: readonly [number, number, number];
 }
 
 /** One thing still open for an employee (ADR 0104). */
@@ -333,6 +371,8 @@ export interface CompanyView {
   readonly restart?: { readonly reserved: boolean };
   /** Decisions employees asked the owner for, still open (ADR 0153). */
   readonly decisions?: readonly DecisionView[];
+  /** The morning or evening report the owner has not read (ADR 0153). */
+  readonly digest?: DigestView;
 }
 
 /** What the company stands on, as the office shows it (ADR 0078). */

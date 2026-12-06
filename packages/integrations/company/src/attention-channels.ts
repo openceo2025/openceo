@@ -198,7 +198,8 @@ export function isNtfyServer(value: unknown): value is string {
 /**
  * The message, as ntfy's publish-as-JSON takes it. Priority 5 (max) for an
  * urgent call, which the ntfy app shows over other apps with a long
- * vibration; 4 for one that waits for an answer; 3 for a reply.
+ * vibration; 4 for one that waits for an answer; 3 for a reply and for a
+ * morning or evening report, which nobody is stopped for (ADR 0153).
  */
 export function ntfyMessage(
   note: AttentionNote,
@@ -209,7 +210,11 @@ export function ntfyMessage(
     topic: settings.topic,
     title: note.title,
     message: note.body,
-    priority: note.urgent ? 5 : note.kind === "reply" ? 3 : 4,
+    priority: note.urgent
+      ? 5
+      : note.kind === "reply" || note.kind === "digest"
+        ? 3
+        : 4,
     tags: [note.urgent ? "rotating_light" : "bell"],
     ...(click ? { click: callLink(click, note) } : {}),
   };
