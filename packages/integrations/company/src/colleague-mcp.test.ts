@@ -166,6 +166,7 @@ test("the colleague tools call the company with the run's token and pass the ans
         "write_posting_principles",
         "note_my_wait",
         "clear_my_wait",
+        "ask_owner",
         "reserve_foundation",
         "release_foundation",
         "open_preview",

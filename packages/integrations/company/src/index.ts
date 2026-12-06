@@ -98,6 +98,7 @@ export type {
   PermissionsRow,
   PermissionsView,
   PublicationBinding,
+  DecisionView,
   ScheduleView,
   ServiceError,
   TalkRequest,

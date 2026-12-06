@@ -180,6 +180,17 @@ export interface BridgeStatus {
   readonly mode: "live" | "recorded";
 }
 
+/** A decision an employee asked the owner for, still open (ADR 0153). */
+export interface DecisionView {
+  readonly id: string;
+  readonly employeeId: string;
+  readonly name: string;
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly defaultOption: number;
+  readonly deadline: string;
+}
+
 /** A schedule as the owner and its employee see it (ADR 0085, ADR 0109). */
 export interface ScheduleView {
   readonly id: string;
@@ -320,6 +331,8 @@ export interface CompanyView {
    * absent where it cannot restart itself, and in the child's room.
    */
   readonly restart?: { readonly reserved: boolean };
+  /** Decisions employees asked the owner for, still open (ADR 0153). */
+  readonly decisions?: readonly DecisionView[];
 }
 
 /** What the company stands on, as the office shows it (ADR 0078). */

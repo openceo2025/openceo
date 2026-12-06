@@ -3549,6 +3549,10 @@ class FakeWorktrees implements WorktreePort {
     this.commits.push({ root, message });
     return "abc1234";
   }
+  isMerged: boolean | null = false;
+  async merged() {
+    return this.isMerged;
+  }
 }
 
 test("at a plan's limit OpenCEO keeps the employee's own worktree, writes a card and tells the leader; taking it on cancels the resume (ADR 0153)", async () => {
@@ -3718,6 +3722,163 @@ test("a resume moves with its employee's plan, so one time is shown everywhere (
     assert.equal(after[0]?.at, "2026-10-19T18:01:00.000Z");
   } finally {
     await app.cleanup();
+  }
+});
+
+test("a decision is a card the owner answers with one press; a default comes as OpenCEO's words, and checkable waits clear themselves (ADR 0153)", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const folder = await mkdtemp(join(tmpdir(), "openceo-project-"));
+  const store = new CompanyStore(dir);
+  const worktrees = new FakeWorktrees();
+  let at = new Date("2026-10-19T12:00:00.000Z");
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    now: () => at,
+    worktrees,
+    colleagueServer: {
+      command: "node",
+      args: ["colleague-mcp.js"],
+      origin: "http://127.0.0.1:3000",
+    },
+  });
+  const sora = await service.hire(hireSora);
+  // What the next runs answer.
+  const answers = (text: string): void => {
+    bridge.events = [
+      { kind: "message_completed", text },
+      { kind: "lifecycle", status: "completed" },
+    ];
+    bridge.final = { status: "completed", text };
+  };
+  // A talk held open while the employee uses their tools.
+  const held = async (text: string) => {
+    answers("判断を社長に出しました。");
+    bridge.holdNext = true;
+    const before = bridge.started.length;
+    const talk = await service.talk(sora.id, { text });
+    for (let i = 0; i < 400 && bridge.started.length === before; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    return { talk, token: tokenOf(bridge.started.at(-1)) };
+  };
+  try {
+    await store.addProject({ name: "記事", folder, atlasCard: "記事" });
+    const first = await held("X はどうする？");
+    const refused = (await service.useTool(first.token, {
+      tool: "ask_owner",
+      args: { question: "q", options: ["a"], default: "a" },
+    })) as { asked: boolean };
+    assert.equal(refused.asked, false);
+    const asked = (await service.useTool(first.token, {
+      tool: "ask_owner",
+      args: {
+        question: "X の投稿を再開しますか？",
+        options: ["再開する", "待つ"],
+        default: "待つ",
+        deadline_minutes: 60,
+      },
+    })) as { asked: boolean; id: string };
+    assert.equal(asked.asked, true);
+    const waited = (await service.useTool(first.token, {
+      tool: "note_my_wait",
+      args: {
+        what: "社長の判断待ち",
+        owner_action: true,
+        done_when: "decision",
+        decision: asked.id,
+      },
+    })) as { noted: boolean };
+    assert.equal(waited.noted, true);
+    bridge.release();
+    await first.talk.done;
+
+    const view = await service.view();
+    assert.deepEqual(
+      view.decisions?.map((one) => one.question),
+      ["X の投稿を再開しますか？"],
+    );
+    assert.ok(attentionCalls(view).some((one) => one.kind === "decision"));
+
+    // The owner presses: the owner's own words reach Sora.
+    await service.answerDecision(asked.id, { option: 0 });
+    const answered = await settledTurn(
+      store,
+      sora.id,
+      (one) => one.said.startsWith("社長の答え") && one.status === "completed",
+    );
+    assert.ok(answered && ownersOwnTurn(answered));
+    await assert.rejects(
+      service.answerDecision(asked.id, { option: 1 }),
+      /もう決まっています/u,
+    );
+    assert.deepEqual((await service.view()).decisions, []);
+    // The wait that waited for it clears itself.
+    await service.runRoutines();
+    assert.deepEqual(await store.waitNotes(), {});
+
+    // Asked again and not answered: at the deadline, the default arrives as
+    // OpenCEO's words, never the owner's.
+    const second = await held("note は？");
+    await service.useTool(second.token, {
+      tool: "ask_owner",
+      args: {
+        question: "note も止めますか？",
+        options: ["止める", "続ける"],
+        default: "続ける",
+        deadline_minutes: 10,
+      },
+    });
+    // A wait on a branch, which OpenCEO checks with git.
+    await service.useTool(second.token, {
+      tool: "note_my_wait",
+      args: {
+        what: "ブランチが main に入るのを待つ",
+        done_when: "merged",
+        project: "記事",
+        branch: "sora/notes",
+      },
+    });
+    bridge.release();
+    await second.talk.done;
+    at = new Date(at.getTime() + 11 * 60_000);
+    answers("続けます。");
+    await service.runRoutines();
+    const fallback = await settledTurn(
+      store,
+      sora.id,
+      (one) =>
+        one.said.startsWith("（OpenCEO から）社長は期限") &&
+        one.status === "completed",
+    );
+    assert.ok(fallback);
+    assert.equal(ownersOwnTurn(fallback), false);
+    assert.equal(fallback.system, true);
+    assert.match(fallback.said, /既定の「続ける」/u);
+    // Told once.
+    await service.runRoutines();
+    assert.equal(
+      (await store.turnsOf(sora.id)).filter((one) =>
+        one.said.startsWith("（OpenCEO から）社長は期限"),
+      ).length,
+      1,
+    );
+    // Not merged yet: the wait stays; merged: it goes.
+    at = new Date(at.getTime() + 6 * 60_000);
+    await service.runRoutines();
+    assert.ok((await store.waitNotes())[sora.id]);
+    worktrees.isMerged = true;
+    at = new Date(at.getTime() + 6 * 60_000);
+    await service.runRoutines();
+    assert.deepEqual(await store.waitNotes(), {});
+  } finally {
+    bridge.release();
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
   }
 });
 

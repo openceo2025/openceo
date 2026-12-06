@@ -366,6 +366,32 @@ export interface WaitNote {
   /** When they will look again (UTC ISO), or "". */
   readonly nextCheck: string;
   readonly at: string;
+  /** What OpenCEO itself checks to clear it (ADR 0153). */
+  readonly doneWhen?: WaitDone;
+}
+
+/**
+ * A wait's end that OpenCEO can see for itself (ADR 0153): a branch in the
+ * project's main, a Publisher request posted, the owner's decision answered.
+ */
+export type WaitDone =
+  | {
+      readonly kind: "merged";
+      readonly projectId: string;
+      readonly branch: string;
+    }
+  | { readonly kind: "posted"; readonly requestId: string }
+  | { readonly kind: "decision"; readonly decisionId: string };
+
+export function isWaitDone(value: unknown): value is WaitDone {
+  const one = (value ?? {}) as Record<string, unknown>;
+  return (
+    (one["kind"] === "merged" &&
+      typeof one["projectId"] === "string" &&
+      typeof one["branch"] === "string") ||
+    (one["kind"] === "posted" && typeof one["requestId"] === "string") ||
+    (one["kind"] === "decision" && typeof one["decisionId"] === "string")
+  );
 }
 
 /**
@@ -385,7 +411,8 @@ export function isWaitNote(value: unknown): value is WaitNote {
     typeof one["what"] === "string" &&
     typeof one["ownerAction"] === "boolean" &&
     typeof one["nextCheck"] === "string" &&
-    typeof one["at"] === "string"
+    typeof one["at"] === "string" &&
+    (one["doneWhen"] === undefined || isWaitDone(one["doneWhen"]))
   );
 }
 

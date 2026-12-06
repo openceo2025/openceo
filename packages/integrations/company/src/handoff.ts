@@ -69,6 +69,11 @@ export interface WorktreePort {
   changed(root: string): Promise<number>;
   /** Commits everything as one wip commit; its hash, or null if it could not. */
   commitWip(root: string, message: string): Promise<string | null>;
+  /**
+   * Whether a branch is in what the folder has checked out (its main), or
+   * null when git cannot say (no such branch, not a repository).
+   */
+  merged(folder: string, branch: string): Promise<boolean | null>;
 }
 
 function git(cwd: string, args: readonly string[]): Promise<string | null> {
@@ -119,6 +124,23 @@ export const gitWorktrees: WorktreePort = {
     if ((await git(root, ["commit", "-q", "-m", message])) === null)
       return null;
     return ((await git(root, ["rev-parse", "--short", "HEAD"])) ?? "").trim();
+  },
+  async merged(folder, branch) {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/u.test(branch) || branch.startsWith("-"))
+      return null;
+    if ((await git(folder, ["rev-parse", "-q", "--verify", branch])) === null)
+      return null;
+    return new Promise((done) => {
+      execFile(
+        "git",
+        ["merge-base", "--is-ancestor", branch, "HEAD"],
+        { cwd: folder, timeout: 30_000, windowsHide: true },
+        (error) => {
+          if (!error) done(true);
+          else done((error as { code?: unknown }).code === 1 ? false : null);
+        },
+      );
+    });
   },
 };
 

@@ -232,8 +232,18 @@ import {
   type RunUsageRecord,
   type Schedule,
   type WaitNote,
+  type WaitDone,
   type WorkNotice,
 } from "./records.ts";
+import {
+  OPEN_LIMIT,
+  decisionFrom,
+  defaultWords,
+  dueDecisions,
+  isOwnerDecision,
+  ownerAnswerWords,
+  type OwnerDecision,
+} from "./decisions.ts";
 import {
   DEFAULT_TIME_ZONE,
   catchUpMs,
@@ -285,6 +295,7 @@ import type {
   ColleagueView,
   PermissionsView,
   ScheduleView,
+  DecisionView,
 } from "./types.ts";
 
 /**
@@ -817,6 +828,8 @@ export class CompanyService {
       schedules: await this.scheduleViews(),
       health: await this.atlasHealth(),
       ...(this.child ? { child: true } : {}),
+      // What employees asked the owner to decide (ADR 0153).
+      ...(!this.child ? { decisions: await this.decisionViews() } : {}),
       // Which calls go out besides the browser's, so the office does not
       // show the same one twice (ADR 0102). Never the ntfy topic.
       ...(!this.child
@@ -1192,6 +1205,8 @@ export class CompanyService {
       next && !Number.isNaN(Date.parse(next))
         ? new Date(Date.parse(next)).toISOString()
         : "";
+    const doneWhen = await this.waitDoneFrom(args);
+    if (typeof doneWhen === "string") return { noted: false, reason: doneWhen };
     await this.inWaits(async () => {
       const notes = await this.store.waitNotes();
       await this.store.saveWaitNotes({
@@ -1201,10 +1216,44 @@ export class CompanyService {
           ownerAction: args["owner_action"] === true,
           nextCheck,
           at: this.now().toISOString(),
+          ...(doneWhen ? { doneWhen } : {}),
         },
       });
     });
     return { noted: true, reminder: LAST_REPLY_REMINDER };
+  }
+
+  /** The end of a wait OpenCEO can check, from note_my_wait (ADR 0153). */
+  private async waitDoneFrom(
+    args: Record<string, unknown>,
+  ): Promise<WaitDone | undefined | string> {
+    const kind = args["done_when"];
+    const text = (key: string) =>
+      typeof args[key] === "string" ? args[key].trim() : "";
+    if (kind === undefined || kind === "") return undefined;
+    if (kind === "merged") {
+      const wanted = text("project");
+      const project = (await this.store.projects()).find(
+        (one) => one.name === wanted || one.id === wanted,
+      );
+      const branch = text("branch");
+      if (!project || !branch)
+        return "done_when が merged のときは、project（list_projects の名前）と branch を書いてください。";
+      return { kind: "merged", projectId: project.id, branch };
+    }
+    if (kind === "posted") {
+      const requestId = text("request_id");
+      return requestId
+        ? { kind: "posted", requestId }
+        : "done_when が posted のときは、Publisher の request_id を書いてください。";
+    }
+    if (kind === "decision") {
+      const decisionId = text("decision");
+      return (await this.decisions()).some((one) => one.id === decisionId)
+        ? { kind: "decision", decisionId }
+        : "done_when が decision のときは、ask_owner が返した decision の id を書いてください。";
+    }
+    return "done_when は merged、posted、decision のどれかです。";
   }
 
   /** The wait is over: what they waited for came, or is not needed. */
@@ -1260,6 +1309,222 @@ export class CompanyService {
       );
       return kept;
     });
+  }
+
+  private lastWaitCheck = 0;
+
+  /**
+   * Clears the waits whose end OpenCEO can see for itself (ADR 0153): the
+   * branch is in the project's main, the request was posted, the owner's
+   * decision was answered. Every five minutes.
+   */
+  private async clearDoneWaits(): Promise<void> {
+    const now = this.now().getTime();
+    if (now - this.lastWaitCheck < 5 * 60_000) return;
+    this.lastWaitCheck = now;
+    const notes = await this.store.waitNotes();
+    const decisions = await this.decisions();
+    const projects = await this.store.projects();
+    const met: string[] = [];
+    for (const [id, note] of Object.entries(notes)) {
+      const when = note.doneWhen;
+      if (!when) continue;
+      if (when.kind === "decision") {
+        if (
+          decisions.some(
+            (one) => one.id === when.decisionId && one.status !== "open",
+          )
+        )
+          met.push(id);
+      } else if (when.kind === "posted") {
+        if (this.publicationReviews?.posted(when.requestId)) met.push(id);
+      } else {
+        const project = projects.find((one) => one.id === when.projectId);
+        if (
+          project &&
+          this.worktrees &&
+          (await this.worktrees.merged(project.folder, when.branch)) === true
+        )
+          met.push(id);
+      }
+    }
+    if (met.length === 0) return;
+    // Read again, with the notes held: a wait said meanwhile is a new one
+    // and stays.
+    await this.inWaits(async () => {
+      const fresh = { ...(await this.store.waitNotes()) };
+      for (const id of met) {
+        if (fresh[id]?.at !== notes[id]?.at) continue;
+        delete fresh[id];
+        await this.store.appendLog({
+          from: OPENCEO_SPEAKER,
+          to: id,
+          text: `（待っていた「${notes[id]?.what ?? ""}」が終わったので、OpenCEO が待ちを消しました）`,
+        });
+      }
+      await this.store.saveWaitNotes(fresh);
+    });
+  }
+
+  private async decisions(): Promise<OwnerDecision[]> {
+    const kept = (await this.store.companyRecord("decisions")) as {
+      decisions?: unknown;
+    } | null;
+    return Array.isArray(kept?.decisions)
+      ? kept.decisions.filter(isOwnerDecision)
+      : [];
+  }
+
+  /** Every open decision, and the newest two hundred settled ones. */
+  private async saveDecisions(list: readonly OwnerDecision[]): Promise<void> {
+    const open = list.filter((one) => one.status === "open");
+    const settled = list.filter((one) => one.status !== "open").slice(-200);
+    await this.store.saveCompanyRecord("decisions", {
+      decisions: [...settled, ...open],
+    });
+  }
+
+  /**
+   * An employee asks the owner to decide (ADR 0153): one question, two to
+   * four answers, a default and a deadline, shown as a card and a call
+   * rather than left in a reply.
+   */
+  async askOwnerFor(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<{ asked: boolean; id?: string; reply: string }> {
+    const caller = await this.requireEmployee(await this.requireCaller(token));
+    const made = decisionFrom(args, this.now());
+    if (typeof made === "string") return { asked: false, reply: made };
+    const all = await this.decisions();
+    if (
+      all.filter((one) => one.employeeId === caller.id && one.status === "open")
+        .length >= OPEN_LIMIT
+    )
+      return {
+        asked: false,
+        reply: `社長が答えていない判断が、もう${String(OPEN_LIMIT)}つあります。答えを待つか、急ぐことだけに絞ってください。`,
+      };
+    const turn = await this.store.latestTurn(caller.id);
+    const decision: OwnerDecision = {
+      id: globalThis.crypto.randomUUID(),
+      employeeId: caller.id,
+      turnId: turn?.id ?? "",
+      ...made,
+      at: this.now().toISOString(),
+      status: "open",
+    };
+    await this.saveDecisions([...all, decision]);
+    const clock = clockIn(new Date(decision.deadline), this.timeZone);
+    const fallback = decision.options[decision.defaultOption] ?? "";
+    await this.store.appendLog({
+      from: caller.id,
+      to: OWNER_SPEAKER,
+      text: `（社長への判断: ${decision.question}／${decision.options.join("・")}／期限 ${clock}、答えがなければ「${fallback}」）`,
+    });
+    return {
+      asked: true,
+      id: decision.id,
+      reply: `社長の机に出しました（期限 ${clock}、答えがなければ既定の「${fallback}」）。社長の答えは社長の言葉として届きます。返事の文章で同じことを聞き直さないでください。`,
+    };
+  }
+
+  /** The owner answers a decision with one press (ADR 0153). */
+  async answerDecision(id: string, body: unknown): Promise<DecisionView[]> {
+    this.refuseInChildRoom();
+    const option = Number(((body ?? {}) as Record<string, unknown>)["option"]);
+    const all = await this.decisions();
+    const decision = all.find((one) => one.id === id);
+    if (!decision) throw new ServiceRefusal("その判断は見つかりません。", 404);
+    if (decision.status !== "open")
+      throw new ServiceRefusal("その判断は、もう決まっています。", 409);
+    if (
+      !Number.isInteger(option) ||
+      option < 0 ||
+      option >= decision.options.length
+    )
+      throw new ServiceRefusal("選んだ答えが見つかりません。");
+    await this.saveDecisions(
+      all.map((one) =>
+        one.id === id
+          ? {
+              ...one,
+              status: "answered",
+              answer: option,
+              answeredAt: this.now().toISOString(),
+            }
+          : one,
+      ),
+    );
+    // The owner's own words: said when they are free, kept if not (ADR 0078).
+    await this.talk(decision.employeeId, {
+      text: ownerAnswerWords(decision, option),
+    });
+    return await this.decisionViews();
+  }
+
+  /** Open decisions, for the office, oldest first. */
+  private async decisionViews(): Promise<DecisionView[]> {
+    const everybody = await this.store.employees();
+    return (await this.decisions())
+      .filter((one) => one.status === "open")
+      .map((one) => ({
+        id: one.id,
+        employeeId: one.employeeId,
+        name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
+        question: one.question,
+        options: one.options,
+        defaultOption: one.defaultOption,
+        deadline: one.deadline,
+      }));
+  }
+
+  /**
+   * Decisions past their deadline take their default, told to the employee
+   * as OpenCEO's words when they are free (ADR 0153).
+   */
+  private async settleDecisions(): Promise<void> {
+    const now = this.now();
+    let all = await this.decisions();
+    const due = new Set(dueDecisions(all, now).map((one) => one.id));
+    if (due.size > 0) {
+      all = all.map((one) =>
+        due.has(one.id)
+          ? {
+              ...one,
+              status: "defaulted",
+              answer: one.defaultOption,
+              answeredAt: now.toISOString(),
+              delivered: false,
+            }
+          : one,
+      );
+      await this.saveDecisions(all);
+    }
+    for (const one of all) {
+      if (one.status !== "defaulted" || one.delivered !== false) continue;
+      const profile = await this.store.employee(one.employeeId);
+      if (profile && !(await this.busy(profile.id))) {
+        if ((await this.restingOf(profile)) !== null) continue;
+        try {
+          await this.startTurn(profile, {
+            said: defaultWords(
+              one,
+              clockIn(new Date(one.deadline), this.timeZone),
+            ),
+            company: true,
+          });
+        } catch (error) {
+          await this.store.diagnose(error).catch(() => undefined);
+          continue;
+        }
+      } else if (profile) continue;
+      await this.saveDecisions(
+        (await this.decisions()).map((other) =>
+          other.id === one.id ? { ...other, delivered: true } : other,
+        ),
+      );
+    }
   }
 
   // -------------------------------------------------------------- hiring
@@ -3897,9 +4162,15 @@ export class CompanyService {
     if (this.routinesRunning || this.child) return;
     this.routinesRunning = true;
     try {
-      await this.alignResumes().catch(async (error: unknown) => {
-        await this.store.diagnose(error).catch(() => undefined);
-      });
+      for (const routine of [
+        () => this.alignResumes(),
+        () => this.settleDecisions(),
+        () => this.clearDoneWaits(),
+      ]) {
+        await routine().catch(async (error: unknown) => {
+          await this.store.diagnose(error).catch(() => undefined);
+        });
+      }
     } finally {
       this.routinesRunning = false;
     }
@@ -7732,6 +8003,7 @@ export class CompanyService {
         "note_post_experience",
         "record_post_result",
         "write_posting_principles",
+        "ask_owner",
       ].includes(String(fields["tool"] ?? ""))
     ) {
       this.refuseInChildRoom();
@@ -7810,6 +8082,8 @@ export class CompanyService {
         return await this.noteMyWait(token, args);
       case "clear_my_wait":
         return await this.clearMyWait(token);
+      case "ask_owner":
+        return await this.askOwnerFor(token, args);
       case "forget_my_duty":
         return await this.forgetDuty(token, args);
       case "reserve_foundation":

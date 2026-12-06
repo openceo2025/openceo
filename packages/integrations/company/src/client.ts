@@ -335,6 +335,14 @@ export class CompanyClient {
     );
   }
 
+  /** The owner answers a decision an employee asked for (ADR 0153). */
+  answerDecision(id: string, option: number): Promise<unknown> {
+    return this.call<unknown>(`/decisions/${encodeURIComponent(id)}/answer`, {
+      method: "POST",
+      body: { option },
+    });
+  }
+
   /** Sets how much an employee may do without asking (ADR 0078). */
   setAccess(
     employeeId: string,

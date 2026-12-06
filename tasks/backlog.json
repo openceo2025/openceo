@@ -10267,7 +10267,7 @@
     },
     {
       "id": "CO-136",
-      "status": "pending",
+      "status": "done",
       "priority": 358,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -10310,7 +10310,10 @@
       ],
       "evidence": [
         "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
-        "2026-11-06 three owner-action waits stayed after they were settled elsewhere"
+        "2026-11-06 three owner-action waits stayed after they were settled elsewhere",
+        "decisions.test.ts: one question of at most 140 characters, two to four distinct answers, a default among them, 10 minutes to a week; what is not that is refused with why; only open decisions past their deadline are due; the owner's press reads as the owner's words and the default says it is no approval",
+        "service.test.ts: ask_owner during a run makes a card in the view and a decision call; the owner's press reaches the employee as an owner's own turn and a second press is refused; a wait on the decision clears itself; an unanswered one is told at its deadline once, as OpenCEO's system turn; a wait on a branch stays until git says it is in main",
+        "company.test.ts: the room shows 判断 1, its card names the question and the default, a button answers it, and a notification opens the same card"
       ]
     },
     {

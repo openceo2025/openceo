@@ -8,6 +8,7 @@ import {
 import type {
   BroadcastView,
   CompanyView,
+  DecisionView,
   DeviceSummary,
   ImprovementsView,
   LedgerView,
@@ -343,6 +344,8 @@ export interface CompanyLink {
     employeeId: string,
     level: "careful" | "standard" | "trusted",
   ): Promise<unknown>;
+  /** The owner answers a decision an employee asked for (ADR 0153). */
+  answerDecision?(id: string, option: number): Promise<unknown>;
   /** Turns the secretary's automatic retrospective on or off (ADR 0078). */
   setRetrospectiveAuto?(auto: boolean): Promise<unknown>;
   /** The notebook open in Mind Atlas now is the right one (ADR 0078). */
@@ -1741,6 +1744,22 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   let openedCall: AttentionCall | null = null;
 
   function openCall(key: string): void {
+    // A decision opens as its card, with its buttons (ADR 0153).
+    if (key.startsWith("decision:")) {
+      const decision = (companyView?.decisions ?? []).find(
+        (one) => one.id === key.split(":")[2],
+      );
+      if (!companyView) {
+        callToOpen = key;
+        return;
+      }
+      callToOpen = null;
+      if (decision) {
+        if (menu.open) closeMenu();
+        showDecision(decision);
+      }
+      return;
+    }
     const employeeId = key.split(":")[1] ?? "";
     const employee = employeeOf(employeeId);
     const person = roster.find((one) => one.id === employeeId);
@@ -4380,6 +4399,55 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (ask.reason) parts.push(`${LINES.work.reason}: ${cut(ask.reason)}`);
     parts.push(fill(LINES.work.expires, { at: localTime(ask.expiresAt) }));
     return parts.join("\n");
+  }
+
+  /**
+   * A decision an employee asked for (ADR 0153): one question, its answers
+   * as buttons, and what stands if the owner does not answer in time.
+   */
+  function showDecision(decision: DecisionView): void {
+    const person = roster.find((one) => one.id === decision.employeeId);
+    const answer = company?.answerDecision;
+    if (!person || !answer) return;
+    say(
+      person,
+      fill(LINES.decision.ask, {
+        name: decision.name,
+        question: decision.question,
+        deadline: localTime(decision.deadline),
+        fallback: decision.options[decision.defaultOption] ?? "",
+      }),
+      [
+        ...decision.options.map((label, option) => ({
+          label,
+          action: () => {
+            answer
+              .call(company, decision.id, option)
+              .then(() => {
+                if (companyView) {
+                  applyView({
+                    ...companyView,
+                    decisions: (companyView.decisions ?? []).filter(
+                      (one) => one.id !== decision.id,
+                    ),
+                  });
+                }
+                say(person, fill(LINES.decision.answered, { option: label }), [
+                  CLOSE(),
+                ]);
+              })
+              .catch((error: unknown) =>
+                say(
+                  person,
+                  fill(LINES.decision.failed, { error: messageOf(error) }),
+                  [CLOSE()],
+                ),
+              );
+          },
+        })),
+        CLOSE(),
+      ],
+    );
   }
 
   /** A request waiting for the owner: what it would do, and the decision. */
@@ -7668,7 +7736,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       companyView?.viewer === "pc" &&
       !companyView.child &&
       company?.notifyUnasked?.() === true;
-    const key = `${urgent.map((one) => one.key).join(",")}|${waiting.map((one) => `${one.id}:${one.approval?.requestId ?? ""}`).join(",")}|${proposals}|${unread.map(({ employee, turn }) => `${employee.id}:${turn.id}`).join(",")}|${askNotify}|${companyView?.autoApprove === true}|${companyView?.restart?.reserved === true}`;
+    // Decisions employees asked for (ADR 0153).
+    const decisions =
+      company && companyView && !companyView.child
+        ? (companyView.decisions ?? [])
+        : [];
+    const key = `${urgent.map((one) => one.key).join(",")}|${waiting.map((one) => `${one.id}:${one.approval?.requestId ?? ""}`).join(",")}|${proposals}|${unread.map(({ employee, turn }) => `${employee.id}:${turn.id}`).join(",")}|${askNotify}|${companyView?.autoApprove === true}|${companyView?.restart?.reserved === true}|${decisions.map((one) => one.id).join(",")}`;
     if (key === alertsKey) return;
     alertsKey = key;
     menuBadge.textContent = unread.length === 0 ? "" : String(unread.length);
@@ -7708,6 +7781,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         },
         true,
       );
+    }
+    const decision = decisions[0];
+    if (decision && company.answerDecision) {
+      mark(fill(LINES.alerts.decisions, { n: decisions.length }), () => {
+        if (menu.open) closeMenu();
+        showDecision(decision);
+      });
     }
     const first = waiting[0];
     if (first) {

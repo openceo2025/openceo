@@ -14,7 +14,13 @@
 import type { CompanyView, EmployeeView, TurnView } from "./types.ts";
 
 export type CallKind =
-  "approval" | "question" | "reply" | "fallen" | "needed" | "missed";
+  | "approval"
+  | "question"
+  | "reply"
+  | "fallen"
+  | "needed"
+  | "missed"
+  | "decision";
 
 export interface AttentionCall {
   /** The same call keeps the same key until it is answered. */
@@ -191,6 +197,18 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
           ...(one.reason ? { reason: one.reason } : {}),
         });
   }
+  // What an employee asked the owner to decide (ADR 0153).
+  for (const decision of view.decisions ?? []) {
+    calls.push({
+      key: `decision:${decision.employeeId}:${decision.id}`,
+      kind: "decision",
+      employeeId: decision.employeeId,
+      name: decision.name,
+      urgent: false,
+      project: "",
+      about: shortWords(decision.question),
+    });
+  }
   return calls.sort((a, b) => Number(b.urgent) - Number(a.urgent));
 }
 
@@ -290,7 +308,8 @@ export function reminderMinutes(call: AttentionCall): readonly number[] {
   if (
     call.kind === "approval" ||
     call.kind === "question" ||
-    call.kind === "needed"
+    call.kind === "needed" ||
+    call.kind === "decision"
   )
     return [0, 10, 30];
   return [0];
@@ -343,10 +362,16 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
     fallen: `${call.name}が倒れています（ログインが切れました）`,
     needed: `${call.name}が社長の操作を待っています`,
     missed: `${call.name}の予定が始まれませんでした`,
+    decision: `${call.name}が決めてほしいことがあります`,
   };
   const again = count > 1 ? `（${String(count)}回目）` : "";
   // Which work (CO-076): a project's work, or a conversation.
-  const which = call.project ? `「${call.project}」の仕事` : "会話";
+  const which =
+    call.kind === "decision"
+      ? "判断"
+      : call.project
+        ? `「${call.project}」の仕事`
+        : "会話";
   return {
     key: call.key,
     kind: call.kind,
@@ -359,11 +384,15 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
           ? "開いて、起こしてください。"
           : call.kind === "missed"
             ? "予定の時刻に起動できず、この回は何もしていません。開くと、この件の話が出ます。"
-            : "開くと、この件の話が出ます。"
+            : call.kind === "decision"
+              ? "開くと、問いと答えのボタンが出ます。"
+              : "開くと、この件の話が出ます。"
     }`,
     // Why it could not start stays on this PC with the owner's words.
     detail: [
-      call.about ? `依頼:「${call.about}」` : "",
+      call.about
+        ? `${call.kind === "decision" ? "問い" : "依頼"}:「${call.about}」`
+        : "",
       call.kind === "missed" && call.reason ? `理由: ${call.reason}` : "",
     ]
       .filter(Boolean)

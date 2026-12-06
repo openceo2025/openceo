@@ -60,6 +60,8 @@ export const LINES = {
     approval: "{name}が許可を求めています",
     /** {name} — they said the owner must act (ADR 0104). */
     needed: "{name}が社長の操作を待っています",
+    /** {name} — a decision they asked for (ADR 0153). */
+    decision: "{name}が決めてほしいことがあります",
     /** {name} — a run asked the owner something (ADR 0102). */
     question: "{name}が質問しています",
     /** {name} */
@@ -377,6 +379,17 @@ export const LINES = {
      * notification brings this tab back instead of opening a new one.
      */
     notify: "通知をこのタブで受け取る",
+    /** {n} — decisions employees asked the owner for (ADR 0153). */
+    decisions: "判断 {n}",
+  },
+  /** A decision an employee asked the owner for (ADR 0153). */
+  decision: {
+    /** {name} {question} {deadline} {fallback} */
+    ask: "{name}が決めてほしいこと：\n{question}\n\n期限 {deadline}（答えがなければ「{fallback}」で進みます）",
+    /** {option} */
+    answered: "「{option}」と伝えました。",
+    /** {error} */
+    failed: "伝えられませんでした：{error}",
   },
 
   /** A post's review card, folded (CO-079). */

@@ -344,6 +344,10 @@ function room(
         work.push(`access:${employeeId}:${level}`);
         return Promise.resolve({});
       },
+      answerDecision(id, option) {
+        work.push(`decision:${id}:${String(option)}`);
+        return Promise.resolve([]);
+      },
       setRetrospectiveAuto(auto) {
         work.push(`auto:${String(auto)}`);
         return Promise.resolve({});
@@ -5430,4 +5434,52 @@ test("where OpenCEO cannot restart itself, the menu's 再起動予約 says so (A
   app.office.menuPick(menuRow(app, "restartReserve"));
   assert.equal(app.line(), "この画面からは再起動を予約できません。");
   assert.deepEqual(app.work, []);
+});
+
+test("a decision an employee asked for is a mark and a card whose buttons answer it (ADR 0153)", async () => {
+  const app = room();
+  app.show({
+    ...company([employee()]),
+    decisions: [
+      {
+        id: "d1",
+        employeeId: "e1",
+        name: "ソラ",
+        question: "X の投稿を再開しますか？",
+        options: ["再開する", "待つ"],
+        defaultOption: 1,
+        deadline: "2026-11-07T02:00:00.000Z",
+      },
+    ],
+  });
+  const mark = app
+    .find("office__alerts")
+    .children.find((one) => one.textContent === "判断 1") as
+    (Element & { click(): void }) | undefined;
+  assert.ok(mark, "the room shows the decision");
+  mark.click();
+  assert.match(app.line(), /ソラが決めてほしいこと/u);
+  assert.match(app.line(), /X の投稿を再開しますか？/u);
+  assert.match(app.line(), /答えがなければ「待つ」で進みます/u);
+  app.choose("再開する");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(app.work, ["decision:d1:0"]);
+  assert.match(app.line(), /「再開する」と伝えました/u);
+  // Opened from a notification, it is the same card.
+  app.show({
+    ...company([employee()]),
+    decisions: [
+      {
+        id: "d2",
+        employeeId: "e1",
+        name: "ソラ",
+        question: "note も止めますか？",
+        options: ["止める", "続ける"],
+        defaultOption: 1,
+        deadline: "2026-11-07T02:00:00.000Z",
+      },
+    ],
+  });
+  app.office.openCall("decision:e1:d2");
+  assert.match(app.line(), /note も止めますか？/u);
 });

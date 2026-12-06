@@ -63,6 +63,9 @@ test("own worktrees are committed as wip; a shared checkout and a failed commit 
       made.push(`${root}:${message.split("\n")[0]!}`);
       return root === "C:\\stuck" ? null : "abc1234";
     },
+    async merged() {
+      return null;
+    },
   };
   const saved = await checkpoint(
     port,
@@ -133,6 +136,13 @@ test("with real git, only the linked worktree gets the wip commit", async () => 
     assert.equal(saved.left[0]?.why, "shared");
     assert.match(git(main, "status", "--porcelain"), /shared\.md/u);
     assert.equal(git(main, "log", "-1", "--format=%s"), "base");
+
+    // Whether the branch is in main, for a wait OpenCEO clears itself.
+    assert.equal(await gitWorktrees.merged(main, "nao/notes"), false);
+    git(main, "merge", "-q", "--ff-only", "nao/notes");
+    assert.equal(await gitWorktrees.merged(main, "nao/notes"), true);
+    assert.equal(await gitWorktrees.merged(main, "nobody/none"), null);
+    assert.equal(await gitWorktrees.merged(main, "--help"), null);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

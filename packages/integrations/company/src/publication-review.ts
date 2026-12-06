@@ -230,6 +230,28 @@ export class PublicationReviews {
         }
       });
   }
+  /**
+   * Whether a Publisher request was posted, as the reviews recorded it, by
+   * anybody (ADR 0153). Only a result Publisher reported as succeeded counts.
+   */
+  posted(requestId: string): boolean {
+    return readdirSync(this.directory)
+      .filter((name) => /^[a-f0-9]{64}\.json$/u.test(name))
+      .some((name) => {
+        try {
+          const review = JSON.parse(
+            readFileSync(join(this.directory, name), "utf8"),
+          ) as PublicationReview;
+          const result = review.result as Record<string, unknown> | undefined;
+          return (
+            review.snapshot.request_id === requestId &&
+            result?.["status"] === "succeeded"
+          );
+        } catch {
+          return false;
+        }
+      });
+  }
   create(
     employeeId: string,
     turnId: string,

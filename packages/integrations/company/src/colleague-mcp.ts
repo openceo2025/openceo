@@ -54,6 +54,7 @@ const CHILD_OFF = new Set([
   "note_post_experience",
   "record_post_result",
   "write_posting_principles",
+  "ask_owner",
   "publisher_list_requests",
   "publisher_get_request",
   "publisher_claim_request",
@@ -958,6 +959,26 @@ const TOOLS = [
           description:
             "When you will look again, as an ISO 8601 time, if you booked one.",
         },
+        done_when: {
+          type: "string",
+          enum: ["merged", "posted", "decision"],
+          description:
+            "When OpenCEO itself can see the wait is over, so it clears it for you: merged (project and branch: the branch is in the project's main), posted (request_id: Publisher posted it), decision (decision: the owner answered your ask_owner).",
+        },
+        project: {
+          type: "string",
+          description:
+            "For merged: the project's name, as list_projects shows it.",
+        },
+        branch: { type: "string", description: "For merged: the branch." },
+        request_id: {
+          type: "string",
+          description: "For posted: the Publisher request id.",
+        },
+        decision: {
+          type: "string",
+          description: "For decision: the id ask_owner returned.",
+        },
       },
       required: ["what"],
     },
@@ -967,6 +988,37 @@ const TOOLS = [
     description:
       "The wait you noted is over: what you waited for came, or is no longer needed.",
     inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "ask_owner",
+    description:
+      "Ask the owner to decide something, as one question with two to four answers, a default and a deadline. It is shown to the owner as a card with buttons and a call, not buried in your reply. The owner's press reaches you as the owner's words. If the owner has not answered by the deadline, OpenCEO tells you the default, which is not the owner's approval of anything. Use it instead of asking in the reply; ask only what you cannot decide yourself.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        question: {
+          type: "string",
+          description:
+            "One question, at most 140 characters, that the owner can answer by pressing a button. Details go in your reply or a report page.",
+        },
+        options: {
+          type: "array",
+          items: { type: "string" },
+          description: "Two to four answers, each at most 30 characters.",
+        },
+        default: {
+          type: "string",
+          description:
+            "The answer that stands when the owner does not answer in time: one of options, word for word. Choose the safe one.",
+        },
+        deadline_minutes: {
+          type: "integer",
+          description:
+            "Minutes the owner has to answer, 10 to 10080 (a week); a day when left out.",
+        },
+      },
+      required: ["question", "options", "default"],
+    },
   },
   {
     name: "reserve_foundation",
@@ -1106,6 +1158,7 @@ const COMPANY_TOOLS = new Set([
   "note_post_experience",
   "record_post_result",
   "write_posting_principles",
+  "ask_owner",
   "forget_my_duty",
   "publisher_list_requests",
   "publisher_get_request",
