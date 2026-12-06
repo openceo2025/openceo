@@ -1,0 +1,12 @@
+{
+  "name": "OpenCEO",
+  "short_name": "OpenCEO",
+  "description": "Operate an AI game studio from your phone.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101014",
+  "theme_color": "#101014",
+  "icons": []
+}

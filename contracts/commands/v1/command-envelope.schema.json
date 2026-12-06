@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/commands/v1/command-envelope.schema.json",
+  "title": "OpenCEO Command Envelope v1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "commandId",
+    "commandType",
+    "companyId",
+    "projectId",
+    "requestedAt",
+    "correlationId",
+    "idempotencyKey",
+    "actor",
+    "payload"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "number", "const": 1 },
+    "commandId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "commandType": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "maxLength": 128
+    },
+    "companyId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "requestedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "idempotencyKey": { "type": "string", "minLength": 16, "maxLength": 200 },
+    "actor": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {
+          "anyOf": [
+            { "type": "string", "const": "human" },
+            { "type": "string", "const": "agent" },
+            { "type": "string", "const": "system" }
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "payload": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { formatUsd, microUsdOf, parseUsd, usageView } from "./usage.ts";
+
+/**
+ * The strip at the room's edge (ADR 0061). Fixed here: money is whole
+ * micro-dollars typed or reported; a window that has started again since it
+ * was reported shows as unknown, not as its old figure; an API with no budget
+ * says so; and an estimate says it is one.
+ */
+
+const NOW = new Date("2026-10-10T12:00:00.000Z");
+
+test("dollars as typed become whole micro-dollars, and back", () => {
+  assert.equal(parseUsd("50"), 50_000_000);
+  assert.equal(parseUsd("$1,200.5"), 1_200_500_000);
+  assert.equal(parseUsd("１２．３４"), 12_340_000);
+  for (const bad of ["", "abc", "-5", "1.2.3", "1.1234567", null]) {
+    assert.equal(parseUsd(bad), null, String(bad));
+  }
+  assert.equal(microUsdOf(0.123456789), 123_457);
+  assert.equal(microUsdOf(-1), null);
+  assert.equal(microUsdOf("1"), null);
+  assert.equal(formatUsd(33_631_000), "$33.63");
+  assert.equal(formatUsd(-1_500_000), "-$1.50");
+});
+
+test("plan windows show what is left until they start again", () => {
+  const view = usageView(
+    [
+      {
+        id: "openai-rate-primary",
+        available: true,
+        value: 0,
+        resetAt: "2026-10-10T12:09:07.000Z",
+      },
+      {
+        id: "openai-rate-secondary",
+        available: true,
+        value: 45,
+        resetAt: "2026-10-16T10:26:38.000Z",
+      },
+      // Reported in August; that window has long since started again.
+      {
+        id: "claude-plan-five-hour",
+        available: true,
+        value: 0,
+        resetAt: "2026-08-10T01:20:00.000Z",
+      },
+      {
+        id: "deepseek-balance",
+        available: true,
+        value: 33.63,
+        unit: "USD",
+        barPercent: 100,
+      },
+    ],
+    [],
+    NOW,
+  );
+  const byId = Object.fromEntries(view.items.map((one) => [one.id, one]));
+  assert.equal(byId["openai-rate-primary"]?.value, "0%");
+  assert.equal(byId["openai-rate-secondary"]?.percentLeft, 45);
+  // Started again since: full again, as an estimate (ADR 0080).
+  assert.equal(byId["claude-plan-five-hour"]?.value, "100%");
+  assert.equal(byId["claude-plan-five-hour"]?.percentLeft, 100);
+  assert.equal(byId["claude-plan-five-hour"]?.estimated, true);
+  assert.equal(byId["claude-plan-seven-day"]?.value, "?");
+  assert.equal(byId["deepseek"]?.value, "$33.63");
+  assert.equal(byId["deepseek"]?.estimated, false);
+});
+
+test("an API's left is an estimate from the owner's budget, or says there is none", () => {
+  const view = usageView(
+    [],
+    [
+      {
+        vendor: "anthropic",
+        budgetMicroUsd: 50_000_000,
+        spentMicroUsd: 12_500_000,
+        setAt: "2026-10-10T00:00:00.000Z",
+      },
+    ],
+    NOW,
+  );
+  const claude = view.items.find((one) => one.id === "anthropic-api");
+  assert.equal(claude?.value, "$37.50");
+  assert.equal(claude?.percentLeft, 75);
+  assert.equal(claude?.estimated, true);
+  assert.match(claude?.note ?? "", /推定/u);
+  const openai = view.items.find((one) => one.id === "openai-api");
+  assert.equal(openai?.value, "予算なし");
+});
+
+test("without the bridge, nothing is made up", () => {
+  const view = usageView(null, [], NOW);
+  for (const item of view.items.filter((one) => one.kind === "window")) {
+    assert.equal(item.value, "?");
+    assert.match(item.note, /ブリッジ/u);
+  }
+});
+
+test("room without a share is said as room, not as a number (ADR 0085)", () => {
+  const view = usageView(
+    [
+      {
+        id: "claude-plan-five-hour",
+        available: true,
+        status: "allowed",
+        resetAt: "2026-10-10T15:00:00.000Z",
+      },
+    ],
+    [],
+    NOW,
+  );
+  const item = view.items.find((one) => one.id === "claude-plan-five-hour");
+  assert.equal(item?.value, "余裕あり");
+  assert.equal(item?.percentLeft, null);
+  assert.match(item?.note ?? "", /警告が出るまで/u);
+});
+
+test("the plan window read as /usage reads it says so (ADR 0087)", () => {
+  const view = usageView(
+    [
+      {
+        id: "claude-plan-five-hour",
+        available: true,
+        value: 76.5,
+        resetAt: "2026-10-10T15:00:00.000Z",
+        source: "claude-oauth-usage",
+      },
+    ],
+    [],
+    NOW,
+  );
+  const item = view.items.find((one) => one.id === "claude-plan-five-hour");
+  assert.equal(item?.value, "77%");
+  assert.match(item?.note ?? "", /\/usage と同じところ/u);
+});

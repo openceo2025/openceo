@@ -1,0 +1,37 @@
+{
+  "name": "@openceo/worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Temporal composition root for durable, provider-neutral work-item runs.",
+  "type": "module",
+  "openceo": {
+    "owner": "openceo2025"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build tsconfig.build.json",
+    "clean": "tsc --build tsconfig.build.json --clean",
+    "start": "node dist/main.js",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@openceo/agent-runtime": "workspace:*",
+    "@openceo/contracts": "workspace:*",
+    "@openceo/database": "workspace:*",
+    "@openceo/observability": "workspace:*",
+    "@openceo/sandbox": "workspace:*",
+    "@openceo/workflows": "workspace:*",
+    "@temporalio/client": "1.21.1",
+    "@temporalio/workflow": "1.21.1",
+    "@temporalio/worker": "1.21.1"
+  }
+}

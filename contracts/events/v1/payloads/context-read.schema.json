@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/context-read.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: context.read",
+  "type": "object",
+  "required": ["resourceKind", "resourceRef", "contentDigest"],
+  "properties": {
+    "resourceKind": {
+      "anyOf": [
+        { "type": "string", "const": "mind_atlas_node" },
+        { "type": "string", "const": "repository_file" },
+        { "type": "string", "const": "artifact" },
+        { "type": "string", "const": "work_item" }
+      ]
+    },
+    "resourceRef": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "contentDigest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

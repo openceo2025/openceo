@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/commands/v1/payloads/work_item-cancel.schema.json",
+  "title": "OpenCEO Command Payload v1: work_item.cancel",
+  "type": "object",
+  "required": ["workItemId", "reasonCode"],
+  "properties": {
+    "workItemId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "reasonCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$",
+      "maxLength": 64
+    }
+  },
+  "additionalProperties": false
+}

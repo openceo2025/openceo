@@ -1,0 +1,34 @@
+{
+  "name": "@openceo/workflows",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The provider-neutral workflow port, deterministic workflow decisions, and an in-memory runner. No Temporal SDK.",
+  "type": "module",
+  "openceo": {
+    "owner": "openceo2025"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./work-item-run": {
+      "types": "./dist/workflows/work-item-run.d.ts",
+      "default": "./dist/workflows/work-item-run.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build tsconfig.build.json",
+    "clean": "tsc --build tsconfig.build.json --clean",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@openceo/application": "workspace:*",
+    "@openceo/contracts": "workspace:*",
+    "@openceo/domain": "workspace:*"
+  }
+}

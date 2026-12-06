@@ -1,0 +1,199 @@
+{
+  "schema_version": 2,
+  "description": "Executable dependency rules. scripts/check-boundaries.mjs enforces them against every import in every workspace package.",
+  "workspace_package_name_pattern": "^@openceo/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+  "test_files": {
+    "patterns": ["**/*.test.ts", "**/*.test.tsx", "**/*.test.mts"],
+    "additional_builtin_modules": [
+      "node:assert",
+      "node:assert/strict",
+      "node:test"
+    ]
+  },
+  "external_groups": {
+    "comment": "Entries ending with / match a whole npm scope. Adapter tasks add the exact package name they verified, per INV-017.",
+    "framework": [
+      "next",
+      "react",
+      "react-dom",
+      "fastify",
+      "@fastify/",
+      "phaser",
+      "@temporalio/"
+    ],
+    "database": ["drizzle-orm", "pg", "postgres"],
+    "provider": [
+      "@anthropic-ai/",
+      "@daytonaio/",
+      "@modelcontextprotocol/",
+      "@octokit/",
+      "openai",
+      "stripe"
+    ]
+  },
+  "layers": {
+    "domain": {
+      "paths": ["packages/domain/**"],
+      "may_depend_on": [],
+      "allowed_builtin_modules": [],
+      "external_dependencies": {
+        "mode": "allowlist",
+        "allow": []
+      }
+    },
+    "contracts": {
+      "comment": "TypeBox is the single source of every wire schema; see docs/decisions/0007-typebox-contract-source.md. It has no transitive dependencies and is not a framework, database, or provider SDK, so allowing it does not reintroduce the coupling this allowlist exists to prevent.",
+      "paths": ["packages/contracts/**"],
+      "may_depend_on": [],
+      "allowed_builtin_modules": [],
+      "external_dependencies": {
+        "mode": "allowlist",
+        "allow": ["@sinclair/typebox"]
+      }
+    },
+    "configuration": {
+      "paths": ["packages/config/**"],
+      "may_depend_on": ["domain", "contracts"],
+      "allowed_builtin_modules": ["node:process"],
+      "external_dependencies": {
+        "mode": "allowlist",
+        "allow": []
+      }
+    },
+    "application": {
+      "paths": ["packages/application/**", "packages/workflows/**"],
+      "may_depend_on": ["domain", "contracts", "configuration"],
+      "external_dependencies": {
+        "mode": "denylist",
+        "deny_groups": ["framework", "database", "provider"]
+      }
+    },
+    "database": {
+      "paths": ["packages/database/**"],
+      "may_depend_on": ["domain", "contracts", "configuration"],
+      "external_dependencies": {
+        "mode": "denylist",
+        "deny_groups": ["framework", "provider"]
+      }
+    },
+    "integrations": {
+      "paths": ["packages/integrations/**"],
+      "may_depend_on": [
+        "domain",
+        "contracts",
+        "configuration",
+        "sandbox",
+        "agent_runtime"
+      ],
+      "external_dependencies": {
+        "mode": "denylist",
+        "deny_groups": ["framework", "database"]
+      }
+    },
+    "observability": {
+      "paths": ["packages/observability/**"],
+      "may_depend_on": ["domain", "contracts", "configuration"]
+    },
+    "agent_runtime": {
+      "comment": "The provider-neutral agent port and its in-process fake. The adapter for an official Agent SDK belongs to packages/integrations, which is why no provider package is allowed here.",
+      "paths": ["packages/agent-runtime/**"],
+      "may_depend_on": ["domain", "contracts"],
+      "external_dependencies": {
+        "mode": "allowlist",
+        "allow": []
+      }
+    },
+    "sandbox": {
+      "comment": "The sandbox port and the disposable local fake. Daytona and every other provider adapter belongs to packages/integrations.",
+      "paths": ["packages/sandbox/**"],
+      "may_depend_on": ["domain", "contracts"],
+      "external_dependencies": {
+        "mode": "allowlist",
+        "allow": []
+      }
+    },
+    "testkit": {
+      "paths": ["packages/testkit/**"],
+      "may_depend_on": ["domain", "contracts"]
+    },
+    "web": {
+      "paths": ["apps/web/**"],
+      "may_depend_on": ["domain", "contracts", "integrations"],
+      "external_dependencies": {
+        "mode": "denylist",
+        "deny_groups": ["database", "provider"]
+      },
+      "comment": "The browser may hold three integrations adapters and no others: the runtime-event transport (ADR 0041), the read-only Mind Atlas overlay (ADR 0044), and the company adapter (ADR 0049). Its route handlers run on the server and reach the company adapter's server entry; the page itself reaches only the client entry. It is not a network capable layer: a socket global anywhere under apps/web still fails check:external-io."
+    },
+    "delivery": {
+      "comment": "Composition roots. An app is the only place an adapter is bound to a port, which is why it may see every inward layer.",
+      "paths": ["apps/**"],
+      "may_depend_on": [
+        "domain",
+        "contracts",
+        "configuration",
+        "application",
+        "agent_runtime",
+        "sandbox",
+        "database",
+        "integrations",
+        "observability",
+        "testkit"
+      ]
+    }
+  },
+  "external_io": {
+    "comment": "INV-018: the normal test path must run with no network and no real credential. scripts/check-external-io.mjs enforces it against our own source, not against a dependency's internals: an allowed external package may open a socket, but our code may not reach for one outside a layer that exists to talk to the outside world.",
+    "forbidden_modules": [
+      "node:net",
+      "node:tls",
+      "node:dns",
+      "node:http",
+      "node:https",
+      "node:http2",
+      "node:dgram",
+      "node:cluster",
+      "node:child_process",
+      "node:worker_threads"
+    ],
+    "forbidden_globals": [
+      "fetch",
+      "XMLHttpRequest",
+      "WebSocket",
+      "EventSource",
+      "sendBeacon"
+    ],
+    "network_capable_layers": ["delivery", "integrations"]
+  },
+  "absolute_rules": [
+    {
+      "id": "BOUNDARY-001",
+      "from": "packages/domain/**",
+      "forbid": ["apps/**", "packages/database/**", "packages/integrations/**"],
+      "reason": "Domain policy must be framework and provider independent."
+    },
+    {
+      "id": "BOUNDARY-002",
+      "from": "apps/web/**",
+      "forbid": ["packages/database/**", "packages/integrations/**"],
+      "reason": "The browser must not access persistence or provider credentials directly. Three adapters are excepted, each by its own decision: the runtime-event transport (ADR 0041), the read-only Mind Atlas overlay (ADR 0044), and the company adapter (ADR 0049), whose browser entry only calls OpenCEO's own same-origin API and whose server entry is imported by route handlers alone. None of them holds a credential.",
+      "allow": [
+        "packages/integrations/stream/**",
+        "packages/integrations/mind-atlas/**",
+        "packages/integrations/company/**"
+      ]
+    },
+    {
+      "id": "BOUNDARY-003",
+      "from": "packages/workflows/**/workflows/**",
+      "forbid_modules": [
+        "node:fs",
+        "node:net",
+        "node:http",
+        "node:https",
+        "node:crypto"
+      ],
+      "reason": "Temporal Workflow code must remain replay deterministic; I/O belongs in Activities."
+    }
+  ]
+}

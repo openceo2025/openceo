@@ -1,0 +1,17 @@
+# Workspace membership for the OpenCEO monorepo.
+# Directories are created by later tasks; missing globs are not an error.
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "packages/integrations/*"
+
+# Fail closed on dependency lifecycle scripts. Drizzle Kit loads its TypeScript
+# config through esbuild, whose install script selects the platform binary.
+# No other dependency is allowed to run an install script. The two refused by
+# name are the ones pnpm 11 otherwise stops a fresh install to ask about. The
+# Temporal SDK brings them, and the gate passes with their scripts not run
+# (checked on a fresh clone, 2026-10-05).
+allowBuilds:
+  esbuild: true
+  "@swc/core": false
+  protobufjs: false

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "eventId": "evt_demo_0011",
+  "eventType": "run.completed",
+  "aggregateType": "run",
+  "aggregateId": "run_demo_0001",
+  "sequence": 11,
+  "occurredAt": "2026-08-09T00:00:11.000Z",
+  "recordedAt": "2026-08-09T00:00:11.100Z",
+  "correlationId": "corr_demo_0001",
+  "causationId": "activity_demo_0001",
+  "traceId": "0123456789abcdef0123456789abcdef",
+  "source": "workflow-worker",
+  "visibility": "user",
+  "payload": {
+    "workItemId": "work_demo_0001",
+    "attempt": 1,
+    "durationMilliseconds": 128000
+  }
+}

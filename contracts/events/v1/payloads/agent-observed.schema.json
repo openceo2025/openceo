@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/agent-observed.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: agent.observed",
+  "type": "object",
+  "required": ["activity", "tool", "server", "path", "thought"],
+  "properties": {
+    "activity": {
+      "anyOf": [
+        { "type": "string", "const": "thinking" },
+        { "type": "string", "const": "responding" },
+        { "type": "string", "const": "reading" },
+        { "type": "string", "const": "editing" },
+        { "type": "string", "const": "running_command" },
+        { "type": "string", "const": "browsing_web" },
+        { "type": "string", "const": "using_mcp" },
+        { "type": "string", "const": "using_tool" },
+        { "type": "string", "const": "waiting_for_approval" },
+        { "type": "string", "const": "waiting_for_input" }
+      ]
+    },
+    "tool": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 200 },
+        { "type": "null" }
+      ]
+    },
+    "server": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 200 },
+        { "type": "null" }
+      ]
+    },
+    "path": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*(?:/[A-Za-z0-9._][A-Za-z0-9._-]*)*$",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        { "type": "null" }
+      ]
+    },
+    "thought": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[^\\r\\n]+$",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

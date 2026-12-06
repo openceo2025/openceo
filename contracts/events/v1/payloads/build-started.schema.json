@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/build-started.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: build.started",
+  "type": "object",
+  "required": ["target", "sourceCommit"],
+  "properties": {
+    "target": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+  },
+  "additionalProperties": false
+}

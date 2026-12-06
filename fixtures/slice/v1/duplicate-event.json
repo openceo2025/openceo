@@ -1,0 +1,218 @@
+{
+  "scenario": "duplicate-event",
+  "notice": "Synthetic trace produced by the offline vertical slice. No provider, model, network, or real project is involved. Do not cite it as evidence of a real run.",
+  "commandResults": [
+    {
+      "schemaVersion": 1,
+      "commandId": "cmd_demo_0001",
+      "correlationId": "corr_demo_0001",
+      "respondedAt": "2026-08-09T00:00:00.250Z",
+      "result": {
+        "outcome": "accepted",
+        "aggregateType": "run",
+        "aggregateId": "run_0001",
+        "sequence": null
+      }
+    }
+  ],
+  "events": [
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0001",
+      "eventType": "context.read",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 1,
+      "occurredAt": "2026-08-09T00:00:00.500Z",
+      "recordedAt": "2026-08-09T00:00:00.500Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "resourceKind": "work_item",
+        "resourceRef": "work_demo_0001",
+        "contentDigest": null
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0002",
+      "eventType": "file.written",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 2,
+      "occurredAt": "2026-08-09T00:00:00.750Z",
+      "recordedAt": "2026-08-09T00:00:00.750Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "projectRelativePath": "src/office/scene.ts",
+        "operation": "created",
+        "contentIncluded": false,
+        "contentDigest": "sha256:dca45ca01ce89010929f562fa511d2dfe5be34c61b6b14322ed9b82821de714a"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0003",
+      "eventType": "command.started",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 3,
+      "occurredAt": "2026-08-09T00:00:01.000Z",
+      "recordedAt": "2026-08-09T00:00:01.000Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "program": "pnpm",
+        "argumentCount": 1,
+        "commandDigest": "sha256:ae7aca4de98e885127fe392c0b60056f3472ed0f0be972870a06df422b3f140a",
+        "workingDirectory": "."
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0004",
+      "eventType": "command.completed",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 4,
+      "occurredAt": "2026-08-09T00:00:01.250Z",
+      "recordedAt": "2026-08-09T00:00:01.250Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "commandDigest": "sha256:ae7aca4de98e885127fe392c0b60056f3472ed0f0be972870a06df422b3f140a",
+        "outcome": "succeeded",
+        "exitCode": 0,
+        "durationMilliseconds": 1840,
+        "outputDigest": "sha256:af5f512ce652234d893f5e0e2aebe18f3e7148b08d5740d6b483157ffc15b77d"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0005",
+      "eventType": "build.started",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 5,
+      "occurredAt": "2026-08-09T00:00:01.500Z",
+      "recordedAt": "2026-08-09T00:00:01.500Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "target": "godot:web",
+        "sourceCommit": "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0006",
+      "eventType": "build.completed",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 6,
+      "occurredAt": "2026-08-09T00:00:01.750Z",
+      "recordedAt": "2026-08-09T00:00:01.750Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "target": "godot:web",
+        "outcome": "succeeded",
+        "durationMilliseconds": 4200,
+        "logDigest": null
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0007",
+      "eventType": "artifact.produced",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 7,
+      "occurredAt": "2026-08-09T00:00:02.000Z",
+      "recordedAt": "2026-08-09T00:00:02.000Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "workflow-worker",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "artifactId": "sbx_000002",
+        "kind": "build",
+        "contentDigest": "sha256:dca45ca01ce89010929f562fa511d2dfe5be34c61b6b14322ed9b82821de714a",
+        "sizeBytes": 43,
+        "sourceCommit": "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567"
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0008",
+      "eventType": "run.completed",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 8,
+      "occurredAt": "2026-08-09T00:00:02.250Z",
+      "recordedAt": "2026-08-09T00:00:02.250Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "workflow-worker",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "workItemId": "work_demo_0001",
+        "attempt": 1,
+        "durationMilliseconds": 0
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0003",
+      "eventType": "command.started",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 3,
+      "occurredAt": "2026-08-09T00:00:01.000Z",
+      "recordedAt": "2026-08-09T00:00:01.000Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "program": "pnpm",
+        "argumentCount": 1,
+        "commandDigest": "sha256:ae7aca4de98e885127fe392c0b60056f3472ed0f0be972870a06df422b3f140a",
+        "workingDirectory": "."
+      }
+    }
+  ],
+  "workflow": { "status": "completed", "failureCode": null },
+  "artifactProduced": true
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/run-completed.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: run.completed",
+  "type": "object",
+  "required": ["workItemId", "attempt", "durationMilliseconds"],
+  "properties": {
+    "workItemId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "attempt": { "type": "integer", "minimum": 1 },
+    "durationMilliseconds": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": false
+}

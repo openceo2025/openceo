@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/approval-requested.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: approval.requested",
+  "type": "object",
+  "required": [
+    "approvalId",
+    "operation",
+    "argumentsFingerprint",
+    "expiresAt",
+    "maximumCost"
+  ],
+  "properties": {
+    "approvalId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "operation": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "argumentsFingerprint": {
+      "type": "string",
+      "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "maximumCost": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": ["minorUnits", "currency"],
+          "properties": {
+            "minorUnits": {
+              "type": "string",
+              "pattern": "^(?:0|-?[1-9][0-9]*)$",
+              "maxLength": 40
+            },
+            "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+          },
+          "additionalProperties": false
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,58 @@
+{
+  "observedAt": "2026-11-22T05:27:16.357Z",
+  "binary": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1117.4957.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe",
+  "runtime": "openceo_catalog_check/0.171.0-alpha.13 (Windows 10.0.26200; x86_64) dumb (openceo_catalog_check; 1.0.0)",
+  "source": "app-server model/list (no inference)",
+  "models": [
+    {
+      "model": "gpt-6.2-sol",
+      "label": "GPT-6.2-Sol",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "label": "GPT-6.2-Astra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "label": "GPT-6.1 Terra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "label": "GPT-6.1-Sol",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-6-astra",
+      "label": "GPT-6-Astra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-6-sol",
+      "label": "GPT-6-Sol",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-6-luna",
+      "label": "GPT-6-Luna",
+      "efforts": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "model": "gpt-5.6-sol",
+      "label": "GPT-5.6-Sol",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-5.6-terra",
+      "label": "GPT-5.6-Terra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+    },
+    {
+      "model": "gpt-5.6-luna",
+      "label": "GPT-5.6-Luna",
+      "efforts": ["low", "medium", "high", "xhigh", "max"]
+    }
+  ]
+}

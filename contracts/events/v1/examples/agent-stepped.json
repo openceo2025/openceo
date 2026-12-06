@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "eventId": "evt_demo_0015",
+  "eventType": "agent.stepped",
+  "aggregateType": "run",
+  "aggregateId": "run_demo_0001",
+  "sequence": 15,
+  "occurredAt": "2026-08-09T00:00:15.000Z",
+  "recordedAt": "2026-08-09T00:00:15.100Z",
+  "correlationId": "corr_demo_0001",
+  "causationId": "activity_demo_0001",
+  "traceId": "0123456789abcdef0123456789abcdef",
+  "source": "agent-runtime",
+  "visibility": "user",
+  "payload": {
+    "activity": "reading",
+    "tool": "Read",
+    "server": null,
+    "path": "野菜カード/ルール メモ.md",
+    "thought": null
+  }
+}

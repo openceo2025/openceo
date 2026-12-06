@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/approval-resolved.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: approval.resolved",
+  "type": "object",
+  "required": [
+    "approvalId",
+    "resolution",
+    "resolvedBy",
+    "argumentsFingerprint"
+  ],
+  "properties": {
+    "approvalId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "resolution": {
+      "anyOf": [
+        { "type": "string", "const": "approved" },
+        { "type": "string", "const": "rejected" },
+        { "type": "string", "const": "expired" },
+        { "type": "string", "const": "revoked" }
+      ]
+    },
+    "resolvedBy": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        { "type": "null" }
+      ]
+    },
+    "argumentsFingerprint": {
+      "type": "string",
+      "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,107 @@
+{
+  "scenario": "agent-failure",
+  "notice": "Synthetic trace produced by the offline vertical slice. No provider, model, network, or real project is involved. Do not cite it as evidence of a real run.",
+  "commandResults": [
+    {
+      "schemaVersion": 1,
+      "commandId": "cmd_demo_0001",
+      "correlationId": "corr_demo_0001",
+      "respondedAt": "2026-08-09T00:00:00.250Z",
+      "result": {
+        "outcome": "accepted",
+        "aggregateType": "run",
+        "aggregateId": "run_0001",
+        "sequence": null
+      }
+    }
+  ],
+  "events": [
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0001",
+      "eventType": "context.read",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 1,
+      "occurredAt": "2026-08-09T00:00:00.500Z",
+      "recordedAt": "2026-08-09T00:00:00.500Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "resourceKind": "work_item",
+        "resourceRef": "work_demo_0001",
+        "contentDigest": null
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0002",
+      "eventType": "context.read",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 2,
+      "occurredAt": "2026-08-09T00:00:00.750Z",
+      "recordedAt": "2026-08-09T00:00:00.750Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "resourceKind": "work_item",
+        "resourceRef": "work_demo_0001",
+        "contentDigest": null
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0003",
+      "eventType": "context.read",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 3,
+      "occurredAt": "2026-08-09T00:00:01.000Z",
+      "recordedAt": "2026-08-09T00:00:01.000Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "sandbox",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "resourceKind": "work_item",
+        "resourceRef": "work_demo_0001",
+        "contentDigest": null
+      }
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "event_0004",
+      "eventType": "run.failed",
+      "aggregateType": "run",
+      "aggregateId": "run_0001",
+      "sequence": 4,
+      "occurredAt": "2026-08-09T00:00:01.250Z",
+      "recordedAt": "2026-08-09T00:00:01.250Z",
+      "correlationId": "corr_demo_0001",
+      "causationId": "wf_demo-start-work-item-0001",
+      "traceId": "00000000000000000000000000000001",
+      "source": "workflow-worker",
+      "employmentId": "emp_demo_0001",
+      "visibility": "user",
+      "payload": {
+        "workItemId": "work_demo_0001",
+        "attempt": 3,
+        "failureCode": "AGENT_DID_NOT_FINISH",
+        "retryable": false
+      }
+    }
+  ],
+  "workflow": { "status": "failed", "failureCode": "AGENT_DID_NOT_FINISH" },
+  "artifactProduced": false
+}

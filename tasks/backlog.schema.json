@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/tasks/backlog.schema.json",
+  "title": "OpenCEO development backlog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project", "milestones", "tasks"],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "project": {
+      "const": "OpenCEO"
+    },
+    "milestones": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "exit_criteria"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^M[0-9]+$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exit_criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/task"
+      }
+    }
+  },
+  "$defs": {
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "milestone",
+        "status",
+        "priority",
+        "agent_suitability",
+        "risk",
+        "external_effects",
+        "depends_on",
+        "outcome",
+        "scope",
+        "non_goals",
+        "allowed_paths",
+        "docs_to_read",
+        "invariants",
+        "acceptance_criteria",
+        "verification",
+        "evidence",
+        "blocked_reason"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,5}-[0-9]{3}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "milestone": {
+          "type": "string",
+          "pattern": "^M[0-9]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_progress", "blocked", "done", "cancelled"]
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agent_suitability": {
+          "type": "string",
+          "enum": ["low_effort", "high_effort", "human_decision"]
+        },
+        "risk": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "external_effects": {
+          "type": "string",
+          "enum": ["forbidden", "plan_only", "requires_explicit_approval"]
+        },
+        "depends_on": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{1,5}-[0-9]{3}$"
+          }
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "$ref": "#/$defs/nonEmptyStrings"
+        },
+        "non_goals": {
+          "$ref": "#/$defs/nonEmptyStrings"
+        },
+        "allowed_paths": {
+          "$ref": "#/$defs/nonEmptyStrings"
+        },
+        "docs_to_read": {
+          "$ref": "#/$defs/nonEmptyStrings"
+        },
+        "invariants": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^INV-[0-9]{3}$"
+          }
+        },
+        "acceptance_criteria": {
+          "$ref": "#/$defs/nonEmptyStrings"
+        },
+        "verification": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command", "cwd", "network"],
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cwd": {
+                "type": "string",
+                "minLength": 1
+              },
+              "network": {
+                "type": "string",
+                "enum": ["forbidden", "bootstrap_only", "explicit_approval"]
+              }
+            }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "blocked_reason": {
+          "type": ["string", "null"]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "done"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidence": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "blocked"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "blocked_reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "nonEmptyStrings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}

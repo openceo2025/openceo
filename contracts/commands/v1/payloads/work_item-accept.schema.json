@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/commands/v1/payloads/work_item-accept.schema.json",
+  "title": "OpenCEO Command Payload v1: work_item.accept",
+  "type": "object",
+  "required": ["workItemId"],
+  "properties": {
+    "workItemId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    }
+  },
+  "additionalProperties": false
+}

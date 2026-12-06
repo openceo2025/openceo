@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "mode": "invitation-drafts",
+  "sourceCommit": "d975a3de94b3ec8d1553297573aa760badf34a99",
+  "tenants": ["pilot-a", "pilot-b"],
+  "credentials": "per-tenant-api",
+  "desktop": "disabled",
+  "publication": "disabled",
+  "billing": "disabled",
+  "decisions": {
+    "vps": null,
+    "domain": null,
+    "provider": null,
+    "monthlyBudget": null,
+    "ownerRequest": null
+  },
+  "evidence": []
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/build-completed.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: build.completed",
+  "type": "object",
+  "required": ["target", "outcome", "durationMilliseconds", "logDigest"],
+  "properties": {
+    "target": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "outcome": {
+      "anyOf": [
+        { "type": "string", "const": "succeeded" },
+        { "type": "string", "const": "failed" }
+      ]
+    },
+    "durationMilliseconds": { "type": "integer", "minimum": 0 },
+    "logDigest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@openceo/integration-mind-atlas",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Read-only overlay of Mind Atlas local agent runs onto the OpenCEO office. GET only; never writes to Mind Atlas.",
+  "type": "module",
+  "openceo": {
+    "owner": "openceo2025"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build tsconfig.build.json",
+    "clean": "tsc --build tsconfig.build.json --clean",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@openceo/contracts": "workspace:*"
+  }
+}

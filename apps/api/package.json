@@ -1,0 +1,41 @@
+{
+  "name": "@openceo/api",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The HTTP control boundary: authentication, authorization entry, input validation, and correlation. No long-running work.",
+  "type": "module",
+  "openceo": {
+    "owner": "openceo2025"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build tsconfig.build.json",
+    "clean": "tsc --build tsconfig.build.json --clean",
+    "start": "node dist/main.js",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@openceo/agent-runtime": "workspace:*",
+    "@openceo/application": "workspace:*",
+    "@openceo/config": "workspace:*",
+    "@openceo/contracts": "workspace:*",
+    "@openceo/database": "workspace:*",
+    "@openceo/domain": "workspace:*",
+    "@openceo/observability": "workspace:*",
+    "@openceo/sandbox": "workspace:*",
+    "@openceo/worker": "workspace:*",
+    "@openceo/workflows": "workspace:*",
+    "fastify": "5.11.3",
+    "@temporalio/worker": "1.21.1",
+    "drizzle-orm": "0.45.2"
+  }
+}

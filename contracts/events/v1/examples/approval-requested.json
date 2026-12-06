@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "eventId": "evt_demo_0007",
+  "eventType": "approval.requested",
+  "aggregateType": "run",
+  "aggregateId": "run_demo_0001",
+  "sequence": 7,
+  "occurredAt": "2026-08-09T00:00:07.000Z",
+  "recordedAt": "2026-08-09T00:00:07.100Z",
+  "correlationId": "corr_demo_0001",
+  "causationId": "activity_demo_0001",
+  "traceId": "0123456789abcdef0123456789abcdef",
+  "source": "workflow-worker",
+  "visibility": "user",
+  "payload": {
+    "approvalId": "approval_demo_01",
+    "operation": "release.publish",
+    "argumentsFingerprint": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "expiresAt": "2026-08-09T01:00:00.000Z",
+    "maximumCost": { "minorUnits": "5000", "currency": "JPY" }
+  }
+}

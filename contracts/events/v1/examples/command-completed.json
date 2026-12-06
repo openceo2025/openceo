@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "eventId": "evt_demo_0003",
+  "eventType": "command.completed",
+  "aggregateType": "run",
+  "aggregateId": "run_demo_0001",
+  "sequence": 3,
+  "occurredAt": "2026-08-09T00:00:03.000Z",
+  "recordedAt": "2026-08-09T00:00:03.100Z",
+  "correlationId": "corr_demo_0001",
+  "causationId": "activity_demo_0001",
+  "traceId": "0123456789abcdef0123456789abcdef",
+  "source": "sandbox",
+  "visibility": "user",
+  "payload": {
+    "commandDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "outcome": "succeeded",
+    "exitCode": 0,
+    "durationMilliseconds": 1840,
+    "outputDigest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+  }
+}

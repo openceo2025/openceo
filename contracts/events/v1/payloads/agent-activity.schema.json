@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/agent-activity.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: agent.activity",
+  "type": "object",
+  "required": ["activity", "tool"],
+  "properties": {
+    "activity": {
+      "anyOf": [
+        { "type": "string", "const": "starting" },
+        { "type": "string", "const": "reasoning" },
+        { "type": "string", "const": "responding" },
+        { "type": "string", "const": "reading" },
+        { "type": "string", "const": "editing" },
+        { "type": "string", "const": "running_command" },
+        { "type": "string", "const": "using_tool" },
+        { "type": "string", "const": "waiting_for_approval" },
+        { "type": "string", "const": "waiting_for_input" }
+      ]
+    },
+    "tool": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 200 },
+        { "type": "null" }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

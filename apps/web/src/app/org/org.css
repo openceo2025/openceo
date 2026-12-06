@@ -1,0 +1,582 @@
+/*
+ * The organization table (ADR 0108): a light sheet, like a spreadsheet,
+ * over the office's dark page. The page itself never scrolls sideways; the
+ * grid scrolls inside its own box, with the column letters and row numbers
+ * kept in view.
+ */
+.org-page {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f4f5f7;
+  color: #1d2330;
+  font-family: system-ui, "Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: auto;
+  overscroll-behavior: none;
+}
+.org-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 4px 12px;
+  padding: 10px 16px 6px;
+  background: #ffffff;
+  border-bottom: 1px solid #d5d9e0;
+}
+.org-back {
+  color: #1f5fbf;
+  text-decoration: none;
+  font-size: 13px;
+}
+.org-title {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0;
+}
+.org-status {
+  margin-left: auto;
+  font-size: 12px;
+  color: #5b6475;
+}
+.org-lead {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: #5b6475;
+}
+.org-note {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 12px;
+  background: #fff8db;
+  border-bottom: 1px solid #ecdca0;
+}
+.org-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #d5d9e0;
+}
+.org-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.org-group-name {
+  font-size: 11px;
+  color: #5b6475;
+  margin-right: 2px;
+}
+.org-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid #c4cad4;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1d2330;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.org-btn:hover:not(:disabled) {
+  background: #eef2f8;
+}
+.org-btn:disabled {
+  color: #a0a7b4;
+  cursor: default;
+}
+.org-btn.primary {
+  background: #1f5fbf;
+  border-color: #1f5fbf;
+  color: #ffffff;
+  font-weight: 700;
+}
+.org-btn.primary:disabled {
+  background: #9db6dc;
+  border-color: #9db6dc;
+}
+.org-btn.pressed {
+  background: #dbe7f5;
+  border-color: #1f5fbf;
+}
+.org-swatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #9aa3b2;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.org-swatch.none {
+  background: #ffffff;
+  color: #9aa3b2;
+  font-size: 14px;
+  line-height: 1;
+}
+.org-picker {
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #9aa3b2;
+  border-radius: 4px;
+  background: #ffffff;
+}
+.org-bar {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  padding: 6px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #d5d9e0;
+}
+.org-bar-name {
+  min-width: 44px;
+  padding-top: 6px;
+  font-weight: 700;
+  color: #1f5fbf;
+}
+.org-bar-text {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid #c4cad4;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 16px;
+}
+.org-message {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  background: #e6f4ea;
+}
+.org-message.bad {
+  background: #fde7e7;
+  color: #8a1c1c;
+}
+.org-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding: 60px 0 0 52px;
+  outline: none;
+  background: #ffffff;
+  -webkit-overflow-scrolling: touch;
+}
+.org-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  width: max-content;
+}
+.org-grid th,
+.org-grid td {
+  border-right: 1px solid #d5d9e0;
+  border-bottom: 1px solid #d5d9e0;
+}
+.org-corner,
+.org-colhead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 26px;
+  background: #eef0f4;
+  font-size: 12px;
+  font-weight: 400;
+  color: #5b6475;
+  user-select: none;
+}
+.org-corner {
+  left: 0;
+  z-index: 3;
+}
+.org-colhead {
+  position: sticky;
+  cursor: pointer;
+}
+.org-colhead.on,
+.org-rowhead.on {
+  background: #d6e2f3;
+  color: #1d2330;
+}
+.org-resize {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.org-rowhead {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding: 2px 4px;
+  background: #eef0f4;
+  font-size: 12px;
+  font-weight: 400;
+  color: #5b6475;
+  text-align: center;
+  user-select: none;
+  cursor: pointer;
+}
+.org-header-mark {
+  display: block;
+  font-size: 10px;
+  color: #1f5fbf;
+}
+.org-cell {
+  position: relative;
+  padding: 4px 6px;
+  background: #ffffff;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  cursor: cell;
+  user-select: none;
+}
+.org-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+/* How a cell of a 「頻度・時刻」 column reads as a schedule (ADR 0109). */
+.org-reading {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #2e7d32;
+}
+.org-reading.bad {
+  color: #a11d1d;
+}
+.org-schedule {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.org-cell.in {
+  box-shadow: inset 0 0 0 9999px rgb(31 95 191 / 0.1);
+}
+.org-cell.active {
+  outline: 2px solid #1f5fbf;
+  outline-offset: -2px;
+}
+/*
+ * Keys go to one textarea laid over the chosen cell (.org-sink). While no
+ * cell is being written it is invisible and lets the pointer through; once
+ * writing starts it shows as the cell itself, so the IME's candidates appear
+ * where the words go, as in a spreadsheet.
+ */
+.org-sheet {
+  position: relative;
+  width: max-content;
+}
+.org-sink {
+  position: absolute;
+  z-index: 1;
+  margin: 0;
+  padding: 4px 6px;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  background: #ffffff;
+  color: #1d2330;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.org-sink.editing {
+  z-index: 6;
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow:
+    0 0 0 2px #1f5fbf,
+    0 4px 12px rgb(0 0 0 / 0.18);
+}
+/* The heading row stays in view under the column letters. */
+.org-cell.header,
+.org-rowhead.header {
+  position: sticky;
+  top: 26px;
+  z-index: 3;
+}
+.org-cell.header {
+  background: #f7f8fb;
+  font-weight: 700;
+  padding-right: 24px;
+}
+.org-rowhead.header {
+  z-index: 4;
+}
+.org-colhead {
+  z-index: 5;
+}
+.org-corner {
+  z-index: 7;
+}
+.org-filter {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #c4cad4;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #5b6475;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.org-filter.on {
+  background: #1f5fbf;
+  border-color: #1f5fbf;
+  color: #ffffff;
+}
+.org-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+}
+.org-menu {
+  position: fixed;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid #c4cad4;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  font-size: 13px;
+}
+.org-menu-item {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #1d2330;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.org-menu-item:hover:not(:disabled) {
+  background: #eef2f8;
+}
+.org-menu-item:disabled {
+  color: #a0a7b4;
+  cursor: default;
+}
+.org-menu-item.on {
+  background: #dbe7f5;
+}
+.org-menu-line {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid #d5d9e0;
+}
+.org-menu-search {
+  margin: 2px 4px 4px;
+  padding: 4px 8px;
+  border: 1px solid #c4cad4;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 16px;
+}
+.org-menu-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.org-menu-values {
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid #eef0f4;
+  border-bottom: 1px solid #eef0f4;
+}
+.org-menu-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 6px 4px 2px;
+}
+.org-keys {
+  margin: 0;
+  padding: 4px 16px;
+  font-size: 11px;
+  color: #5b6475;
+  background: #ffffff;
+  border-bottom: 1px solid #d5d9e0;
+}
+/* The teams (ADR 0111): a panel over the sheet, on the right. */
+.org-teams-open {
+  align-self: center;
+}
+.org-teams {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 100vw);
+  background: #ffffff;
+  border-left: 1px solid #c4cad4;
+  box-shadow: -8px 0 24px rgb(0 0 0 / 0.16);
+}
+.org-teams-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #d5d9e0;
+}
+.org-teams-title {
+  margin: 0 auto 0 0;
+  color: #1d2330;
+  font-size: 17px;
+}
+.org-teams-lead {
+  margin: 0;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: #5b6475;
+  border-bottom: 1px solid #eef0f4;
+}
+.org-teams-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 24px;
+  -webkit-overflow-scrolling: touch;
+}
+.org-teams-empty {
+  margin: 12px 16px;
+  color: #5b6475;
+}
+.org-team {
+  margin-bottom: 14px;
+  padding: 10px;
+  border: 1px solid #d5d9e0;
+  border-radius: 8px;
+  background: #f9fafc;
+}
+.org-team-head {
+  display: flex;
+  gap: 8px;
+}
+.org-team-name,
+.org-team-about {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #c4cad4;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1d2330;
+  font: inherit;
+  font-size: 16px;
+}
+.org-team-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+}
+.org-team-about {
+  margin-top: 8px;
+  resize: vertical;
+  font-size: 14px;
+}
+.org-team-people {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.org-team-people th {
+  padding: 4px 6px;
+  font-weight: 600;
+  color: #5b6475;
+  text-align: left;
+  border-bottom: 1px solid #d5d9e0;
+}
+.org-team-people th + th,
+.org-team-people td + td {
+  width: 72px;
+  text-align: center;
+}
+.org-team-people td {
+  padding: 4px 6px;
+  border-bottom: 1px solid #eef0f4;
+}
+.org-team-people tr.in td:first-child {
+  font-weight: 700;
+}
+.org-team-people input {
+  width: 20px;
+  height: 20px;
+}
+.org-team-title {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #5b6475;
+}
+.org-team-add {
+  width: 100%;
+}
+@media (max-width: 640px) {
+  /* On a phone the sheet gets the room: one line of tools that slides. */
+  .org-keys,
+  .org-lead {
+    display: none;
+  }
+  .org-tools {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .org-group {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  .org-top,
+  .org-tools,
+  .org-bar,
+  .org-note,
+  .org-message {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

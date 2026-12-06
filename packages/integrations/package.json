@@ -1,0 +1,18 @@
+{
+  "name": "@openceo/integrations",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Workspace container for external provider adapters. Its dependency list is the union of what the adapters under it import: the boundary checker walks this directory, so a dependency missing here is reported against every adapter that uses it.",
+  "type": "module",
+  "openceo": {
+    "owner": "openceo2025"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.120.0",
+    "@openceo/agent-runtime": "workspace:*",
+    "@openceo/contracts": "workspace:*",
+    "@openceo/domain": "workspace:*",
+    "@openceo/sandbox": "workspace:*",
+    "@sinclair/typebox": "0.34.52"
+  }
+}

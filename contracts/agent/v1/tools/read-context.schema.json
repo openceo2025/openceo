@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/agent/v1/tools/read-context.schema.json",
+  "title": "OpenCEO Agent Tool Arguments v1: read_context",
+  "type": "object",
+  "required": ["resourceKind", "resourceRef"],
+  "properties": {
+    "resourceKind": {
+      "anyOf": [
+        { "type": "string", "const": "mind_atlas_node" },
+        { "type": "string", "const": "repository_file" },
+        { "type": "string", "const": "artifact" },
+        { "type": "string", "const": "work_item" }
+      ]
+    },
+    "resourceRef": { "type": "string", "minLength": 1, "maxLength": 512 }
+  },
+  "additionalProperties": false
+}

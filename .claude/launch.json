@@ -1,0 +1,19 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "office-prototype",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["prototypes/office/serve.mjs"],
+      "port": 4173,
+      "autoPort": true
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "corepack",
+      "runtimeArgs": ["pnpm", "--filter", "@openceo/web", "run", "dev"],
+      "port": 3000,
+      "autoPort": true
+    }
+  ]
+}

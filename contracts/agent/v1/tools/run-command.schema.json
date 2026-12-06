@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/agent/v1/tools/run-command.schema.json",
+  "title": "OpenCEO Agent Tool Arguments v1: run_command",
+  "type": "object",
+  "required": ["program", "commandArguments"],
+  "properties": {
+    "program": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "commandArguments": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 4096 },
+      "maxItems": 32
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/agent/v1/tools/write-file.schema.json",
+  "title": "OpenCEO Agent Tool Arguments v1: write_file",
+  "type": "object",
+  "required": ["projectRelativePath", "contents"],
+  "properties": {
+    "projectRelativePath": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*(?:/[A-Za-z0-9._][A-Za-z0-9._-]*)*$",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "contents": { "type": "string", "maxLength": 262144 }
+  },
+  "additionalProperties": false
+}

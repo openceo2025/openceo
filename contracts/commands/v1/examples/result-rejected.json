@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "commandId": "cmd_demo_0003",
+  "correlationId": "corr_demo_0002",
+  "respondedAt": "2026-08-09T00:00:03.000Z",
+  "result": {
+    "outcome": "rejected",
+    "error": {
+      "code": "IDEMPOTENCY_KEY_CONFLICT",
+      "message": "This idempotency key was used for a different request. Use a new key.",
+      "retryable": false,
+      "paths": ["/idempotencyKey"],
+      "incidentId": null
+    }
+  }
+}

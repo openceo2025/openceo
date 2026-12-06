@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/commands/v1/command-result.schema.json",
+  "title": "OpenCEO Command Result v1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "commandId",
+    "correlationId",
+    "respondedAt",
+    "result"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "number", "const": 1 },
+    "commandId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "respondedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": ["outcome", "aggregateType", "aggregateId", "sequence"],
+          "properties": {
+            "outcome": {
+              "anyOf": [
+                { "type": "string", "const": "accepted" },
+                { "type": "string", "const": "duplicate" }
+              ]
+            },
+            "aggregateType": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "maxLength": 64
+            },
+            "aggregateId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "minLength": 8,
+              "maxLength": 128
+            },
+            "sequence": {
+              "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["outcome", "error"],
+          "properties": {
+            "outcome": { "type": "string", "const": "rejected" },
+            "error": {
+              "type": "object",
+              "required": [
+                "code",
+                "message",
+                "retryable",
+                "paths",
+                "incidentId"
+              ],
+              "properties": {
+                "code": {
+                  "anyOf": [
+                    { "type": "string", "const": "INVALID_COMMAND" },
+                    { "type": "string", "const": "UNSUPPORTED_SCHEMA_VERSION" },
+                    { "type": "string", "const": "UNKNOWN_COMMAND_TYPE" },
+                    { "type": "string", "const": "INVALID_PAYLOAD" },
+                    { "type": "string", "const": "IDEMPOTENCY_KEY_CONFLICT" },
+                    { "type": "string", "const": "NOT_AUTHORIZED" },
+                    { "type": "string", "const": "NOT_FOUND" },
+                    { "type": "string", "const": "ILLEGAL_STATE_TRANSITION" },
+                    { "type": "string", "const": "APPROVAL_REQUIRED" },
+                    { "type": "string", "const": "LIMIT_EXCEEDED" },
+                    { "type": "string", "const": "INTERNAL_ERROR" }
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "retryable": { "type": "boolean" },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?:/(?:[^/~]|~[01])*)+$",
+                    "maxLength": 256
+                  },
+                  "maxItems": 8
+                },
+                "incidentId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "minLength": 8,
+                      "maxLength": 128
+                    },
+                    { "type": "null" }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

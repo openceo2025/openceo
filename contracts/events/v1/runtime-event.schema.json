@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/runtime-event.schema.json",
+  "title": "OpenCEO Runtime Event v1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "eventType",
+    "aggregateType",
+    "aggregateId",
+    "sequence",
+    "occurredAt",
+    "recordedAt",
+    "correlationId",
+    "causationId",
+    "traceId",
+    "source",
+    "visibility",
+    "payload"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "number", "const": 1 },
+    "eventId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "eventType": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "maxLength": 128
+    },
+    "aggregateType": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 64
+    },
+    "aggregateId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "recordedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "correlationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "causationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "traceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "source": {
+      "anyOf": [
+        { "type": "string", "const": "control-api" },
+        { "type": "string", "const": "workflow-worker" },
+        { "type": "string", "const": "agent-runtime" },
+        { "type": "string", "const": "sandbox" },
+        { "type": "string", "const": "publisher" },
+        { "type": "string", "const": "system" }
+      ]
+    },
+    "employmentId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "visibility": {
+      "anyOf": [
+        { "type": "string", "const": "internal" },
+        { "type": "string", "const": "user" }
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

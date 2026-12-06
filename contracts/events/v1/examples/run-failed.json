@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "eventId": "evt_demo_0012",
+  "eventType": "run.failed",
+  "aggregateType": "run",
+  "aggregateId": "run_demo_0001",
+  "sequence": 12,
+  "occurredAt": "2026-08-09T00:00:12.000Z",
+  "recordedAt": "2026-08-09T00:00:12.100Z",
+  "correlationId": "corr_demo_0001",
+  "causationId": "activity_demo_0001",
+  "traceId": "0123456789abcdef0123456789abcdef",
+  "source": "workflow-worker",
+  "visibility": "user",
+  "payload": {
+    "workItemId": "work_demo_0002",
+    "attempt": 2,
+    "failureCode": "SANDBOX_PROVISION_TIMEOUT",
+    "retryable": true
+  }
+}

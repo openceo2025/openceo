@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/command-completed.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: command.completed",
+  "type": "object",
+  "required": [
+    "commandDigest",
+    "outcome",
+    "exitCode",
+    "durationMilliseconds",
+    "outputDigest"
+  ],
+  "properties": {
+    "commandDigest": {
+      "type": "string",
+      "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+    },
+    "outcome": {
+      "anyOf": [
+        { "type": "string", "const": "succeeded" },
+        { "type": "string", "const": "failed" },
+        { "type": "string", "const": "killed" }
+      ]
+    },
+    "exitCode": {
+      "anyOf": [
+        { "type": "integer", "minimum": 0, "maximum": 255 },
+        { "type": "null" }
+      ]
+    },
+    "durationMilliseconds": { "type": "integer", "minimum": 0 },
+    "outputDigest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/command-started.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: command.started",
+  "type": "object",
+  "required": ["program", "argumentCount", "commandDigest", "workingDirectory"],
+  "properties": {
+    "program": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "argumentCount": { "type": "integer", "minimum": 0 },
+    "commandDigest": {
+      "type": "string",
+      "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+    },
+    "workingDirectory": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*(?:/[A-Za-z0-9._][A-Za-z0-9._-]*)*$",
+      "minLength": 1,
+      "maxLength": 1024
+    }
+  },
+  "additionalProperties": false
+}

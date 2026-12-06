@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "eventId": "evt_demo_0005",
+  "eventType": "build.started",
+  "aggregateType": "run",
+  "aggregateId": "run_demo_0001",
+  "sequence": 5,
+  "occurredAt": "2026-08-09T00:00:05.000Z",
+  "recordedAt": "2026-08-09T00:00:05.100Z",
+  "correlationId": "corr_demo_0001",
+  "causationId": "activity_demo_0001",
+  "traceId": "0123456789abcdef0123456789abcdef",
+  "source": "sandbox",
+  "visibility": "user",
+  "payload": {
+    "target": "godot:web",
+    "sourceCommit": "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567"
+  }
+}

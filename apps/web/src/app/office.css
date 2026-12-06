@@ -1,0 +1,1183 @@
+/*
+ * The office, as it looked on the devices it was measured on.
+ *
+ * Copied from the prototype the layout was built and tested in, with its ids
+ * rewritten as the classes the engine builds (ADR 0036). Nobody walks: the
+ * owner touches whoever or whatever is in the room (ADR 0053). On a phone the
+ * room is on top and what is said is under it, like a handheld's two screens;
+ * a wide window puts the conversation and the panel beside the room.
+ */
+:root {
+  --ink: #e8e6f0;
+  --dim: #9a95b0;
+  --panel: #14121c;
+  --panel2: #1d1a28;
+  --line: #3a3450;
+  --accent: #f2c14e;
+  --ok: #3fd7a6;
+  --bad: #e06b6b;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #0b0a10;
+  color: var(--ink);
+  font-family: "MS Gothic", "Osaka-Mono", "Courier New", monospace;
+  -webkit-font-smoothing: none;
+  /* Stops the pull-to-refresh gesture from firing while the thumb is
+           dragging the on-screen stick. */
+  overscroll-behavior: none;
+}
+/*
+       * The page is an app shell, not a document. It is exactly one viewport
+       * tall and only the panel scrolls, so on a phone the office can never be
+       * scrolled off the screen while somebody reads the text under it.
+       */
+.office-holder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* Wide enough on a large screen that the column beside the room reads like
+     a page, not a strip (ADR 0110). */
+  max-width: 1600px;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0 auto;
+  padding: 8px 10px 10px;
+}
+header {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 2px solid var(--line);
+  padding-bottom: 6px;
+}
+h1 {
+  font-size: 15px;
+  margin: 0;
+  letter-spacing: 1px;
+}
+h2 {
+  font-size: 11px;
+  font-weight: normal;
+  letter-spacing: 1px;
+  color: var(--dim);
+  margin: 0 0 5px;
+}
+.tag {
+  font-size: 11px;
+  color: #0b0a10;
+  background: var(--accent);
+  padding: 2px 6px;
+}
+.office__note {
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--dim);
+  margin: 0;
+}
+
+/* ------------------------------------------------------- the regions
+       *
+       * A phone shows two things, one above the other: the room, and what is
+       * being said. The panel (会社情報, イベント) says nothing the menu does not,
+       * so it is only shown where there is a column to spare for it.
+       */
+.office {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  /* No zoom on a double tap, which a quick second touch set off by chance
+     (ADR 0088). A pinch still zooms. */
+  touch-action: manipulation;
+}
+.office__stage {
+  position: relative;
+  flex: none;
+  /* Square, as wide as the phone, unless that would leave the conversation
+           under it less than about nine lines: 260px is that and the header. */
+  width: min(100%, calc(100vh - 260px));
+  width: min(100%, calc(100dvh - 260px));
+  aspect-ratio: 1 / 1;
+  line-height: 0;
+  border: 2px solid var(--line);
+  background: #000;
+  /* A press on the room is a tap on somebody or something, never a scroll
+           of the page. A pinch zooms, and zooms back (ADR 0088): with no
+           pinch at all here, a page zoomed by chance could not be undone over
+           the room, which fills most of a phone. */
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+.office__stage:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+.office__panel {
+  display: none;
+  min-height: 0;
+  max-height: 100%;
+  align-self: stretch;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  /* The panel scrolls, the page does not. Containing the overscroll is
+           what stops a flick inside the panel from dragging the whole shell. */
+  overscroll-behavior: contain;
+}
+@media (min-width: 820px) {
+  .office {
+    display: grid;
+    grid-template-columns: auto minmax(300px, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: start;
+  }
+  .office__stage {
+    grid-row: 1 / span 2;
+    /* Side by side the room is bounded by height instead of width, so the
+             column beside it keeps its width on a short, wide window. */
+    width: min(62vw, calc(100vh - 116px));
+    width: min(62vw, calc(100dvh - 116px));
+  }
+  .office__panel {
+    display: flex;
+  }
+}
+/* What is left to use: plan windows and API money (CO-016). Always in view,
+         under the room on a phone and at the top of the column beside it on
+         a wide screen. Small bars, so it never pushes the conversation away. */
+/* One space for what is left and, over it, the conversation (ADR 0073). On
+         a phone it is everything under the room; beside the room on a wide
+         window it is the top of the column. */
+.office__deck {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-height: 0;
+  display: flex;
+}
+@media (min-width: 820px) {
+  .office__deck {
+    height: clamp(300px, 64vh, 760px);
+    height: clamp(300px, 64dvh, 760px);
+  }
+}
+/* The conversation over the whole office, room and panel, while somebody is
+   talking (ADR 0110). Between conversations the room is in view again. */
+.office {
+  position: relative;
+}
+.office--wide .office__deck:not(.office__deck--idle) {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  height: auto;
+}
+.office--wide .office__field {
+  min-height: 8em;
+}
+.office__widen {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  z-index: 1;
+  font: inherit;
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+/* What shows between conversations: the bars, and on the PC the phone's
+         QR code under them (ADR 0074). */
+.office__idle {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.office__teams {
+  flex: none;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.4;
+}
+.office__teams[hidden] {
+  display: none;
+}
+.office__teamlist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+.office__teamitem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.office__teamswatch {
+  flex: none;
+  min-width: 22px;
+  padding: 1px 4px;
+  background: var(--team-colour);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #16141e;
+  font-weight: bold;
+  text-align: center;
+}
+.office__teamhint {
+  margin-top: 7px;
+  font-size: 10px;
+  color: var(--dim);
+}
+.office__pairbox {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.office__pairbox[hidden] {
+  display: none;
+}
+.office__pairqr {
+  flex: none;
+  width: 104px;
+  height: 104px;
+  image-rendering: pixelated;
+  background: #fff;
+}
+.office__pairswitch,
+.office__paircopy {
+  font: inherit;
+  font-size: 10px;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.office__pairswitch[hidden] {
+  display: none;
+}
+.office__pairwords > .office__paircopy {
+  align-self: flex-start;
+}
+.office__line > .office__paircopy {
+  margin-bottom: 6px;
+}
+.office__pairtext {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.office__pairwords {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* The pairing number, large enough to read off from a step away (ADR 0114).
+   It never wraps; a narrow window makes it smaller instead. */
+.office__pin {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  color: var(--ink);
+  line-height: 1.1;
+}
+.office__pinlabel {
+  font-size: 12px;
+  color: var(--dim);
+}
+.office__pindigits {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: clamp(22px, 6vw, 34px);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+}
+.office__line .office__pin {
+  margin-bottom: 6px;
+}
+.office__usage {
+  flex: 1 1 auto;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  overflow-y: auto;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.office__usage[hidden] {
+  display: none;
+}
+.office__chip {
+  display: grid;
+  grid-template-columns: 8.5em 1fr 6.5em;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.office__chiplabel {
+  color: var(--dim);
+}
+.office__chipbar {
+  display: block;
+  width: 100%;
+  height: 10px;
+  background: var(--line);
+}
+.office__chipfill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.office__chip--mid .office__chipfill {
+  background: var(--accent);
+}
+.office__chip--low .office__chipfill,
+.office__chip--low .office__chipvalue {
+  background-color: transparent;
+  color: var(--bad);
+}
+.office__chip--low .office__chipfill {
+  background: var(--bad);
+}
+.office__chip--unknown .office__chipvalue {
+  color: var(--dim);
+}
+
+/* The way into the menu: the one thing on the room that is not in it. */
+.office__menubutton {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  min-height: 32px;
+  line-height: 1.2;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: rgba(11, 10, 16, 0.85);
+  border: 1px solid var(--ink);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.office__menubutton:focus-visible {
+  outline: 2px solid var(--accent);
+}
+/* How many replies wait, beside the word, with notifications allowed or not. */
+.office__menubuttonbadge {
+  display: inline-block;
+  margin-left: 6px;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  color: #0b0a10;
+  background: var(--warn, #ffb454);
+  border-radius: 8px;
+}
+.office__menubuttonbadge[hidden] {
+  display: none;
+}
+/* How the office came by what it shows, when that is anything but a live
+         connection. Small, in a corner, and always there while it applies. */
+.office__roomstatus {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  line-height: 1.3;
+  font-size: 11px;
+  padding: 2px 6px;
+  color: #0b0a10;
+  background: var(--accent);
+  pointer-events: none;
+}
+/* Something the company stands on is wrong: big, over the room (ADR 0078). */
+.office__health {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  padding: 10px 12px;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-line;
+  color: #fff;
+  background: rgba(150, 24, 24, 0.92);
+  border: 2px solid #ffb3b3;
+}
+.office__healthbutton {
+  margin-top: 8px;
+  padding: 6px 12px;
+  font: inherit;
+  color: #0b0a10;
+  background: #ffe08a;
+  border: none;
+  cursor: pointer;
+}
+.office__healthbutton[hidden] {
+  display: none;
+}
+/* On a PC, Enter sends; the button stays for a phone's keyboard. */
+@media (pointer: fine) {
+  .office__send--enter {
+    display: none;
+  }
+}
+/* What waits for the owner: approvals and proposals, beside the menu. */
+.office__alerts {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+}
+.office__alert {
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 2px 8px;
+  color: #0b0a10;
+  background: var(--warn, #ffb454);
+  border: 1px solid var(--ink);
+  cursor: pointer;
+}
+/* Somebody working the PC waits for the owner (ADR 0102). */
+.office__alert--urgent {
+  color: #fff;
+  background: #d8343a;
+  font-weight: bold;
+  animation: office-urgent 1s steps(2, start) infinite;
+}
+@keyframes office-urgent {
+  to {
+    background: #7a1014;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .office__alert--urgent {
+    animation: none;
+  }
+}
+.office__alert:focus-visible {
+  outline: 2px solid var(--accent);
+}
+canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.office__labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.office__label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-size: 11px;
+  line-height: 1.2;
+  /* A name, and under it what they are up to (ADR 0078). */
+  white-space: pre;
+  text-align: center;
+  background: rgba(11, 10, 16, 0.85);
+  border: 1px solid var(--line);
+  padding: 1px 4px;
+  color: var(--ink);
+}
+/* What can be opened in what somebody said (ADR 0085). */
+.office__link {
+  color: #8fd3ff;
+  text-decoration: underline;
+  word-break: break-all;
+  cursor: pointer;
+}
+.office__pathlink {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+}
+/* Everything said with somebody, as a chat (ADR 0085). */
+.office__chat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.office__chatrow {
+  max-width: 85%;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+.office__chatrow.owner {
+  align-self: flex-end;
+  background: rgba(143, 211, 255, 0.12);
+}
+.office__chatrow.them {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.04);
+}
+/* What OpenCEO or Publisher delivered (CO-066): neither side of the chat. */
+.office__chatrow.notice {
+  align-self: center;
+  border-style: dashed;
+  color: var(--dim);
+}
+.office__chatname {
+  font-size: 10px;
+  color: var(--dim);
+}
+.office__chatnote {
+  font-size: 10px;
+  color: var(--dim);
+  text-align: center;
+}
+/* A word over somebody can be touched: it talks to them (ADR 0083). */
+.office__label.tap {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.office__label.badge {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.office__label.hint {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.office__label.edge-left {
+  transform: translate(-12px, -100%);
+}
+.office__label.edge-right {
+  transform: translate(calc(-100% + 12px), -100%);
+}
+/* What a piece of furniture is, small, on the piece itself (ADR 0078). */
+.office__label.thing {
+  font-size: 9px;
+  padding: 0 2px;
+  color: var(--dim);
+  background: rgba(11, 10, 16, 0.6);
+  border-color: transparent;
+}
+/* The model on somebody's PC: legible, and a little brighter. */
+.office__label.thing.model {
+  font-size: 8px;
+  color: var(--ink);
+}
+/* Everybody's name, model and effort under their feet (ADR 0103): small,
+   see-through, and never in the way of a tap on the room. */
+.office__label.feet {
+  pointer-events: none;
+  font-size: 7px;
+  line-height: 1.1;
+  padding: 0 2px;
+  background: rgba(11, 10, 16, 0.55);
+  opacity: 0.9;
+}
+/* Hanging from the feet down, not from above the head (ADR 0080). */
+.office__label.below,
+.office__label.below.edge-left,
+.office__label.below.edge-right {
+  transform: translate(-50%, 0);
+}
+/* At a side desk the full model line hangs toward the room's middle,
+   so a narrow phone does not become wider than its viewport. */
+.office__label.feet.edge-left {
+  transform: translate(-12px, 0);
+}
+.office__label.feet.edge-right {
+  transform: translate(calc(-100% + 12px), 0);
+}
+/* A thought over somebody's head: short, and gone in a few seconds. */
+.office__label.bubble {
+  border-radius: 8px;
+  font-style: italic;
+  color: var(--dim);
+}
+.office__label.team-mark,
+.office__label.team-mark.edge-left,
+.office__label.team-mark.edge-right {
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  font-size: 8px;
+  line-height: 1;
+  padding: 0 1px;
+  border: 0;
+  background: rgba(11, 10, 16, 0.7);
+  max-width: 12%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.office__card {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 8px 10px;
+}
+/* The conversation, under the room on a phone and beside it on a wide
+         window. Always there: between conversations it says what can be
+         touched. A long reply scrolls inside it, not the page. */
+.office__dialogue {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  line-height: 1.6;
+  font-size: 13px;
+  background: var(--panel);
+  border: 2px solid var(--line);
+}
+.office__dialogue.talking {
+  border-color: var(--accent);
+}
+/* Between conversations the bars show; a conversation covers them. */
+.office__deck--idle .office__dialogue {
+  display: none;
+}
+.office__speaker {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  margin-bottom: 4px;
+  /* Clear of the button that widens the conversation. */
+  padding-right: 64px;
+}
+/* The words, and beside them a picture when there is one. */
+.office__body {
+  flex: 1 1 auto;
+  min-height: 3.2em;
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+  overflow: hidden;
+}
+/* A reply in its shape (ADR 0095): the conclusion first, details folded. */
+.office__replynote {
+  font-size: 0.85em;
+  opacity: 0.7;
+  margin-bottom: 0.3em;
+}
+
+.office__replyhead {
+  font-weight: bold;
+}
+
+.office__more {
+  display: block;
+  margin: 0.4em 0;
+  padding: 0.2em 0.6em;
+  font: inherit;
+  font-size: 0.9em;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.office__replybody {
+  margin-top: 0.4em;
+}
+
+/* A block to copy: a frame, the copy button at its top right. */
+/* Never wider than the window: a long line wraps inside the frame instead
+   of scrolling sideways (10/27: it pushed out of the window and brought a
+   horizontal scroll bar). The copy button still copies the line whole. */
+.office__code {
+  position: relative;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0.4em 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.office__codetext {
+  margin: 0;
+  padding: 1.9em 0.7em 0.6em;
+  max-width: 100%;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.office__copy {
+  position: absolute;
+  top: 0.25em;
+  right: 0.25em;
+  padding: 0.1em 0.6em;
+  font: inherit;
+  font-size: 0.8em;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.office__line {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  /* A reply is written in paragraphs, and a long one scrolls inside the box
+           rather than pushing the choices out of it. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* The QR code a phone reads off the PC to pair (ADR 0057). Black on white
+         with its own quiet zone, large enough for a phone camera at arm's length. */
+/* Whoever is talking, at the left of the box (ADR 0071). */
+.office__face {
+  flex: none;
+  align-self: flex-start;
+  width: 96px;
+  height: 96px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #2a2436;
+  border: 2px solid var(--line);
+}
+.office__face[hidden] {
+  display: none;
+}
+@media (max-width: 520px) {
+  .office__face {
+    width: 64px;
+    height: 64px;
+  }
+}
+.office__picture {
+  flex: none;
+  align-self: flex-start;
+  width: 168px;
+  height: 168px;
+  image-rendering: pixelated;
+  background: #fff;
+}
+.office__picture[hidden] {
+  display: none;
+}
+/* What the owner says. A plain text box, so the phone's own keyboard, with
+         its microphone, is how the owner talks to somebody. */
+.office__compose {
+  flex: none;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.office__compose .office__field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.office__compose[hidden] {
+  display: none;
+}
+.office__field {
+  width: 100%;
+  font: inherit;
+  /* 16px stops a phone from zooming the page when the box takes focus. */
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 1px solid var(--accent);
+  padding: 6px 8px;
+  resize: vertical;
+}
+.office__field:focus {
+  outline: none;
+}
+.office__composebuttons {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.office__composebuttons button[hidden] {
+  display: none;
+}
+.office__composebuttons button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.office__composebuttons .office__send {
+  color: #0b0a10;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.office__composebuttons button[disabled] {
+  opacity: 0.5;
+  cursor: wait;
+}
+.office__choices {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 100%;
+}
+.office__choices:empty {
+  display: none;
+}
+.office__choices button {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.office__choices button:hover,
+.office__choices button:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+  outline: none;
+}
+@media (pointer: coarse) {
+  .office__choices button {
+    font-size: 13px;
+    min-height: 36px;
+    padding: 4px 10px;
+  }
+}
+.office__choices button {
+  max-width: 100%;
+  white-space: normal;
+}
+.office__choices button[disabled] {
+  color: #5d586f;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+.office__hud {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+  font-size: 12px;
+}
+.office__hud span {
+  color: var(--dim);
+}
+.office__hud b {
+  color: var(--accent);
+  font-weight: normal;
+}
+details.office__card {
+  padding: 0;
+  font-size: 12px;
+}
+summary {
+  padding: 7px 10px;
+  cursor: pointer;
+  color: var(--dim);
+}
+details.office__card > *:not(summary) {
+  padding: 0 10px 9px;
+}
+.office__log {
+  margin: 0;
+  padding: 0 10px 9px 26px;
+  max-height: 190px;
+  overflow: auto;
+  line-height: 1.7;
+  font-size: 11px;
+  color: var(--dim);
+}
+.office__log code {
+  color: var(--ok);
+}
+/* ---------------------------------------------------------- the menu
+       *
+       * One frame, never stacked. Choosing an item replaces what this frame is
+       * showing; B walks back the way it came. The root sits in a corner the
+       * way a handheld role-playing game opens a command window, and a screen
+       * takes the whole square.
+       */
+.office__menu {
+  position: absolute;
+  /* Over the warning about what the company stands on. */
+  z-index: 4;
+  left: 4%;
+  top: 4%;
+  width: 56%;
+  max-height: 78%;
+  display: flex;
+  flex-direction: column;
+  background: rgba(11, 10, 16, 0.95);
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 2px #0b0a10;
+  line-height: 1.4;
+  font-size: 12px;
+}
+.office__menu[hidden] {
+  display: none;
+}
+/* A screen takes the square, at a fixed size rather than hugging its
+         rows, so moving between screens does not make the frame jump. */
+.office__menu.full {
+  left: 3%;
+  top: 3%;
+  width: 94%;
+  height: 94%;
+  max-height: 94%;
+}
+.office__menutitle {
+  flex: none;
+  padding: 5px 8px;
+  color: var(--accent);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.office__menurows {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0;
+}
+/* Along the bottom of the frame: back one screen, or shut it at the top. */
+.office__menuhint {
+  flex: none;
+  min-height: 34px;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.office__menurow {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  padding: 3px 8px 3px 4px;
+  -webkit-tap-highlight-color: transparent;
+}
+/* The cursor is the arrow, as it is in the games this borrows from: the
+         row does not move when it is chosen. */
+.office__menurow::before {
+  content: "\00a0";
+  flex: none;
+  width: 12px;
+  color: var(--accent);
+}
+button.office__menurow {
+  cursor: pointer;
+}
+.office__menurow.on::before {
+  content: "▶";
+}
+.office__menurow.on {
+  background: rgba(242, 193, 78, 0.16);
+}
+/* The name keeps its words; a long value (a folder) wraps beside it. On a
+   phone a long value once squeezed the name to one letter a line. */
+.office__menurow .label {
+  flex: 0 0 auto;
+  max-width: 60%;
+}
+.office__menurow .value {
+  margin-left: auto;
+  min-width: 0;
+  color: var(--dim);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.office__menurow.text {
+  display: block;
+  color: var(--dim);
+  font-size: 11px;
+  padding-left: 16px;
+}
+.office__menurow .value.soft {
+  color: #6f6a85;
+  font-style: italic;
+}
+/* The 図鑑 sheet: picture first, then what is known, then the ratings. */
+/* Fixed height, because what follows it has to land in the same place on
+         every sheet: the ratings are meant to be compared by holding left or
+         right, and a header that grew with its text would slide them about. */
+.office__menuhead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 76px;
+  padding: 4px 8px 6px;
+  overflow: hidden;
+}
+.office__headtext {
+  min-width: 0;
+}
+.office__creature {
+  flex: none;
+  display: inline-block;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.office__menurow .office__creature {
+  margin-right: 2px;
+  vertical-align: -3px;
+}
+.office__menuhead .office__kind {
+  font-size: 11px;
+  color: var(--dim);
+  line-height: 1.5;
+  /* Two lines at most, so a long description cannot push the ratings
+           down on one sheet and not on the next. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.office__menuhead .office__page {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--accent);
+  letter-spacing: 1px;
+}
+.office__menuheading {
+  margin: 8px 0 2px;
+  padding: 2px 8px;
+  /* A project's or a section's name: it should be read first (ADR 0080). */
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+}
+/* One line, always: a rating label that wrapped would move every bar
+         under it and defeat the point of holding an arrow key down. */
+.office__menurow.stat {
+  white-space: nowrap;
+  line-height: 18px;
+}
+.office__menurow .bar {
+  margin-left: auto;
+  width: 42%;
+  max-width: 160px;
+  min-width: 60px;
+  height: 8px;
+  align-self: center;
+  background: #241f31;
+  border: 1px solid var(--line);
+}
+.office__menurow .bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+/* A rating nobody set is an empty track, not a zero. */
+.office__menurow .bar.soft {
+  border-style: dashed;
+}
+.office__controlbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--dim);
+}
+.office__controlbar button {
+  font: inherit;
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.office__controlbar button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.office__source {
+  color: var(--ok);
+}
+.office__mirror {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

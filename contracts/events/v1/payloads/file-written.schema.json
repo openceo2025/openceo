@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/file-written.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: file.written",
+  "type": "object",
+  "required": [
+    "projectRelativePath",
+    "operation",
+    "contentIncluded",
+    "contentDigest"
+  ],
+  "properties": {
+    "projectRelativePath": {
+      "type": "string",
+      "pattern": "^(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*(?:/[A-Za-z0-9._][A-Za-z0-9._-]*)*$",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "operation": {
+      "anyOf": [
+        { "type": "string", "const": "created" },
+        { "type": "string", "const": "updated" },
+        { "type": "string", "const": "deleted" }
+      ]
+    },
+    "contentIncluded": { "type": "boolean" },
+    "contentDigest": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

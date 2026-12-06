@@ -1,0 +1,91 @@
+# Local development infrastructure for OpenCEO.
+#
+# Every image is pinned to an exact digest, not a tag. A tag is a mutable
+# pointer: `pg18` meant something different last month and will mean something
+# different next month, and a machine that pulls it a week later is not running
+# what this repository was tested against (INV-017). The readable tag is kept
+# beside the digest so a person can see which version it is.
+#
+# Versions, primary sources, and verification dates are recorded in
+# docs/decisions/0009-local-infrastructure-pinning.md.
+#
+# Nothing here is production configuration. Ports bind to the loopback address
+# only, the credential below is a fixed local-only value that grants access to
+# nothing but a disposable container, and no volume is ever removed by starting
+# or stopping these services.
+
+name: openceo-dev
+
+services:
+  postgres:
+    # PostgreSQL 18 with pgvector. `ltree` ships in the contrib package that the
+    # official PostgreSQL image already installs, so one image covers both
+    # extensions the domain plans to use.
+    image: pgvector/pgvector:0.8.6-pg18@sha256:691673308c99d2161ba298736f3147f1f22d79de2fb7ec93ae9b4afcab870b62
+    environment:
+      POSTGRES_USER: openceo
+      # Local-only, deliberately committed. It protects a container that is
+      # reachable from this machine alone and holds nothing but disposable
+      # development data. A real credential never lives in this file.
+      POSTGRES_PASSWORD: openceo-local-only
+      POSTGRES_DB: openceo
+      # Deterministic collation, so an index built here sorts the way it does
+      # everywhere else rather than following the host locale.
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    ports:
+      # Not 5432. A developer may already run PostgreSQL, and binding the
+      # default port is how a project quietly connects to someone else's data.
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      # Runs once, on an empty data directory. Re-running `infra:up` does not
+      # re-execute it, which is why the doctor verifies the extensions rather
+      # than assuming this file ran.
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Says the server accepts connections. It does not say the databases are
+      # usable or the extensions exist; `infra:doctor` checks that separately.
+      test: ["CMD-SHELL", "pg_isready -U openceo -d openceo"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: "no"
+
+  temporal:
+    image: temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: openceo
+      POSTGRES_PWD: openceo-local-only
+      POSTGRES_SEEDS: postgres
+      # auto-setup creates `temporal` and `temporal_visibility` in the same
+      # server. Sharing one PostgreSQL keeps the local stack to two containers;
+      # the application database is a third database, never a shared schema.
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+    ports:
+      - "127.0.0.1:57233:7233"
+    restart: "no"
+
+  temporal-ui:
+    image: temporalio/ui:2.53.1@sha256:102edb3cc9a549c8408bb5a867be944f6bc3889479770362e4c4c2067a4b8700
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://127.0.0.1:58080
+    ports:
+      - "127.0.0.1:58080:8080"
+    restart: "no"
+
+volumes:
+  # Named under the `openceo-dev` project, which is what `infra:reset` checks
+  # before it removes anything. A volume outside that namespace belongs to
+  # something else and is refused.
+  postgres-data:
+    name: openceo-dev_postgres-data

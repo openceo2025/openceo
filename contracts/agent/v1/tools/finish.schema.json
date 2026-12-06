@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/agent/v1/tools/finish.schema.json",
+  "title": "OpenCEO Agent Tool Arguments v1: finish",
+  "type": "object",
+  "required": ["summaryCode", "filesChanged"],
+  "properties": {
+    "summaryCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$",
+      "maxLength": 64
+    },
+    "filesChanged": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@openceo/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The mobile-first operator client: commands, activity, and the office projection. No business decisions.",
+  "type": "module",
+  "openceo": {
+    "owner": "openceo2025"
+  },
+  "scripts": {
+    "build": "next build",
+    "clean": "node -e \"require('node:fs').rmSync('.next',{recursive:true,force:true})\"",
+    "dev": "next dev --hostname 127.0.0.1",
+    "start": "next start --hostname 127.0.0.1",
+    "test": "node --test \"src/**/*.test.ts\" \"src/**/*.test.tsx\"",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@openceo/contracts": "workspace:*",
+    "@openceo/domain": "workspace:*",
+    "@openceo/integration-company": "workspace:*",
+    "@openceo/integration-mind-atlas": "workspace:*",
+    "@openceo/integration-stream": "workspace:*",
+    "next": "16.3.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4"
+  }
+}

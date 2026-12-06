@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.openceo.local/events/v1/payloads/release-published.schema.json",
+  "title": "OpenCEO Runtime Event Payload v1: release.published",
+  "type": "object",
+  "required": ["releaseId", "channel", "providerReference", "artifactDigest"],
+  "properties": {
+    "releaseId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "channel": {
+      "anyOf": [
+        { "type": "string", "const": "own_web" },
+        { "type": "string", "const": "itch_io" },
+        { "type": "string", "const": "steam" },
+        { "type": "string", "const": "google_play" },
+        { "type": "string", "const": "app_store" }
+      ]
+    },
+    "providerReference": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "artifactDigest": {
+      "type": "string",
+      "pattern": "^(?:sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,277 @@
+/*
+ * What the owner asked of whom (CO-093, ADR 0116): each request is one row
+ * that opens to the words, the state, the answer and the pages it made.
+ * Laid out for a phone as much as for the PC: one column, nothing sideways.
+ */
+.req-page {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f4f5f7;
+  color: #1d2330;
+  font-family: system-ui, "Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: auto;
+  overscroll-behavior: none;
+}
+.req-refresh {
+  margin-left: auto;
+  align-self: center;
+}
+.req-link {
+  margin-left: 0;
+}
+.req-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 16px 48px;
+  -webkit-overflow-scrolling: touch;
+}
+.req-section {
+  max-width: 1080px;
+  margin: 16px auto 0;
+  padding: 12px 14px 8px;
+  background: #ffffff;
+  border: 1px solid #d5d9e0;
+  border-radius: 8px;
+}
+.req-section h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+.req-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: #5b6475;
+}
+.req-empty,
+.req-loading,
+.req-left,
+.req-note {
+  margin: 6px 0;
+  font-size: 12px;
+  color: #5b6475;
+}
+.req-loading {
+  padding: 16px;
+}
+.req-message {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  background: #e6f4ea;
+  border-bottom: 1px solid #b9d8a8;
+}
+.req-message.bad {
+  background: #fde7e7;
+  border-bottom-color: #efb4b4;
+  color: #8a1c1c;
+}
+.req-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.req-item {
+  border-top: 1px solid #e3e6eb;
+}
+.req-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 10px 2px;
+  cursor: pointer;
+  list-style: none;
+}
+.req-summary::-webkit-details-marker {
+  display: none;
+}
+.req-summary::before {
+  content: "▸";
+  align-self: center;
+  color: #8a91a0;
+  font-size: 11px;
+}
+.req-row[open] > .req-summary::before {
+  content: "▾";
+}
+.req-summary:hover {
+  background: #f7f8fa;
+}
+.req-summary:focus-visible {
+  outline: 2px solid #1f5fbf;
+  outline-offset: 2px;
+}
+.req-name {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.req-title {
+  font-size: 11px;
+  color: #5b6475;
+}
+.req-at {
+  margin-left: auto;
+  font-size: 12px;
+  color: #5b6475;
+  white-space: nowrap;
+}
+.req-said {
+  flex: 1 1 100%;
+  padding-left: 17px;
+  overflow: hidden;
+  font-size: 12px;
+  color: #5b6475;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.req-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.req-state-running {
+  background: #e3edfb;
+  color: #1f4f9c;
+}
+.req-state-waiting {
+  background: #fff1cf;
+  color: #8a5a00;
+}
+.req-state-done {
+  background: #e6f4ea;
+  color: #2e6b34;
+}
+.req-state-failed {
+  background: #fde7e7;
+  color: #8a1c1c;
+}
+.req-state-stopped {
+  background: #eceef2;
+  color: #4a5262;
+}
+.req-new {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #1f5fbf;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.req-all {
+  font-size: 11px;
+  color: #5b6475;
+}
+.req-detail {
+  padding: 2px 2px 16px 17px;
+}
+.req-label {
+  margin: 10px 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #5b6475;
+}
+.req-words,
+.req-reply {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 0 6px 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.req-words {
+  background: #f7f8fa;
+  border-left: 3px solid #c4cad4;
+}
+.req-reply {
+  background: #f2f6fd;
+  border-left: 3px solid #1f5fbf;
+}
+.req-now {
+  margin: 0;
+}
+.req-owner,
+.req-warn {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fff8db;
+  border: 1px solid #ecdca0;
+  font-size: 12px;
+}
+.req-helpers {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #5b6475;
+}
+.req-error {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fde7e7;
+  color: #8a1c1c;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.req-error-label {
+  margin-right: 2px;
+  font-weight: 700;
+}
+.req-pages {
+  margin-top: 2px;
+}
+.req-page-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 6px 6px 0;
+  padding: 0 10px;
+  border: 1px solid #c4cad4;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1f5fbf;
+  font-size: 12px;
+  text-decoration: none;
+}
+.req-page-link:hover {
+  background: #eef2f8;
+}
+.req-into {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.req-into a {
+  color: #1f5fbf;
+  text-decoration: none;
+}
+/* A phone: the name and state on one line, the words under them. */
+@media (max-width: 640px) {
+  .req-body {
+    padding: 0 8px 48px;
+  }
+  .req-section {
+    padding: 10px 10px 6px;
+  }
+  .req-summary {
+    gap: 4px 6px;
+  }
+  .req-said {
+    padding-left: 0;
+  }
+  .req-detail {
+    padding-left: 2px;
+  }
+  .req-at {
+    font-size: 11px;
+  }
+}

@@ -1,0 +1,61 @@
+<title>OpenCEO Office</title>
+<meta
+  name="viewport"
+  content="width=device-width, initial-scale=1, viewport-fit=cover"
+/>
+<style>
+  /*STYLES*/
+  /*
+ * The shell around the office, in the office's own vocabulary.
+ *
+ * This file is a single-page export of apps/web. The design system is
+ * apps/web/src/app/office.css above, unchanged; everything here is the header
+ * the served app has no room for, plus the two declarations a standalone page
+ * needs that a Next.js document already provided.
+ */
+  :root {
+    color-scheme: dark;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  header .office__note {
+    text-align: right;
+  }
+  /* The controls line is reference, not prose: it wraps as pairs, never mid-pair. */
+  header .office__note span {
+    white-space: nowrap;
+  }
+  header .office__note span + span::before {
+    content: " · ";
+    color: var(--line);
+  }
+  /* Keys are no help on a phone, and the height is the room's. */
+  @media (pointer: coarse) {
+    header .office__note {
+      display: none;
+    }
+  }
+</style>
+
+<div class="office-holder" id="office-root">
+  <header>
+    <div class="brand">
+      <h1>OpenCEO 株式会社</h1>
+      <span class="tag">開発中</span>
+    </div>
+    <p class="office__note">
+      <span>人や家具をタッチ・クリック</span><span>Enter 最初の選択肢</span
+      ><span>Esc / X メニュー・戻る</span>
+    </p>
+  </header>
+</div>
+
+<script>
+  /*SHEETS*/
+</script>
+<script>
+  /*BUNDLE*/
+</script>

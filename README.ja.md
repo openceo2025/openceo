@@ -1,0 +1,95 @@
+# OpenCEO
+
+[English](README.md)
+
+OpenCEO は、自分の PC の上で動く AI 社員の会社です。あなたがオーナーです。社員はそれぞれ名前と机を持ち、会話をまたいで続く記憶を持ちます。仕事は本物です。社員の1回の仕事は、あなたのプロジェクトのフォルダで Codex か Claude Code を実行することで、OpenCEO がそれを始め、見守り、許可を求められたら止めてあなたに聞き、あとで続きをさせます。画面の2Dオフィスは、裏側が記録したことだけを映します。
+
+**いまはアルファ版です。** 1人が Windows 11 で毎日使いながら作っています。頼る前に[いま動くもの](#いま動くもの)を読んでください。
+
+## なぜ作っているか
+
+社員はモデルではありません。社員は続いていく記憶で、仕事をするモデルと道具は机の設定、だれに払うかは契約（派遣元）です。机を Codex から Claude Code に替えても、社員も記憶もプロジェクトもそのままです。どのモデルが座っても変わらない決まりごと、つまり、だれが何をしてよいか、何にオーナーの許可が要るか、何を覚えておくか、オーナーに何が見えるか、がこの製品です。
+
+## 4つのリポジトリ
+
+| リポジトリ                                                      | 何か                                                                                                            | OpenCEO でのいまの使い方                                                 |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| **OpenCEO**（ここ）                                             | 部屋、社員、決まり、予定、許可                                                                                  |                                                                          |
+| [Mind Atlas](https://github.com/openceo2025/mind-atlas)         | 人とエージェントが共有する木の形のノートと、この PC で Codex と Claude Code を動かして記録するブリッジ          | 必須です。社員の実行はすべてこのブリッジを通り、社員のノートもここです   |
+| [Qolony](https://github.com/openceo2025/qolony)                 | LAN で使う、チーム・タスク・工数・進捗・評価の管理                                                              | まだつながっていません。チーム・プロジェクト・タスクの正本にする予定です |
+| [R10 Astra](https://github.com/openceo2025/desktop-task-memory) | ふだんの画面操作から手順を覚えて、同じ仕事をくり返す Windows のエージェント（Desktop Task Memory の名前で公開） | 覚えた知識を社員が読めます。画面の操作はまだつながっていません           |
+
+## いま動くもの
+
+| 分野          | 動く                                                                                                                               | 動かない                                                                                            |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 社員          | 採用、机、チーム、プロジェクト、1人との会話と全員への会話、社員どうしの質問                                                        |                                                                                                     |
+| 本物の仕事    | Mind Atlas のブリッジを通した Codex（`codex app-server`）と Claude Code の実行。実行ごとに作業フォルダを分けます                   | 各社の Agent SDK や API を直接呼ぶこと                                                              |
+| 許可          | 許可を求めた実行は止まってオーナーを待ちます。オーナーは、OpenCEO にすべて許可させることもできます                                 | 支払い・出金・ストア公開に結びついた許可（その経路自体がありません）                                |
+| 仕事を続ける  | 予定、利用枠が切れたあとの自動の続き、オーナーの停止、忙しいあいだの伝言、全員が止まったときの再起動予約                           | 自分で動き続ける社員（作成中）                                                                      |
+| 記憶          | 社員のメモと会社の会話ログ。`~/.openceo` と Mind Atlas に置きます                                                                  |                                                                                                     |
+| オフィス      | canvas 2D の1部屋。机が増えたら下へ延ばせます。LAN の中のスマホから、番号でつないで使えます                                        | 複数のオーナーのアカウント。本人確認は、開発用の仮のものとスマホのペアリングだけです                |
+| 利用状況      | 各プランの枠の残り（提供元が返すものだけ）                                                                                         | お金の台帳。費用と残高は、監査できる形では記録していません                                          |
+| Control Plane | オフラインの縦切り（コマンド、ワークフロー、fixture のエージェント、版つきのイベント、投影）と、ローカルの PostgreSQL・Temporal 版 | GitHub App、Godot、Stripe、Cloudflare。Daytona とモデル提供者は、記録を再生するだけのアダプターです |
+| 動く環境      | Windows 11                                                                                                                         | macOS と Linux での会社の起動（試していません）                                                     |
+
+テストが通ることは、テストが調べた性質の証拠です。提供元の動作、安全性、役に立つかどうかの証明ではありません。
+
+## 試す
+
+**1. 検査（オフライン）。** アカウントは要りません。Node.js 24.19.0 と corepack が要ります。
+
+```powershell
+corepack pnpm install --frozen-lockfile
+corepack enable --install-directory node_modules/.corepack-bin pnpm
+corepack pnpm run gate
+corepack pnpm run demo:smoke
+```
+
+`gate` は、リポジトリの検査、lint、全パッケージの型検査・テスト・ビルド、オフラインの縦切りを順に行います。ネットワークを使うのはインストールだけです。
+
+**2. 録画で動くオフィス。** アカウントは要りません。先に 1 を実行してください（パッケージがビルドされます）。社員は手書きの録画3本で答え、オフィスにもそう表示されます。
+
+```powershell
+$env:OPENCEO_COMPANY_BRIDGE = "recorded"
+corepack pnpm --filter @openceo/web run dev
+```
+
+<http://127.0.0.1:3000/> を開きます。
+
+**3. 本物の会社。** Windows と、このフォルダの隣に `mind_atlas` として置いた [Mind Atlas](https://github.com/openceo2025/mind-atlas)（別の場所なら `MIND_ATLAS_DIR` で指定。依存は `npm install` で入れます）、それに、サインイン済みの Codex か Claude Code のどちらかが要ります。
+
+```powershell
+corepack pnpm run company
+```
+
+Mind Atlas のブリッジ、Mind Atlas、オフィスが起動し、ブラウザでオフィスが開きます。くわしくは[ローカルセットアップ](docs/development/setup.md)、[スマホ](docs/development/phone.md)、[再起動](docs/development/restart-company.md)を見てください。Codex だけのまっさらな PC での通し確認は、まだしていません。
+
+## どこに何があるか
+
+```text
+apps/web                         オフィス（canvas 2D）と API
+packages/integrations/company    会社：社員、会話、許可、予定
+packages/integrations/mind-atlas Mind Atlas のクライアント
+scripts/company.mjs              ブリッジ、Mind Atlas、オフィスの起動
+packages/domain, contracts,
+  application, workflows,
+  database, apps/api, apps/worker Control Plane の縦切り（Fastify、Temporal、PostgreSQL）
+docs/decisions                   120本あまりの決定の記録（ほとんど日本語）
+tasks/backlog.json               すべてのタスクと、その範囲と証拠
+```
+
+このリポジトリには2つのものがあります。毎日使っているのは会社（`packages/integrations/company`、`apps/web`）です。Control Plane の縦切りは、会社が移っていく先の、長く持つ設計です。その中核の制約は [AGENTS.md](AGENTS.md) と[全体アーキテクチャ](docs/architecture/overview.md)にあります。
+
+Codex を作っている方へ：OpenCEO が `codex app-server` をどう使っているか、何が分からなかったかを [Codex の技術者向けのメモ](docs/for-codex-engineers.md)に書きました。
+
+## 安全
+
+- すべて、この PC の中だけで待ち受けます。例外はスマホ用の入口で、LAN の中だけです。オフィスに出る番号でペアリングした端末しか入れません。
+- 社員の実行は、プロジェクトごとに決めたサンドボックスの設定と許可の方針で始まります。オーナーなしでしてはいけないことは、オフィスで聞かれます。
+- 記録はリポジトリの外、`~/.openceo`（`OPENCEO_DATA_DIR`）に置きます。
+- 本番の認証情報、個人情報、決済情報は入れないでください。[SECURITY.md](SECURITY.md) を見てください。
+
+## ライセンス
+
+OpenCEO は `AGPL-3.0-only` です。[LICENSE](LICENSE) と [NOTICE.md](NOTICE.md) を見てください。書面での合意があれば、別の条件も可能です（[COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md)）。コントリビューションには [CLA](CLA.md) が要ります。名前は [TRADEMARKS.md](TRADEMARKS.md) の対象です。

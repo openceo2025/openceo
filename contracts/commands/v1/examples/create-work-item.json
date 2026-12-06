@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "commandId": "cmd_demo_0002",
+  "commandType": "work_item.create",
+  "companyId": "company_demo_01",
+  "projectId": "project_demo_01",
+  "requestedAt": "2026-08-09T00:00:01.000Z",
+  "correlationId": "corr_demo_0001",
+  "idempotencyKey": "demo-create-work-item-0002",
+  "actor": { "kind": "human", "id": "user_demo_0001" },
+  "payload": {
+    "workItemId": "work_demo_0001",
+    "title": "Prototype the office projection"
+  }
+}

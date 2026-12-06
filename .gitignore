@@ -1,0 +1,35 @@
+# Dependencies and build output
+node_modules/
+.next/
+.next-*/
+.turbo/
+dist/
+build/
+coverage/
+artifacts/
+*.tsbuildinfo
+
+# Local runtime state
+.env
+.env.*
+!.env.example
+*.local.json
+*.local.yaml
+*.local.yml
+*.sqlite
+*.sqlite3
+
+# Godot and platform output
+.godot/
+exports/
+
+# Logs and operating-system files
+*.log
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

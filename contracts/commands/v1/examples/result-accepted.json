@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "commandId": "cmd_demo_0001",
+  "correlationId": "corr_demo_0001",
+  "respondedAt": "2026-08-09T00:00:01.250Z",
+  "result": {
+    "outcome": "accepted",
+    "aggregateType": "run",
+    "aggregateId": "run_demo_0001",
+    "sequence": 1
+  }
+}

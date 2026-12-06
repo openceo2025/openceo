@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "openceo.skill-sources.v1",
+  "sources": [
+    {
+      "id": "openai-skills",
+      "title": "OpenAI official skills catalogue (discovery source)",
+      "url": "https://github.com/openai/skills",
+      "genres": ["manga", "image", "video", "website"],
+      "license": "unknown",
+      "verifiedAt": "2026-11-06T00:00:00.000Z"
+    },
+    {
+      "id": "anthropic-skills",
+      "title": "Anthropic official Agent Skills repository (discovery source)",
+      "url": "https://github.com/anthropics/skills",
+      "genres": ["manga", "image", "video", "website"],
+      "license": "unknown",
+      "verifiedAt": "2026-11-06T00:00:00.000Z"
+    }
+  ]
+}

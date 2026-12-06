@@ -1,0 +1,374 @@
+/**
+ * What waits for the owner, and how hard to call them (ADR 0102).
+ *
+ * An employee who stops for the owner — a request for approval, a question,
+ * a reply, a lost sign-in — waits until the owner notices. An employee
+ * working the PC itself (computer use: the desktop, Chrome, a one-at-a-time
+ * foundation such as R10) is worse: the owner keeps their hands off the PC
+ * and holds back other work meanwhile. Those calls are urgent, and repeated
+ * until answered.
+ *
+ * Pure: the company's view in, the calls out. Sending them is the watch's.
+ */
+
+import type { CompanyView, EmployeeView, TurnView } from "./types.ts";
+
+export type CallKind =
+  "approval" | "question" | "reply" | "fallen" | "needed" | "missed";
+
+export interface AttentionCall {
+  /** The same call keeps the same key until it is answered. */
+  readonly key: string;
+  readonly kind: CallKind;
+  readonly employeeId: string;
+  readonly name: string;
+  /** The employee works the PC itself: the owner is holding off (ADR 0102). */
+  readonly urgent: boolean;
+  /**
+   * Which work it is about (CO-076): the project's name for work in a
+   * project, "" for a conversation.
+   */
+  readonly project: string;
+  readonly turnId?: string;
+  /** The owner's words the conversation or work began with, short. */
+  readonly about: string;
+  /** Why a scheduled run could not start, short (CO-120). */
+  readonly reason?: string;
+  /**
+   * When it began to wait, where the record says so: a restart or a reload
+   * goes on with its reminders instead of starting them again (CO-128).
+   */
+  readonly since?: string;
+}
+
+/**
+ * The tools and MCP servers that drive the desktop or a browser. Matched
+ * against a step's tool and server names, as the bridge reports them.
+ */
+export const COMPUTER_USE =
+  /computer[-_ ]?use|claude[-_]in[-_]chrome|chrome|browser|playwright|puppeteer|desktop/iu;
+
+/** Whether one recorded step drove the desktop or a browser. */
+export function drivesThePc(step: Readonly<Record<string, unknown>>): boolean {
+  const payload = (step["payload"] ?? {}) as Record<string, unknown>;
+  return [payload["tool"], payload["server"]].some(
+    (one) => typeof one === "string" && COMPUTER_USE.test(one),
+  );
+}
+
+/**
+ * Whether the employee is working the PC itself now: holding a one-at-a-time
+ * foundation, or in a run that drove the desktop or a browser. A turn that
+ * ended works nothing (CO-128); `stoppedAsking` says whether it stopped for
+ * the owner.
+ */
+export function worksThePc(
+  employee: EmployeeView,
+  view: Pick<CompanyView, "foundations">,
+): boolean {
+  if ((view.foundations ?? []).some((one) => one.holder === employee.id))
+    return true;
+  if (employee.lastTurn?.computerUse === true && isRunning(employee.lastTurn))
+    return true;
+  return employee.recentSteps.some(drivesThePc);
+}
+
+function isRunning(turn: TurnView): boolean {
+  return turn.status === "starting" || turn.status === "running";
+}
+
+/**
+ * Whether a turn that worked the PC ended asking the owner (ADR 0102): its
+ * reply carries the owner's choices, as employees are told to write when
+ * they stop midway, or ends with a question. A report of finished PC work
+ * does neither.
+ */
+export function stoppedAsking(turn: TurnView | null | undefined): boolean {
+  return (
+    turn?.computerUse === true &&
+    turn.status === "completed" &&
+    (/^```(?:choices|選択)[ \t]*\r?$/mu.test(turn.reply) ||
+      /[？?]\s*$/u.test(turn.reply))
+  );
+}
+
+/** Everything that waits for the owner now, the urgent first. */
+export function attentionCalls(view: CompanyView): AttentionCall[] {
+  const calls: AttentionCall[] = [];
+  for (const employee of view.employees) {
+    if (employee.onLeave) continue;
+    const working = worksThePc(employee, view);
+    const call = (
+      kind: CallKind,
+      id: string,
+      urgent: boolean,
+      about: TurnView | null = employee.lastTurn,
+      more: { readonly reason?: string; readonly since?: string } = {},
+    ): void => {
+      calls.push({
+        key: `${kind}:${employee.id}:${id}`,
+        kind,
+        employeeId: employee.id,
+        name: employee.name,
+        ...(about ? { turnId: about.id } : {}),
+        ...more,
+        urgent,
+        project: about?.projectId
+          ? ((view.projects ?? []).find((one) => one.id === about.projectId)
+              ?.name ?? "")
+          : "",
+        about: about ? shortWords(about.said) : "",
+      });
+    };
+    const turn = employee.lastTurn;
+    // The owner's newest report, even with a colleague's talk after it
+    // (ADR 0104).
+    const report =
+      turn && !turn.from
+        ? { turn, seen: employee.lastTurnSeen === true }
+        : employee.ownerTurn
+          ? { turn: employee.ownerTurn, seen: employee.ownerTurnSeen === true }
+          : null;
+    if (employee.approval) {
+      call("approval", employee.approval.requestId, working);
+    } else if (turn && isRunning(turn) && waitingForInput(employee)) {
+      call("question", turn.id, working);
+    }
+    const inbox =
+      employee.questions === undefined
+        ? null
+        : [
+            ...employee.questions.flatMap((q) => q.answers),
+            ...(employee.scheduleDigests ?? []).map((d) => d.notification),
+          ];
+    if (inbox)
+      for (const entry of inbox) {
+        if (!entry.seen && entry.turn.status === "completed")
+          call("reply", entry.turn.id, stoppedAsking(entry.turn), entry.turn);
+      }
+    if (
+      !inbox &&
+      report &&
+      report.turn.status === "completed" &&
+      !report.seen &&
+      !(employee.approval && report.turn.id === turn?.id)
+    ) {
+      call("reply", report.turn.id, stoppedAsking(report.turn), report.turn);
+    }
+    // The sign-in lost in the middle of PC work stops that work.
+    if (employee.fallen)
+      call(
+        "fallen",
+        "signin",
+        working || (turn?.computerUse === true && turn.status === "failed"),
+      );
+    // They said the owner must act for the work to go on (ADR 0104), and
+    // it is not out of date (CO-108).
+    const needed = (employee.pending ?? []).find(
+      (one) => one.kind === "waiting" && one.ownerAction && !one.stale,
+    );
+    if (needed && needed.kind === "waiting") {
+      // Urgent only when the PC work itself stopped for it (CO-128): said in
+      // the run that works the PC now, or in one that ended asking.
+      const midway =
+        working &&
+        turn !== null &&
+        Date.parse(needed.at) >= Date.parse(turn.startedAt);
+      call(
+        "needed",
+        needed.at,
+        midway || stoppedAsking(report?.turn),
+        employee.lastTurn,
+        { since: needed.at },
+      );
+    }
+    // A scheduled run that could not start (CO-120, ADR 0139). Not while
+    // they sleep: a plan's limit carries the run on by itself (ADR 0110).
+    if (!employee.resting)
+      for (const one of missedStarts(employee))
+        // It never began, so it works nothing.
+        call("missed", one.id, false, one.turn, {
+          ...(one.reason ? { reason: one.reason } : {}),
+        });
+  }
+  return calls.sort((a, b) => Number(b.urgent) - Number(a.urgent));
+}
+
+/**
+ * How soon after it began a failed run counts as one that never started
+ * (CO-120): the process did not start, or ended before it said anything.
+ */
+export const START_FAILURE_MS = 60_000;
+
+/** A run that failed before it began its work, and not by the owner. */
+export function failedAtStart(turn: TurnView): boolean {
+  if (turn.status !== "failed" || turn.stopped === true) return false;
+  if (turn.reply.trim()) return false;
+  if (turn.runId === null) return true;
+  const began = Date.parse(turn.startedAt);
+  const ended = Date.parse(turn.finishedAt ?? "");
+  return (
+    Number.isFinite(began) &&
+    Number.isFinite(ended) &&
+    ended - began <= START_FAILURE_MS
+  );
+}
+
+/** A failure's cause, without the ids, numbers and paths that differ each time. */
+export function causeOf(error: string): string {
+  return error
+    .replace(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu,
+      "#",
+    )
+    .replace(/\d+/gu, "#")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, 120);
+}
+
+/**
+ * The schedules whose newest occurrence could not start and is not read yet,
+ * one call each (CO-120). Occurrences before it that failed the same way
+ * are the same call: the key names the first of them, so a schedule that
+ * keeps failing for the same cause calls once, not every time it comes.
+ */
+function missedStarts(
+  employee: EmployeeView,
+): { id: string; turn: TurnView; reason: string }[] {
+  const bySchedule = new Map<string, TurnView[]>();
+  // Digests come newest first.
+  for (const digest of employee.scheduleDigests ?? []) {
+    const schedule = digest.source.scheduleId ?? `turn-${digest.id}`;
+    const list = bySchedule.get(schedule) ?? [];
+    list.push(digest.notification.turn);
+    bySchedule.set(schedule, list);
+  }
+  const out: { id: string; turn: TurnView; reason: string }[] = [];
+  for (const [schedule, turns] of bySchedule) {
+    const newest = turns[0];
+    if (!newest || !failedAtStart(newest)) continue;
+    const digest = (employee.scheduleDigests ?? []).find(
+      (one) => one.notification.turn.id === newest.id,
+    );
+    if (digest?.notification.seen) continue;
+    const cause = causeOf(newest.error);
+    let first = newest;
+    for (const turn of turns.slice(1)) {
+      if (!failedAtStart(turn) || causeOf(turn.error) !== cause) break;
+      first = turn;
+    }
+    out.push({
+      id: `${schedule}:${first.id}`,
+      turn: newest,
+      reason: shortWords(newest.error, 80),
+    });
+  }
+  return out;
+}
+
+/** Somebody's words, on one line and short enough for a notification. */
+function shortWords(text: string, max = 40): string {
+  const line = text.replace(/\s+/gu, " ").trim();
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+/** The run's newest step asks the owner something (AskUserQuestion). */
+function waitingForInput(employee: EmployeeView): boolean {
+  const last = employee.recentSteps.at(-1);
+  const payload = (last?.["payload"] ?? {}) as Record<string, unknown>;
+  return payload["activity"] === "waiting_for_input";
+}
+
+/**
+ * When to call again, in minutes after the first call, by how many calls
+ * were made. Urgent calls go on until answered or six calls; an approval
+ * three times; anything else once.
+ */
+export function reminderMinutes(call: AttentionCall): readonly number[] {
+  if (call.urgent) return [0, 2, 5, 10, 20, 40];
+  if (
+    call.kind === "approval" ||
+    call.kind === "question" ||
+    call.kind === "needed"
+  )
+    return [0, 10, 30];
+  return [0];
+}
+
+/**
+ * How far the calls of something that already waited when the watch began
+ * had come: counted from when it began to wait, where that is known, so a
+ * restart or a reload does not say the same thing over again (CO-128).
+ */
+export function calledSoFar(
+  call: AttentionCall,
+  now: number,
+): { first: number; sent: number } {
+  const since = Date.parse(call.since ?? "");
+  if (!Number.isFinite(since) || since > now) return { first: now, sent: 1 };
+  const due = reminderMinutes(call).filter(
+    (minutes) => now - since >= minutes * 60_000,
+  );
+  return { first: since, sent: due.length };
+}
+
+export interface AttentionNote {
+  readonly key: string;
+  readonly kind: CallKind;
+  readonly title: string;
+  /**
+   * Who and which work, and what to do: no command, path, reply or the
+   * owner's words (INV-017). It may leave this PC (a push to the phone).
+   */
+  readonly body: string;
+  /**
+   * The owner's words the work began with, for what stays on this PC (the
+   * Windows notification). Never sent elsewhere.
+   */
+  readonly detail: string;
+  /** The employee the call is from, so opening it opens their talk. */
+  readonly employeeId: string;
+  readonly urgent: boolean;
+  /** 1 for the first call, 2 for the first reminder, and so on. */
+  readonly count: number;
+}
+
+/** What a call says, in the owner's words. */
+export function noteFor(call: AttentionCall, count: number): AttentionNote {
+  const what: Record<CallKind, string> = {
+    approval: `${call.name}が許可を待っています`,
+    question: `${call.name}が質問しています`,
+    reply: `【返信あり】${call.name}から返事があります`,
+    fallen: `${call.name}が倒れています（ログインが切れました）`,
+    needed: `${call.name}が社長の操作を待っています`,
+    missed: `${call.name}の予定が始まれませんでした`,
+  };
+  const again = count > 1 ? `（${String(count)}回目）` : "";
+  // Which work (CO-076): a project's work, or a conversation.
+  const which = call.project ? `「${call.project}」の仕事` : "会話";
+  return {
+    key: call.key,
+    kind: call.kind,
+    employeeId: call.employeeId,
+    title: `${call.urgent ? "【社長の返事待ち・PC作業】" : ""}${what[call.kind]}${again}`,
+    body: `${call.name}・${which}。${
+      call.urgent
+        ? "PC やブラウザを使う作業の途中で、社長の返事を待っています。開くと、この件の話が出ます。"
+        : call.kind === "fallen"
+          ? "開いて、起こしてください。"
+          : call.kind === "missed"
+            ? "予定の時刻に起動できず、この回は何もしていません。開くと、この件の話が出ます。"
+            : "開くと、この件の話が出ます。"
+    }`,
+    // Why it could not start stays on this PC with the owner's words.
+    detail: [
+      call.about ? `依頼:「${call.about}」` : "",
+      call.kind === "missed" && call.reason ? `理由: ${call.reason}` : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    urgent: call.urgent,
+    count,
+  };
+}
