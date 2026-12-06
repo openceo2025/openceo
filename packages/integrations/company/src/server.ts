@@ -134,13 +134,7 @@ export function companyService(options?: {
               defaultToolProfiles(employee, project, root, {
                 repository: repositoryRoot(),
                 data: baseDir,
-                python:
-                  process.env["OPENCEO_PYTHON"] ||
-                  execFileSync(
-                    "python",
-                    ["-c", "import sys; print(sys.executable)"],
-                    { encoding: "utf8", windowsHide: true, timeout: 10000 },
-                  ).trim(),
+                python: pythonHere(),
               }),
           ),
         }
@@ -951,4 +945,31 @@ export async function bodyOf(
   } catch {
     throw new ServiceRefusal("送られた内容を読めませんでした。");
   }
+}
+
+let python: string | undefined;
+
+/**
+ * Python for the adapters that need it (R10's memory, Desktop Task Memory's
+ * knowledge), or "" on a PC without it, where those adapters are left out
+ * (ADR 0152). Looked for once: Python installed later is found at the next
+ * start.
+ */
+function pythonHere(): string {
+  if (python !== undefined) return python;
+  const named = process.env["OPENCEO_PYTHON"]?.trim();
+  if (named) {
+    python = named;
+    return python;
+  }
+  try {
+    python = execFileSync(
+      "python",
+      ["-c", "import sys; print(sys.executable)"],
+      { encoding: "utf8", windowsHide: true, timeout: 10000 },
+    ).trim();
+  } catch {
+    python = "";
+  }
+  return python;
 }

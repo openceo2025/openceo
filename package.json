@@ -15,6 +15,7 @@
     "artifact:preview": "node scripts/build-office-artifact.mjs --preview",
     "office:phone": "node scripts/office-phone.mjs",
     "company": "node scripts/company.mjs",
+    "company:doctor": "node scripts/company-doctor.mjs",
     "child:setup": "node scripts/child-setup.mjs",
     "child:start": "node scripts/child.mjs",
     "child:stop": "node scripts/child-stop.mjs",

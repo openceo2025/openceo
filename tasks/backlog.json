@@ -10092,6 +10092,75 @@
         "2026-12-06 the owner: このOpenceoをgithubにアップし、オープンソースソフトウェアとする; AGPL+CLA; 履歴は新しく始める",
         "2026-12-06: recorded office answered /api/company with mode recorded on a spare port"
       ]
+    },
+    {
+      "id": "CO-133",
+      "title": "A company on a PC with Codex only: optional R10 and Desktop Task Memory, no phone front, and a doctor",
+      "status": "done",
+      "priority": 386,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        }
+      ],
+      "blocked_reason": null,
+      "allowed_paths": [
+        "scripts/company.mjs",
+        "scripts/child.mjs",
+        "scripts/company-doctor.mjs",
+        "scripts/office-phone.mjs",
+        "scripts/prepare-default-tools.mjs",
+        "scripts/lib/company-doctor.mjs",
+        "scripts/lib/optional-tools.mjs",
+        "tests/company-doctor.test.mjs",
+        "tests/optional-tools.test.mjs",
+        "packages/integrations/company/src/default-tools.ts",
+        "packages/integrations/company/src/default-tools.test.ts",
+        "packages/integrations/company/src/server.ts",
+        "package.json",
+        "README.md",
+        "README.ja.md",
+        "docs/**",
+        "tasks/backlog.json",
+        "scripts/gate.mjs",
+        "AGENTS.md"
+      ],
+      "docs_to_read": [
+        "docs/decisions/0152-a-company-on-a-pc-with-codex-only.md"
+      ],
+      "depends_on": ["CO-132"],
+      "outcome": "The published repository starts the company on a Windows PC that has Codex and none of Python, R10, Desktop Task Memory or Claude Code, and says beforehand what is missing.",
+      "scope": [
+        "R10's memory and Desktop Task Memory's knowledge are used when their scripts are on the PC and left out when not; Python is needed only for them",
+        "Desktop Task Memory and Mind Atlas are found under the names a clone gives them",
+        "OPENCEO_PHONE=off starts the office without the phone's front on the LAN",
+        "company:doctor reads the PC and says ok, missing or optional with the command to run",
+        "A setup page in English and Japanese that separates what was checked from what was not",
+        "The gate makes its own pnpm shim; the documented corepack command failed on a fresh clone"
+      ],
+      "non_goals": [
+        "No walk-through on a PC that never had any of this; it is said to be unchecked",
+        "No macOS or Linux launcher",
+        "No change to what an employee may do"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "With neither folder and no Python, a work run is given codegraph and desktop-fixture and does not fail",
+        "The start's preparation finishes on a PC without Python, R10 and Desktop Task Memory and says both are off",
+        "The doctor calls a PC with Codex only ready, and a PC with neither Codex nor Claude Code not ready",
+        "With OPENCEO_PHONE=off the office starts without a LAN address and hands the server no phone port",
+        "The gate passes from a folder without node_modules/.corepack-bin"
+      ],
+      "evidence": [
+        "2026-12-06 the owner: 公開したものを会社で使う; the company PC has Codex (Enterprise)",
+        "2026-12-06: prepareDefaultTools run with no Python and no sibling folders finished and printed R10 memory: off, Desktop Task Memory knowledge: off"
+      ]
     }
   ]
 }

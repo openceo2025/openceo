@@ -18,6 +18,7 @@ Accepted ADRを直接書き換えて別の結論にしません。新しいADR�
 部屋を縦に延ばすこと、長い部屋のスクロールと発話者の中央寄せ、机から社員のメニューを開くことは [0149](0149-a-longer-room.md) を参照。
 全員の作業が止まったときに再起動する予約は [0150](0150-a-booked-restart.md) を参照。
 公開リポジトリにすること（AGPL と CLA、新しい履歴、公開してはいけない情報の検査）は [0151](0151-a-public-repository.md) を参照。
+Codex だけの PC で会社を起こすこと（R10 と Desktop Task Memory は任意、スマホの入口を開けない設定、起こせるかの確かめ）は [0152](0152-a-company-on-a-pc-with-codex-only.md) を参照。
 
 VPS案の未決事項と証拠を分けるローカル計画検査は [0120](0120-reviewable-hosted-pilot-preparation.md) を参照。
 

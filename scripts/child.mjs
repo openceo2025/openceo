@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { CHILD_NEXT_DIST, childConfig } from "./child-config.mjs";
 import { processIdentity } from "./lib/child-process.mjs";
+import { atlasFolder } from "./lib/optional-tools.mjs";
 
 /**
  * Start the child's room without touching the company (ADR 0091).
@@ -25,9 +26,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { dataDir, workspace, webPort, phonePort, bridgePort } = childConfig();
 const configFile = path.join(dataDir, "child.json");
 const pidFile = path.join(dataDir, "child.pid");
-const atlas = path.resolve(
-  process.env.MIND_ATLAS_DIR?.trim() || path.join(root, "..", "mind_atlas"),
-);
+const atlas = atlasFolder(root);
 
 if (!existsSync(configFile)) {
   console.error(

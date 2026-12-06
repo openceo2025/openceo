@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
  *
  *   OPENCEO_WEB_PORT    the web server on this machine (default 3000)
  *   OPENCEO_PHONE_PORT  the HTTPS front on the Wi-Fi (default 3443)
+ *   OPENCEO_PHONE       off: no front; the office is for this PC only (ADR 0152)
  *   OPENCEO_DATA_DIR    where the certificate is kept, under tls/
  *
  * Builds the web and what it depends on first; `--skip-build` starts what was
@@ -25,6 +26,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const webPort = port("OPENCEO_WEB_PORT", 3000);
 const phonePort = port("OPENCEO_PHONE_PORT", 3443);
+// A PC on somebody else's network (an office's) opens nothing on it.
+const withPhone = process.env.OPENCEO_PHONE?.trim().toLowerCase() !== "off";
 const dataDir =
   process.env.OPENCEO_DATA_DIR?.trim() || path.join(homedir(), ".openceo");
 
@@ -72,14 +75,16 @@ const access = await import(
   ).href
 );
 
-const ips = access.phoneAddresses(networkInterfaces());
-if (ips.length === 0) {
+const ips = withPhone ? access.phoneAddresses(networkInterfaces()) : [];
+if (withPhone && ips.length === 0) {
   console.error(
-    "この PC に Wi-Fi のアドレスが見つかりません。PC が家の Wi-Fi につながっているか確かめてください。",
+    "この PC に Wi-Fi のアドレスが見つかりません。PC が家の Wi-Fi につながっているか確かめてください。スマホを使わないときは OPENCEO_PHONE=off で起動できます。",
   );
   process.exit(1);
 }
-const certificate = phone.phoneCertificate(path.join(dataDir, "tls"), ips);
+const certificate = withPhone
+  ? phone.phoneCertificate(path.join(dataDir, "tls"), ips)
+  : null;
 
 const nextBin = path.join(
   root,
@@ -105,20 +110,24 @@ const web = spawn(
     stdio: "inherit",
     env: {
       ...process.env,
-      OPENCEO_PHONE_PORT: String(phonePort),
+      // Without a front the server is told of none: it then refuses to
+      // show a pairing number that would lead nowhere.
+      OPENCEO_PHONE_PORT: withPhone ? String(phonePort) : "",
       // So employees' colleague tools can call this server (ADR 0063).
       OPENCEO_WEB_PORT: String(webPort),
     },
   },
 );
 
-const front = phone.startPhoneFront({
-  port: phonePort,
-  certificate,
-  target: { host: "127.0.0.1", port: webPort },
-  onError: (error) => console.error(`[phone] ${error.message}`),
-});
-front.on("error", (error) => {
+const front = withPhone
+  ? phone.startPhoneFront({
+      port: phonePort,
+      certificate,
+      target: { host: "127.0.0.1", port: webPort },
+      onError: (error) => console.error(`[phone] ${error.message}`),
+    })
+  : null;
+front?.on("error", (error) => {
   console.error(`[phone] スマホ用の入口を開けません: ${error.message}`);
   stop(1);
 });
@@ -130,6 +139,11 @@ if (process.env.OPENCEO_CHILD_MODE === "1") {
   }
   console.log(
     "子どものPCのブラウザで、上のLAN用URLを開いてください。ペアリングは不要です。初回に証明書の警告が出る場合は、このPCのアドレスであることを確認して「詳細」から進んでください。",
+  );
+} else if (!withPhone) {
+  console.log(`PC:     http://localhost:${webPort}/`);
+  console.log(
+    "スマホ用の入口は開いていません（OPENCEO_PHONE=off）。この PC の中だけで動きます。",
   );
 } else {
   console.log(`PC:     http://localhost:${webPort}/`);
@@ -144,7 +158,7 @@ let stopping = false;
 function stop(code = 0) {
   if (stopping) return;
   stopping = true;
-  front.close();
+  front?.close();
   web.kill();
   process.exitCode = code;
 }

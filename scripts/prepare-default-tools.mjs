@@ -1,8 +1,15 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { optionalTools } from "./lib/optional-tools.mjs";
 
-/** Normal startup prepares fixed local adapters before it stops an old company. */
+/**
+ * Normal startup prepares fixed local adapters before it stops an old company.
+ *
+ * R10's memory and Desktop Task Memory's knowledge are used when their
+ * folders are on this PC, and Python is needed only for them (ADR 0152).
+ * Returns which of the two are here.
+ */
 export function prepareDefaultTools(root, env = process.env) {
   env.OPENCEO_REPOSITORY_DIR = root;
   if (process.platform === "win32" && env.SystemRoot) {
@@ -24,9 +31,14 @@ export function prepareDefaultTools(root, env = process.env) {
       timeout: 10000,
     },
   );
-  if (python.status !== 0 || !python.stdout.trim())
+  const here = optionalTools(root, env);
+  const found = python.status === 0 ? python.stdout.trim() : "";
+  if (!found && (here.r10 || here.astra))
     throw new Error("Python is required for R10 knowledge adapters.");
-  env.OPENCEO_PYTHON = python.stdout.trim();
+  if (found) env.OPENCEO_PYTHON = found;
+  // The server reads the same folders the launcher found.
+  if (here.r10) env.OPENCEO_R10_DIR = here.r10;
+  if (here.astra) env.OPENCEO_ASTRA_DIR = here.astra;
   const directory = join(root, "artifacts", "run-tools");
   mkdirSync(directory, { recursive: true });
   const pinned = [
@@ -66,22 +78,24 @@ export function prepareDefaultTools(root, env = process.env) {
     throw new Error(
       "Fixed integration packages are not ready; existing company was not stopped.",
     );
-  const r10 = env.OPENCEO_R10_DIR || join(dirname(root), "r10");
-  const astra =
-    env.OPENCEO_ASTRA_DIR || join(dirname(root), "r10_conpe", "astra");
-  for (const script of [
-    join(r10, "tools", "r10_memory_mcp.py"),
-    join(astra, "tools", "r10_knowledge.py"),
-  ])
-    if (!existsSync(script))
-      throw new Error(`Knowledge adapter is missing: ${script}`);
   process.stdout.write(
     "[features] Work graphs, learning, publication reconciliation and shared experience: ON\n",
   );
   process.stdout.write(
-    "[features] CodeGraph, R10 memory, Astra knowledge and managed desktop: ON for work runs\n",
+    "[features] CodeGraph and managed desktop: ON for work runs\n",
+  );
+  process.stdout.write(
+    here.r10
+      ? `[features] R10 memory: ON for work runs (${here.r10})\n`
+      : "[features] R10 memory: off (no R10 folder on this PC; OPENCEO_R10_DIR names one)\n",
+  );
+  process.stdout.write(
+    here.astra
+      ? `[features] Desktop Task Memory knowledge: ON for work runs (${here.astra})\n`
+      : "[features] Desktop Task Memory knowledge: off (no folder on this PC; OPENCEO_ASTRA_DIR names one)\n",
   );
   process.stdout.write(
     "[features] Code index and the dedicated Notepad fixture are prepared on first use.\n",
   );
+  return here;
 }

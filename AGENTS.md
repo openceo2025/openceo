@@ -135,7 +135,7 @@ corepack pnpm run task:verify TASK-ID
 git status --short --branch
 ```
 
-`gate` は repository契約、architecture boundary、external I/O、公開してはいけない情報（`check:public`）、生成物の鮮度（`contracts/**` と `fixtures/**`）、Prettier、ESLint、全packageのtypecheck・test・build、golden slice trace（`fixtures/slice/**`）、tooling test、offline vertical slice、Git差分の空白検査を、この順で実行します。golden slice trace はbuild済みのpackageを実行して作るので、buildの後に検査します。そのため、cloneした直後でも先に `build` を実行する必要はありません。依存のinstall以外はオフラインです。実行前に `corepack enable --install-directory node_modules/.corepack-bin pnpm` が必要です。詳細は [local setup](docs/development/setup.md) を参照してください。
+`gate` は repository契約、architecture boundary、external I/O、公開してはいけない情報（`check:public`）、生成物の鮮度（`contracts/**` と `fixtures/**`）、Prettier、ESLint、全packageのtypecheck・test・build、golden slice trace（`fixtures/slice/**`）、tooling test、offline vertical slice、Git差分の空白検査を、この順で実行します。golden slice trace はbuild済みのpackageを実行して作るので、buildの後に検査します。そのため、cloneした直後でも先に `build` を実行する必要はありません。依存のinstall以外はオフラインです。Turborepoが使う `pnpm` の実行ファイルは、無ければ `gate` が `node_modules/.corepack-bin` に作ります。詳細は [local setup](docs/development/setup.md) を参照してください。
 
 `check:external-io` は、networkを扱うために存在するlayer（`delivery`、`integrations`）以外のsourceが、socket、別process、workerへ手を伸ばしていないことを検査します。依存が内部で何をするかではなく、自分のcodeが何を呼ぶかを見ます（INV-018）。
 

@@ -41,7 +41,6 @@ OpenCEO は、自分の PC の上で動く AI 社員の会社です。あなた�
 
 ```powershell
 corepack pnpm install --frozen-lockfile
-corepack enable --install-directory node_modules/.corepack-bin pnpm
 corepack pnpm run gate
 corepack pnpm run demo:smoke
 ```
@@ -57,13 +56,16 @@ corepack pnpm --filter @openceo/web run dev
 
 <http://127.0.0.1:3000/> を開きます。
 
-**3. 本物の会社。** Windows と、このフォルダの隣に `mind_atlas` として置いた [Mind Atlas](https://github.com/openceo2025/mind-atlas)（別の場所なら `MIND_ATLAS_DIR` で指定。依存は `npm install` で入れます）、それに、サインイン済みの Codex か Claude Code のどちらかが要ります。
+**3. 本物の会社。** Windows と、このフォルダの隣に置いた [Mind Atlas](https://github.com/openceo2025/mind-atlas)（`mind-atlas` か `mind_atlas`。別の場所なら `MIND_ATLAS_DIR` で指定。依存は `npm install` で入れます）、それに、サインイン済みの Codex か Claude Code のどちらかが要ります。Python、R10、Desktop Task Memory は、あれば使い、無くても動きます。
 
 ```powershell
+corepack pnpm run company:doctor
 corepack pnpm run company
 ```
 
-Mind Atlas のブリッジ、Mind Atlas、オフィスが起動し、ブラウザでオフィスが開きます。くわしくは[ローカルセットアップ](docs/development/setup.md)、[スマホ](docs/development/phone.md)、[再起動](docs/development/restart-company.md)を見てください。Codex だけのまっさらな PC での通し確認は、まだしていません。
+`company:doctor` は読むだけで、この PC で会社を起こせるか、足りないなら何を打てばよいかを言います。Codex だけの PC に入れる手順と、勤務先の PC での設定（`OPENCEO_PHONE=off` で LAN に何も開けません）は、[会社を PC に入れる](docs/development/company-setup.ja.md) にあります。
+
+Mind Atlas のブリッジ、Mind Atlas、オフィスが起動し、ブラウザでオフィスが開きます。くわしくは[ローカルセットアップ](docs/development/setup.md)、[スマホ](docs/development/phone.md)、[再起動](docs/development/restart-company.md)を見てください。これまで何も入れたことのない PC での通し確認は、まだしていません。代わりに確かめたことは、下の手順のページの最後にあります。
 
 ## どこに何があるか
 

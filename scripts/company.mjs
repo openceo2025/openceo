@@ -8,6 +8,7 @@ import { prepareChildRoom } from "./lib/company-child.mjs";
 import { companyEnv } from "./lib/company-env.mjs";
 import { companyCodexEnv } from "./lib/company-codex.mjs";
 import { afterFall, atlasDevCommand } from "./lib/company-restart.mjs";
+import { atlasFolder } from "./lib/optional-tools.mjs";
 import { prepareDefaultTools } from "./prepare-default-tools.mjs";
 import { startR10Pet, ensureR10Studio } from "./start-r10-pet.mjs";
 
@@ -30,7 +31,7 @@ import { startR10Pet, ensureR10Studio } from "./start-r10-pet.mjs";
  * and the office opens it on request. It opens only on a company's first
  * start, before any notebook is kept.
  *
- *   MIND_ATLAS_DIR        Mind Atlas's folder (default: ../mind_atlas)
+ *   MIND_ATLAS_DIR        Mind Atlas's folder (default: ../mind_atlas, then ../mind-atlas)
  *   OPENCEO_OPEN_BROWSER  0 leaves the browser closed (no tab at all)
  *   OPENCEO_UPDATE_TOOLS  0 skips bringing Claude Code up to date first
  *
@@ -47,13 +48,12 @@ import { startR10Pet, ensureR10Studio } from "./start-r10-pet.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const withChild = process.argv.includes("--with-child");
-const atlas = path.resolve(
-  process.env.MIND_ATLAS_DIR?.trim() || path.join(root, "..", "mind_atlas"),
-);
+const atlas = atlasFolder(root);
 if (!existsSync(path.join(atlas, "package.json"))) {
   console.error(
     `[company] Mind Atlas のフォルダが見つかりません: ${atlas}\n` +
-      `[company] 場所が違うときは MIND_ATLAS_DIR で指定してください。`,
+      `[company] 場所が違うときは MIND_ATLAS_DIR で指定してください。\n` +
+      `[company] 何が足りないかは corepack pnpm run company:doctor で確かめられます。`,
   );
   process.exit(1);
 }
@@ -61,7 +61,7 @@ if (!existsSync(path.join(atlas, "package.json"))) {
 /** What the company itself runs, by its command line. */
 const OURS = [
   /mind-atlas-bridge\.mjs/u,
-  /mind_atlas.*vite/iu,
+  /mind[_-]atlas.*vite/iu,
   /vite.*--port 5173/u,
   /OpenCEO.*next.*start/iu,
   /office-phone\.mjs/u,
@@ -79,7 +79,7 @@ if (withChild) {
     process.exit(1);
   }
 }
-prepareDefaultTools(root);
+const optional = prepareDefaultTools(root);
 stopEarlierCompany();
 if (process.env.OPENCEO_UPDATE_TOOLS?.trim() !== "0") updateClaudeCode();
 
@@ -309,10 +309,17 @@ function startPart(part) {
   return child;
 }
 for (const part of parts) startPart(part);
-startR10Pet(root, env);
-void ensureR10Studio(root, env).catch((error) =>
-  console.error(`[r10] ${error.message}`),
-);
+// R10's pet and its receiver, where R10 is on this PC (ADR 0152).
+if (optional.r10) {
+  startR10Pet(root, env);
+  void ensureR10Studio(root, env).catch((error) =>
+    console.error(`[r10] ${error.message}`),
+  );
+} else {
+  process.stdout.write(
+    "[r10] R10 is not on this PC; its pet and receiver are not started.\n",
+  );
+}
 
 // Finish the main office build before the child builds its separate output.
 // Both build shared workspace packages, so do not build them concurrently.

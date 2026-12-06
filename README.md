@@ -41,7 +41,6 @@ Tests passing proves what the tests check. It does not prove provider behaviour,
 
 ```powershell
 corepack pnpm install --frozen-lockfile
-corepack enable --install-directory node_modules/.corepack-bin pnpm
 corepack pnpm run gate
 corepack pnpm run demo:smoke
 ```
@@ -57,13 +56,16 @@ corepack pnpm --filter @openceo/web run dev
 
 Open <http://127.0.0.1:3000/>.
 
-**3. The real company.** You need Windows, [Mind Atlas](https://github.com/openceo2025/mind-atlas) checked out next to this folder as `mind_atlas` (or `MIND_ATLAS_DIR` pointing at it) with its dependencies installed by `npm install`, and at least one of Codex or Claude Code installed and signed in.
+**3. The real company.** You need Windows, [Mind Atlas](https://github.com/openceo2025/mind-atlas) checked out next to this folder (as `mind-atlas` or `mind_atlas`, or `MIND_ATLAS_DIR` pointing at it) with its dependencies installed by `npm install`, and at least one of Codex or Claude Code installed and signed in. Python, R10 and Desktop Task Memory are used when they are there and are not needed.
 
 ```powershell
+corepack pnpm run company:doctor
 corepack pnpm run company
 ```
 
-This starts the Mind Atlas bridge, Mind Atlas and the office, and opens the office in the browser. Details are in [local setup](docs/development/setup.md), [the phone](docs/development/phone.md) and [restarting](docs/development/restart-company.md). A walk-through on a clean PC with Codex only has not been done yet.
+`company:doctor` only reads: it says whether this PC can start the company and what to run if not. The steps for a PC with Codex only, and the settings for a PC at work (`OPENCEO_PHONE=off` opens nothing on the LAN), are in [installing the company on a PC](docs/development/company-setup.md).
+
+This starts the Mind Atlas bridge, Mind Atlas and the office, and opens the office in the browser. Details are in [local setup](docs/development/setup.md), [the phone](docs/development/phone.md) and [restarting](docs/development/restart-company.md). A walk-through on a PC that never had any of this has not been done yet; what was checked instead is listed at the end of that page.
 
 ## Where things are
 

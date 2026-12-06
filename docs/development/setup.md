@@ -35,14 +35,18 @@ pnpmはcorepack経由で解決します。global installは不要です。
 node --version
 corepack pnpm --version
 corepack pnpm install --frozen-lockfile
-corepack enable --install-directory node_modules/.corepack-bin pnpm
 ```
 
 `corepack pnpm <args>` は常に `package.json` の `packageManager` が指すpnpmを使います。
 
-最後の1行はリポジトリ内に `pnpm` 実行ファイルを作ります。Turborepoは `packageManager` が指すパッケージマネージャーの実行ファイルをPATHから探して各packageのscriptを起動するため、これがないと `gate` の `package typecheck` 以降が `Unable to find package manager binary` で失敗します。`gate` はこのディレクトリを自動でPATHへ追加し、見つからない場合は上のコマンドを提示して停止します。
+Turborepoは `packageManager` が指すパッケージマネージャーの実行ファイルをPATHから探して各packageのscriptを起動するため、これがないと `gate` の `package typecheck` 以降が `Unable to find package manager binary` で失敗します。`gate` は、`pnpm` の実行ファイルが見つからないとき、リポジトリ内の `node_modules/.corepack-bin` に自分で作り、PATHへ追加します（[ADR 0152](../decisions/0152-a-company-on-a-pc-with-codex-only.md)）。cloneした直後は `install` と `gate` の2つだけで足ります。
 
-`node_modules/` はGit管理外なので、cloneやクリーンインストールのたびに1回実行します。
+手で作るときは、フォルダを先に作ります。corepackは、無いフォルダへは書かずに `ENOENT` で止まります。
+
+```powershell
+New-Item -ItemType Directory -Force node_modules/.corepack-bin | Out-Null
+corepack enable --install-directory node_modules/.corepack-bin pnpm
+```
 
 `pnpm.cmd` をどのディレクトリからでも使いたい場合は、管理者権限のPowerShellで一度だけ次を実行します。`corepack enable pnpm` はNodeのインストール先（例: `C:\Program Files\nodejs`）へ書き込むため、通常の権限では `EPERM` になります。
 

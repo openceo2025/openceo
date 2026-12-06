@@ -69,10 +69,21 @@ const turboEnvironment = {
   PATH: [corepackBinDirectory, process.env["PATH"] ?? ""].join(path.delimiter),
 };
 
+// A fresh clone has no such file, and corepack does not make the folder it
+// is told to write into (ENOENT), so the gate makes both (ADR 0152).
+// Writing a shim reads nothing from the network.
+if (!hasPnpmBinary()) {
+  fs.mkdirSync(corepackBinDirectory, { recursive: true });
+  spawnSync(
+    "corepack",
+    ["enable", "--install-directory", corepackBinDirectory, "pnpm"],
+    { stdio: "inherit", shell: process.platform === "win32" },
+  );
+}
 if (!hasPnpmBinary()) {
   console.error(
     "[gate] pnpm was not found, so Turbo cannot run the package scripts.\n" +
-      `[gate] create a repository-local shim once with:\n    ${PNPM_SHIM_COMMAND}`,
+      `[gate] the gate could not make a repository-local shim. With the folder node_modules/.corepack-bin made, run:\n    ${PNPM_SHIM_COMMAND}`,
   );
   process.exit(1);
 }

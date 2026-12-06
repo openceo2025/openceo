@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,11 +7,51 @@ import { defaultToolProfiles } from "./default-tools.ts";
 import { parseProfiles, scopedRunTools } from "./scoped-tools.ts";
 import { fixtureWindow } from "./managed-desktop.ts";
 
+// This file's own process: what the PC running the tests names is not
+// part of what is tested.
+delete process.env["OPENCEO_R10_DIR"];
+delete process.env["OPENCEO_ASTRA_DIR"];
+
+/**
+ * Puts the adapters' scripts next to a repository at `root/OpenCEO`, as
+ * their folders sit on a PC that has them (ADR 0152).
+ */
+async function adapters(
+  root: string,
+  which: readonly ("r10" | "astra" | "published")[],
+): Promise<void> {
+  const folders = {
+    r10: join(root, "r10", "tools"),
+    astra: join(root, "r10_conpe", "astra", "tools"),
+    published: join(root, "desktop-task-memory", "tools"),
+  };
+  for (const one of which) {
+    await mkdir(folders[one], { recursive: true });
+    await writeFile(
+      join(
+        folders[one],
+        one === "r10" ? "r10_memory_mcp.py" : "r10_knowledge.py",
+      ),
+      "",
+    );
+  }
+}
+
+/** The kinds a run of a repository at `root/OpenCEO` is given. */
+function kindsAt(root: string, python: string): string[] {
+  return defaultToolProfiles("employee", "project", root, {
+    repository: join(root, "OpenCEO"),
+    data: join(root, "data"),
+    python,
+  }).map((profile) => profile.kind);
+}
+
 test("normal work receives all four exact-run adapters without a per-employee config file", async () => {
   const root = await mkdtemp(join(tmpdir(), "openceo-defaults-"));
   try {
+    await adapters(root, ["r10", "astra"]);
     const paths = {
-      repository: root,
+      repository: join(root, "OpenCEO"),
       data: join(root, "data"),
       python: process.execPath,
     };
@@ -105,4 +145,50 @@ test("native desktop observations keep usable refs inside the context budget", a
   ).data;
   assert.equal(data.complete, false);
   assert(data.omitted > 0);
+});
+
+test("a PC without R10 and Desktop Task Memory gives the other two adapters, and no failure (ADR 0152)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openceo-defaults-"));
+  try {
+    assert.deepEqual(kindsAt(root, process.execPath), [
+      "codegraph",
+      "desktop-fixture",
+    ]);
+    // Each is given as soon as its script is there.
+    await adapters(root, ["r10"]);
+    assert.deepEqual(kindsAt(root, process.execPath), [
+      "codegraph",
+      "r10-pet",
+      "desktop-fixture",
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Desktop Task Memory is found under the name it is published by (ADR 0152)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openceo-defaults-"));
+  try {
+    await adapters(root, ["published"]);
+    const astra = defaultToolProfiles("employee", "project", root, {
+      repository: join(root, "OpenCEO"),
+      data: join(root, "data"),
+      python: process.execPath,
+    }).find((profile) => profile.kind === "r10-astra");
+    assert.ok(astra);
+    const folder = join(root, "desktop-task-memory");
+    assert.ok(astra.args?.includes(join(folder, "tools", "r10_knowledge.py")));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("without Python the adapters that need it are left out (ADR 0152)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "openceo-defaults-"));
+  try {
+    await adapters(root, ["r10", "astra"]);
+    assert.deepEqual(kindsAt(root, ""), ["codegraph", "desktop-fixture"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
