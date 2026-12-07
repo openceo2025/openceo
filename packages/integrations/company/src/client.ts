@@ -359,6 +359,14 @@ export class CompanyClient {
   }
 
   /** The owner read a morning or evening report (ADR 0153). */
+  /** The owner passed an account's check and lifts its hold (ADR 0154). */
+  liftAccountHold(account: string): Promise<unknown> {
+    return this.call<unknown>("/account-holds/lift", {
+      method: "POST",
+      body: { account },
+    });
+  }
+
   readDigest(id: string): Promise<unknown> {
     return this.call<unknown>(`/digests/${encodeURIComponent(id)}/read`, {
       method: "POST",

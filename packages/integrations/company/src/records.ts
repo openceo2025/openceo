@@ -338,7 +338,12 @@ export interface AtlasBaseline {
 
 /** The company-wide records kept whole by name (ADR 0153). */
 export type RecordName =
-  "handoffs" | "decisions" | "digests" | "autonomy" | "routines";
+  | "handoffs"
+  | "decisions"
+  | "digests"
+  | "autonomy"
+  | "routines"
+  | "account-holds";
 
 /** Telling whoever assigned work that it ended, until it is told. */
 export interface WorkNotice {

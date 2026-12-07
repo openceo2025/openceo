@@ -552,3 +552,46 @@ test("an unread morning or evening report calls once, with numbers and no names 
   // Read, it is not in the view and calls nobody.
   assert.deepEqual(attentionCalls(view([employee()])), []);
 });
+
+test("an account waiting for the owner's own check calls three times; what leaves this PC names no account (ADR 0154)", () => {
+  const calls = attentionCalls(
+    view([employee()], {
+      accountHolds: [
+        {
+          account: "x/example",
+          reason: "Xの人間確認の画面が出た",
+          since: "2026-12-07T14:31:40.000Z",
+          employeeId: "",
+          name: "OpenCEO",
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    calls.map((one) => one.key),
+    ["hold:openceo:x/example"],
+  );
+  const [call] = calls;
+  assert.ok(call);
+  assert.equal(call.kind, "hold");
+  assert.equal(call.urgent, false);
+  assert.equal(call.since, "2026-12-07T14:31:40.000Z");
+  assert.deepEqual(reminderMinutes(call), [0, 10, 30]);
+  const note = noteFor(call, 2);
+  assert.equal(
+    note.title,
+    "あなたの確認を待っているアカウントがあります（2回目）",
+  );
+  assert.match(note.body, /止めを外してください/u);
+  // The account and what showed stay on this PC (INV-017).
+  assert.doesNotMatch(`${note.title}${note.body}`, /example|人間確認の画面/u);
+  assert.equal(
+    note.detail,
+    "止めてあるアカウント: x/example（Xの人間確認の画面が出た）",
+  );
+  // Lifted, it calls nobody.
+  assert.deepEqual(
+    attentionCalls(view([employee()], { accountHolds: [] })),
+    [],
+  );
+});

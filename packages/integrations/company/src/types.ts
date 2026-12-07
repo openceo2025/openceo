@@ -229,6 +229,19 @@ export interface DecisionView {
   readonly deadline: string;
 }
 
+/** An account that waits for the owner's own check (ADR 0154). */
+export interface AccountHoldView {
+  /** `x/example`: the platform and the account, as Publisher's routes name them. */
+  readonly account: string;
+  readonly reason: string;
+  /** UTC ISO. */
+  readonly since: string;
+  /** The employee whose run saw it; empty when OpenCEO set it. */
+  readonly employeeId: string;
+  /** Their name, or OpenCEO. */
+  readonly name: string;
+}
+
 /** A schedule as the owner and its employee see it (ADR 0085, ADR 0109). */
 export interface ScheduleView {
   readonly id: string;
@@ -371,6 +384,8 @@ export interface CompanyView {
   readonly restart?: { readonly reserved: boolean };
   /** Decisions employees asked the owner for, still open (ADR 0153). */
   readonly decisions?: readonly DecisionView[];
+  /** Accounts nobody touches until the owner passes their check (ADR 0154). */
+  readonly accountHolds?: readonly AccountHoldView[];
   /** The morning or evening report the owner has not read (ADR 0153). */
   readonly digest?: DigestView;
 }

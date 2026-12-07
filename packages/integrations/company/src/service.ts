@@ -245,6 +245,17 @@ import {
   type OwnerDecision,
 } from "./decisions.ts";
 import {
+  holdFromTool,
+  holdLead,
+  holdMarks,
+  holdOnTargets,
+  holdsFrom,
+  withHold,
+  withoutHold,
+  accountName,
+  type AccountHold,
+} from "./account-holds.ts";
+import {
   DEFAULT_AUTONOMY,
   changedAutonomy,
   movedNothing,
@@ -318,6 +329,7 @@ import type {
   ScheduleView,
   AutonomyView,
   DecisionView,
+  AccountHoldView,
   DigestView,
 } from "./types.ts";
 
@@ -857,6 +869,8 @@ export class CompanyService {
       ...(this.child ? { child: true } : {}),
       // What employees asked the owner to decide (ADR 0153).
       ...(!this.child ? { decisions: await this.decisionViews() } : {}),
+      // Accounts waiting for the owner's own check (ADR 0154).
+      ...(!this.child ? { accountHolds: await this.accountHoldViews() } : {}),
       // The morning or evening report the owner has not read (ADR 0153).
       ...(!this.child ? await this.unreadDigest() : {}),
       // Which calls go out besides the browser's, so the office does not
@@ -1508,6 +1522,159 @@ export class CompanyService {
         defaultOption: one.defaultOption,
         deadline: one.deadline,
       }));
+  }
+
+  /** Changes account-holds.json one at a time (ADR 0154). */
+  private holdWrites: Promise<unknown> = Promise.resolve();
+
+  private inHolds<T>(change: () => Promise<T>): Promise<T> {
+    const next = this.holdWrites.then(change, change);
+    this.holdWrites = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Accounts that wait for the owner's own check (ADR 0154). */
+  private async accountHolds(): Promise<AccountHold[]> {
+    if (this.child) return [];
+    return holdsFrom(await this.store.companyRecord("account-holds"));
+  }
+
+  /**
+   * The hold on where a Publisher request goes, if any (ADR 0154). Only
+   * asks Publisher while something is held. A request Publisher cannot show
+   * is not taken as held here; the post itself still needs it shown.
+   */
+  private async heldDestination(
+    actor: PublisherActor,
+    requestId: unknown,
+    destination: unknown,
+  ): Promise<AccountHold | null> {
+    const holds = await this.accountHolds();
+    if (holds.length === 0 || !this.publisher) return null;
+    const review = await this.publisher
+      .call("review", actor, { request_id: requestId })
+      .catch(() => null);
+    return holdOnTargets(holds, review, destination);
+  }
+
+  /**
+   * Holds an account until the owner lifts it (ADR 0154): what a tool
+   * printed, or what an employee saw. The first time stays; seeing it again
+   * changes nothing and says nothing again. True when it was new.
+   */
+  private async holdAccount(hold: AccountHold): Promise<boolean> {
+    if (this.child) return false;
+    const added = await this.inHolds(async () => {
+      const made = withHold(await this.accountHolds(), hold);
+      if (made.added)
+        await this.store.saveCompanyRecord("account-holds", {
+          holds: made.holds,
+        });
+      return made.added;
+    });
+    if (!added) return false;
+    const who =
+      hold.by === OPENCEO_SPEAKER
+        ? "OpenCEO"
+        : ((await this.store.employee(hold.by))?.name ?? "同僚");
+    await this.store.appendLog({
+      from: OPENCEO_SPEAKER,
+      to: OWNER_SPEAKER,
+      text: `（OpenCEO: ${hold.account} を止めました。${who}の仕事で「${hold.reason}」が出たためです。あなたが確認を通したら、オフィスの「止めてあるアカウント」から止めを外してください。それまで、このアカウントへの投稿はせず、どの社員にも触らないよう伝えます）`,
+    });
+    return true;
+  }
+
+  /** What printed a hold line, as the run went (ADR 0154). */
+  private async holdFromOutput(
+    profile: HiredEmployee,
+    turn: TurnView,
+    output: string,
+  ): Promise<void> {
+    for (const mark of holdMarks(output)) {
+      await this.holdAccount({
+        account: mark.account,
+        reason: mark.reason,
+        since: this.now().toISOString(),
+        by: profile.id,
+        ...(mark.evidence ? { evidence: mark.evidence } : {}),
+        turnId: turn.id,
+      });
+    }
+  }
+
+  /** An employee saw a check only the owner can pass (`hold_account`). */
+  private async holdAccountFor(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<{ held: boolean; reply: string }> {
+    const caller = await this.requireEmployee(await this.requireCaller(token));
+    const made = holdFromTool(args);
+    if (typeof made === "string") return { held: false, reply: made };
+    const turn = await this.store.latestTurn(caller.id);
+    const added = await this.holdAccount({
+      ...made,
+      since: this.now().toISOString(),
+      by: caller.id,
+      ...(turn ? { turnId: turn.id } : {}),
+    });
+    return {
+      held: true,
+      reply: added
+        ? `${made.account} を止めました。オーナーに伝わり、オーナーが確認を通して止めを外すまで、このアカウントへの投稿は OpenCEO が断り、だれも触りません。いまの仕事では、このアカウントにもう触らず、ほかにできることだけをして終えてください。`
+        : `${made.account} は、もう止めてあります。このアカウントにはもう触らず、ほかにできることだけをして終えてください。`,
+    };
+  }
+
+  /** The holds, for the office (ADR 0154). */
+  private async accountHoldViews(): Promise<AccountHoldView[]> {
+    const everybody = await this.store.employees();
+    return (await this.accountHolds()).map((one) => ({
+      account: one.account,
+      reason: one.reason,
+      since: one.since,
+      employeeId: one.by === OPENCEO_SPEAKER ? "" : one.by,
+      name:
+        one.by === OPENCEO_SPEAKER
+          ? "OpenCEO"
+          : (everybody.find((who) => who.id === one.by)?.name ?? ""),
+    }));
+  }
+
+  /**
+   * The owner passed the account's check and lifts its hold (ADR 0154).
+   * Only the owner: the employees cannot pass it, so they cannot say it
+   * is passed. Nothing starts again by itself; the owner says what goes on.
+   */
+  async liftAccountHold(body: unknown): Promise<AccountHoldView[]> {
+    this.refuseInChildRoom();
+    const account = accountName(
+      ((body ?? {}) as Record<string, unknown>)["account"],
+    );
+    if (!account)
+      throw new ServiceRefusal("止めを外すアカウントが分かりません。");
+    const lifted = await this.inHolds(async () => {
+      const made = withoutHold(await this.accountHolds(), account);
+      if (made.lifted)
+        await this.store.saveCompanyRecord("account-holds", {
+          holds: made.holds,
+        });
+      return made.lifted;
+    });
+    if (!lifted)
+      throw new ServiceRefusal(`${account} は止めてありません。`, 404);
+    await this.store.appendLog({
+      from: OWNER_SPEAKER,
+      to: OPENCEO_SPEAKER,
+      text: `（${account} の確認を通したので、止めを外しました）`,
+    });
+    if (lifted.by !== OPENCEO_SPEAKER)
+      await this.store.appendLog({
+        from: OPENCEO_SPEAKER,
+        to: lifted.by,
+        text: `（OpenCEO: オーナーが ${account} の確認を通し、止めを外しました。止めていた仕事は、頼まれてから続けてください）`,
+      });
+    return await this.accountHoldViews();
   }
 
   /**
@@ -2676,7 +2843,9 @@ export class CompanyService {
         resumable && !work && !ask.publisher && mode !== "fresh"
           ? session
           : null;
-      const prompt = system ? said : await this.promptOf(said, from, toAll);
+      // What waits for the owner's check is said first to everybody, in
+      // every kind of run, while it stands (ADR 0154).
+      const prompt = `${holdLead(await this.accountHolds())}${system ? said : await this.promptOf(said, from, toAll)}`;
       // The memory goes with the words, not in the room's brief (ADR 0113).
       // Work has it in its instructions. A new conversation begins from the
       // state of what they hold and a short recent memory (ADR 0129).
@@ -3875,6 +4044,24 @@ export class CompanyService {
       ) {
         ended = event["status"];
       }
+      // A tool met a check only the owner can pass, and said so on a line
+      // of its own (ADR 0154): the account is held at once, by OpenCEO,
+      // whatever the employee goes on to do.
+      const printed =
+        event.kind === "command_completed" &&
+        typeof event["output"] === "string"
+          ? event["output"]
+          : event.kind === "tool_completed" &&
+              typeof event["detail"] === "string" &&
+              /bash/iu.test(String(event["tool"] ?? ""))
+            ? event["detail"]
+            : "";
+      if (printed && !this.child)
+        await this.holdFromOutput(profile, turn, printed).catch(
+          async (error: unknown) => {
+            await this.store.diagnose(error).catch(() => undefined);
+          },
+        );
       // Which files the run wrote, to keep them if it stops (ADR 0153).
       for (const path of writtenPaths(event)) {
         const paths = this.written.get(turn.id) ?? new Set<string>();
@@ -8091,6 +8278,19 @@ export class CompanyService {
     )
       throw new ServiceRefusal("publisher.arguments_invalid", 403);
     if (action === "publish") {
+      // An account waiting for the owner's check is not posted to, by
+      // anybody, until the owner lifts it (ADR 0154). Nothing is sent, and
+      // the request is not blocked: it can go out once the owner lifts it.
+      const held = await this.heldDestination(
+        this.publisherActor(profile, turn.id),
+        args["request_id"],
+        args["destination"],
+      );
+      if (held)
+        throw new ServiceRefusal(
+          `${held.account} は止めてあります（${held.reason}）。オーナーが確認を通して止めを外すまで投稿しません。送らずに、止めてあることを報告して終えてください。もう一度送らないでください。`,
+          409,
+        );
       const foundation = await this.foundationNamed("r10");
       const hold = (await this.liveFoundations()).holds.find(
         (one) => one.projectId === foundation?.id,
@@ -8356,6 +8556,24 @@ export class CompanyService {
           (one) => one.approved && !one.publication,
         );
         if (!post && item.destinations.every((one) => one.checked)) continue;
+        // Nobody is started to post where every account still to post to
+        // waits for the owner's check (ADR 0154): it would only be refused.
+        if (post && (await this.accountHolds()).length > 0) {
+          const open = item.destinations.filter(
+            (one) => one.approved && !one.publication,
+          );
+          let held = 0;
+          for (const one of open)
+            if (
+              await this.heldDestination(
+                item.worker ?? PUBLISHER_SYSTEM,
+                item.request.request_id,
+                one.destination,
+              )
+            )
+              held += 1;
+          if (held === open.length) continue;
+        }
         if (item.worker && !post) {
           const turn = await this.store.latestTurn(item.worker.id);
           if (
@@ -8455,6 +8673,7 @@ export class CompanyService {
         "record_post_result",
         "write_posting_principles",
         "ask_owner",
+        "hold_account",
       ].includes(String(fields["tool"] ?? ""))
     ) {
       this.refuseInChildRoom();
@@ -8535,6 +8754,8 @@ export class CompanyService {
         return await this.clearMyWait(token);
       case "ask_owner":
         return await this.askOwnerFor(token, args);
+      case "hold_account":
+        return await this.holdAccountFor(token, args);
       case "forget_my_duty":
         return await this.forgetDuty(token, args);
       case "reserve_foundation":

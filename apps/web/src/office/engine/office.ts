@@ -11,6 +11,7 @@ import type {
   BroadcastView,
   CompanyView,
   DecisionView,
+  AccountHoldView,
   DeviceSummary,
   DigestView,
   ImprovementsView,
@@ -358,6 +359,8 @@ export interface CompanyLink {
   setAutonomy?(employeeId: string, change: AutonomyChange): Promise<unknown>;
   /** The owner read a morning or evening report (ADR 0153). */
   readDigest?(id: string): Promise<unknown>;
+  /** The owner passed an account's check and lifts its hold (ADR 0154). */
+  liftAccountHold?(account: string): Promise<unknown>;
   /** Turns the secretary's automatic retrospective on or off (ADR 0078). */
   setRetrospectiveAuto?(auto: boolean): Promise<unknown>;
   /** The notebook open in Mind Atlas now is the right one (ADR 0078). */
@@ -1518,6 +1521,17 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     view: CompanyView,
     count: number,
   ): { title: string; body: string; tag: string; urgent: boolean } {
+    // A held account is OpenCEO's: which, what showed, what to do (ADR 0154).
+    if (call.kind === "hold") {
+      return {
+        title:
+          LINES.notify.hold +
+          (count > 1 ? fill(LINES.notify.again, { count }) : ""),
+        body: `${call.name}「${call.about}」\n${LINES.notify.holdBody}`,
+        tag: call.key,
+        urgent: false,
+      };
+    }
     // A report is OpenCEO's: its title, then its three lines (ADR 0153).
     if (call.kind === "digest") {
       return {
@@ -1768,6 +1782,24 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   let openedCall: AttentionCall | null = null;
 
   function openCall(key: string): void {
+    // A held account opens as its card, with the button that lifts it
+    // (ADR 0154).
+    if (key.startsWith("hold:")) {
+      if (!companyView) {
+        callToOpen = key;
+        return;
+      }
+      callToOpen = null;
+      const account = key.split(":").slice(2).join(":");
+      const hold = (companyView.accountHolds ?? []).find(
+        (one) => one.account === account,
+      );
+      if (hold) {
+        if (menu.open) closeMenu();
+        showHold(hold);
+      }
+      return;
+    }
     // A decision opens as its card, with its buttons (ADR 0153).
     if (key.startsWith("decision:")) {
       const decision = (companyView?.decisions ?? []).find(
@@ -3706,6 +3738,63 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    * title. Shown is read: the mark goes, here and on the owner's other
    * devices.
    */
+  /**
+   * An account waiting for the owner's own check (ADR 0154): which, what
+   * showed and since when, and the one button that lifts it once passed.
+   */
+  function showHold(hold: AccountHoldView): void {
+    const lift = company?.liftAccountHold;
+    const text = fill(LINES.hold.card, {
+      account: hold.account,
+      reason: hold.reason,
+      since: localTime(hold.since),
+      name: hold.name,
+    });
+    say(
+      null,
+      text,
+      [
+        ...(lift
+          ? [
+              {
+                label: LINES.hold.lift,
+                action: () => {
+                  lift
+                    .call(company, hold.account)
+                    .then(() => {
+                      if (companyView) {
+                        applyView({
+                          ...companyView,
+                          accountHolds: (companyView.accountHolds ?? []).filter(
+                            (one) => one.account !== hold.account,
+                          ),
+                        });
+                      }
+                      say(
+                        null,
+                        fill(LINES.hold.lifted, { account: hold.account }),
+                        [CLOSE()],
+                        LINES.hold.title,
+                      );
+                    })
+                    .catch((error: unknown) =>
+                      say(
+                        null,
+                        fill(LINES.hold.failed, { error: messageOf(error) }),
+                        [CLOSE()],
+                        LINES.hold.title,
+                      ),
+                    );
+                },
+              },
+            ]
+          : []),
+        CLOSE(),
+      ],
+      LINES.hold.title,
+    );
+  }
+
   function showDigest(digest: DigestView): void {
     say(null, digest.lines.join("\n"), [CLOSE()], digest.title);
     if (companyView?.digest?.id === digest.id) {
@@ -8035,7 +8124,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       company?.readDigest && companyView && !companyView.child
         ? companyView.digest
         : undefined;
-    const key = `${urgent.map((one) => one.key).join(",")}|${waiting.map((one) => `${one.id}:${one.approval?.requestId ?? ""}`).join(",")}|${proposals}|${unread.map(({ employee, turn }) => `${employee.id}:${turn.id}`).join(",")}|${askNotify}|${companyView?.autoApprove === true}|${companyView?.restart?.reserved === true}|${decisions.map((one) => one.id).join(",")}|${digest?.id ?? ""}`;
+    // Accounts waiting for the owner's own check (ADR 0154).
+    const holds =
+      company?.liftAccountHold && companyView && !companyView.child
+        ? (companyView.accountHolds ?? [])
+        : [];
+    const key = `${urgent.map((one) => one.key).join(",")}|${waiting.map((one) => `${one.id}:${one.approval?.requestId ?? ""}`).join(",")}|${proposals}|${unread.map(({ employee, turn }) => `${employee.id}:${turn.id}`).join(",")}|${askNotify}|${companyView?.autoApprove === true}|${companyView?.restart?.reserved === true}|${decisions.map((one) => one.id).join(",")}|${digest?.id ?? ""}|${holds.map((one) => one.account).join(",")}`;
     if (key === alertsKey) return;
     alertsKey = key;
     menuBadge.textContent = unread.length === 0 ? "" : String(unread.length);
@@ -8072,6 +8166,18 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           const person = roster.find((one) => one.id === stopped.employeeId);
           const employee = employeeOf(stopped.employeeId);
           if (person && employee) talkToEmployee(person, employee);
+        },
+        true,
+      );
+    }
+    // A held account waits for the owner's own hands: red (ADR 0154).
+    const hold = holds[0];
+    if (hold) {
+      mark(
+        fill(LINES.alerts.holds, { n: holds.length }),
+        () => {
+          if (menu.open) closeMenu();
+          showHold(hold);
         },
         true,
       );

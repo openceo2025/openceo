@@ -64,6 +64,10 @@ export const LINES = {
     decision: "{name}が決めてほしいことがあります",
     /** {name} — the report's own title: 朝の報告（12/07 08:00）(ADR 0153). */
     digest: "{name}",
+    /** An account waiting for the owner's own check (ADR 0154). */
+    hold: "あなたの確認を待っているアカウントがあります",
+    holdBody:
+      "人間確認などが出たので、OpenCEO が止めています。確認を通したら、オフィスで止めを外してください。",
     /** {name} — a run asked the owner something (ADR 0102). */
     question: "{name}が質問しています",
     /** {name} */
@@ -385,6 +389,20 @@ export const LINES = {
     decisions: "判断 {n}",
     /** A morning or evening report the owner has not read (ADR 0153). */
     digest: "報告あり",
+    /** {n} — accounts waiting for the owner's own check (ADR 0154). */
+    holds: "確認待ちのアカウント {n}",
+  },
+  /** An account waiting for the owner's own check (ADR 0154). */
+  hold: {
+    title: "止めてあるアカウント",
+    /** {account} {reason} {since} {name} */
+    card: "{account} を止めています。\n{name}の仕事で「{reason}」が出ました（{since}）。\n\nあなたが確認を通すまで、このアカウントへの投稿は OpenCEO が断り、社員はだれも触りません。Xの人間確認は、スマホのXアプリでこのアカウントにログインすると、アプリの中で通せます。通したら「確認を通した」を押してください。",
+    lift: "確認を通した（止めを外す）",
+    /** {account} */
+    lifted:
+      "{account} の止めを外しました。止めていた仕事は自動では始まりません。続けるときは、担当に伝えてください。",
+    /** {error} */
+    failed: "外せませんでした：{error}",
   },
   /** A decision an employee asked the owner for (ADR 0153). */
   decision: {

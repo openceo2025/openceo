@@ -21,7 +21,8 @@ export type CallKind =
   | "needed"
   | "missed"
   | "decision"
-  | "digest";
+  | "digest"
+  | "hold";
 
 export interface AttentionCall {
   /** The same call keeps the same key until it is answered. */
@@ -229,6 +230,19 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
       counts: view.digest.counts,
       since: view.digest.at,
     });
+  // An account waiting for the owner's own check (ADR 0154). OpenCEO's, so
+  // it names no employee; the account and what showed stay on this PC.
+  for (const hold of view.accountHolds ?? [])
+    calls.push({
+      key: `hold:openceo:${hold.account}`,
+      kind: "hold",
+      employeeId: "",
+      name: hold.account,
+      urgent: false,
+      project: "",
+      about: hold.reason,
+      since: hold.since,
+    });
   return calls.sort((a, b) => Number(b.urgent) - Number(a.urgent));
 }
 
@@ -329,7 +343,8 @@ export function reminderMinutes(call: AttentionCall): readonly number[] {
     call.kind === "approval" ||
     call.kind === "question" ||
     call.kind === "needed" ||
-    call.kind === "decision"
+    call.kind === "decision" ||
+    call.kind === "hold"
   )
     return [0, 10, 30];
   return [0];
@@ -384,6 +399,7 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
     missed: `${call.name}の予定が始まれませんでした`,
     decision: `${call.name}が決めてほしいことがあります`,
     digest: call.name,
+    hold: "あなたの確認を待っているアカウントがあります",
   };
   const again = count > 1 ? `（${String(count)}回目）` : "";
   // Which work (CO-076): a project's work, or a conversation.
@@ -395,6 +411,20 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
         : "会話";
   // A report says its three numbers and nothing else: who and what stay on
   // this PC (INV-017).
+  // A hold says what to do and nothing of which account: that stays on
+  // this PC (INV-017).
+  if (call.kind === "hold") {
+    return {
+      key: call.key,
+      kind: call.kind,
+      employeeId: "",
+      title: `${what.hold}${again}`,
+      body: "人間確認などが出たアカウントを、OpenCEO が止めています。確認を通したら、開いて止めを外してください。",
+      detail: `止めてあるアカウント: ${call.name}（${call.about}）`,
+      urgent: false,
+      count,
+    };
+  }
   if (call.kind === "digest") {
     const [moved, stopped, needs] = call.counts ?? [0, 0, 0];
     return {

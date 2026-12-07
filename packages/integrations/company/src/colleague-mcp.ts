@@ -55,6 +55,7 @@ const CHILD_OFF = new Set([
   "record_post_result",
   "write_posting_principles",
   "ask_owner",
+  "hold_account",
   "publisher_list_requests",
   "publisher_get_request",
   "publisher_claim_request",
@@ -1021,6 +1022,31 @@ const TOOLS = [
     },
   },
   {
+    name: "hold_account",
+    description:
+      "An account showed a check only the owner can pass (X's human check at x.com/account/access, a QR code, a login, a CAPTCHA): hold it. Do not press anything on that page and do not try to get around it. OpenCEO keeps the account held for everybody, refuses posts to it, tells every run, and calls the owner; only the owner lifts it, after passing the check. Then stop touching that account in this work: do not open it again, measure it, or retry. A tool that prints a line starting with OPENCEO_ACCOUNT_HOLD has already held it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account: {
+          type: "string",
+          description:
+            "The account as platform/name, as Publisher's routes name it (x/example). R10's name (x-example) is taken too.",
+        },
+        reason: {
+          type: "string",
+          description:
+            "What showed, in one line: e.g. Xの人間確認の画面（x.com/account/access）が出た.",
+        },
+        evidence: {
+          type: "string",
+          description: "Where you saw it: the tool or page, in one line.",
+        },
+      },
+      required: ["account", "reason"],
+    },
+  },
+  {
     name: "reserve_foundation",
     description:
       "Take your turn on a shared foundation only one may use at a time (list_projects shows `oneAtATime: true`, e.g. R10, which moves this PC's mouse and browser). Call it on its own, before using it, and wait for its answer: use the foundation only once it says granted. Never call it in parallel with the commands that use it, or with release_foundation. If somebody else is using it, you are told who: do what you can without it, end this work, and OpenCEO tells you when it is free.",
@@ -1159,6 +1185,7 @@ const COMPANY_TOOLS = new Set([
   "record_post_result",
   "write_posting_principles",
   "ask_owner",
+  "hold_account",
   "forget_my_duty",
   "publisher_list_requests",
   "publisher_get_request",

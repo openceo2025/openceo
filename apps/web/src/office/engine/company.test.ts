@@ -356,6 +356,10 @@ function room(
         work.push(`digest-read:${id}`);
         return Promise.resolve({ read: true });
       },
+      liftAccountHold(account) {
+        work.push(`lift:${account}`);
+        return Promise.resolve([]);
+      },
       setRetrospectiveAuto(auto) {
         work.push(`auto:${String(auto)}`);
         return Promise.resolve({});
@@ -5490,6 +5494,46 @@ test("a decision an employee asked for is a mark and a card whose buttons answer
   });
   app.office.openCall("decision:e1:d2");
   assert.match(app.line(), /note も止めますか？/u);
+});
+
+test("an account waiting for the owner's own check is a red mark and a card whose button lifts it (ADR 0154)", async () => {
+  const app = room();
+  const held = {
+    account: "x/example",
+    reason: "Xの人間確認の画面が出た",
+    since: "2026-12-07T14:31:40.000Z",
+    employeeId: "e1",
+    name: "ソラ",
+  };
+  app.show({ ...company([employee()]), accountHolds: [held] });
+  const mark = app
+    .find("office__alerts")
+    .children.find((one) => one.textContent === "確認待ちのアカウント 1") as
+    (Element & { click(): void; className: string }) | undefined;
+  assert.ok(mark, "the room shows the held account");
+  assert.match(mark.className, /office__alert--urgent/u);
+  mark.click();
+  assert.match(app.line(), /x\/example を止めています/u);
+  assert.match(
+    app.line(),
+    /ソラの仕事で「Xの人間確認の画面が出た」が出ました/u,
+  );
+  assert.match(app.line(), /スマホのXアプリでこのアカウントにログインすると/u);
+  app.choose(LINES.hold.lift);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(app.work, ["lift:x/example"]);
+  assert.match(app.line(), /x\/example の止めを外しました/u);
+  assert.match(app.line(), /自動では始まりません/u);
+  assert.equal(
+    app
+      .find("office__alerts")
+      .children.some((one) => one.textContent === "確認待ちのアカウント 1"),
+    false,
+  );
+  // Opened from a notification, it is the same card.
+  app.show({ ...company([employee()]), accountHolds: [held] });
+  app.office.openCall("hold:openceo:x/example");
+  assert.match(app.line(), /x\/example を止めています/u);
 });
 
 test("the owner makes somebody an autonomous employee, sets how they are woken, and sets them back (ADR 0153)", async () => {

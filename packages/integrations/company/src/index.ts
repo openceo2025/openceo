@@ -102,6 +102,7 @@ export type {
   AutonomyChange,
   AutonomyView,
   DecisionView,
+  AccountHoldView,
   DigestView,
   ScheduleView,
   ServiceError,

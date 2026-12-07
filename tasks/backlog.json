@@ -10510,6 +10510,65 @@
         "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
         "2026-11-06 the lost schedule update showed only when Mitsuki's and Shin's work were merged together"
       ]
+    },
+    {
+      "id": "CO-141",
+      "status": "done",
+      "priority": 363,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-141"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0154-accounts-waiting-for-the-owners-check.md"
+      ],
+      "title": "Accounts waiting for the owner's own check are held until the owner lifts them",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "An account that showed a check only the owner can pass (X's human check, a login, a CAPTCHA) is held for the whole company: a tool's hold line or an employee's hold_account sets it, OpenCEO refuses posts to it and starts no posting run for it, every run is told first, and the owner is called and lifts it with one button.",
+      "scope": [
+        "The account-holds record and its owner view",
+        "Holding from a hold line in a run's command output, and the hold_account tool",
+        "Refusing publisher_publish to a held account before anything is sent, without blocking the request",
+        "No posting run for a request whose open destinations are all held",
+        "The held-account line first in every run, and the brief's rule",
+        "The red mark, the card with its lift button, and the owner's calls without the account name off this PC"
+      ],
+      "non_goals": [
+        "No R10 element reads holds by itself (left to a later change of R10's runner)",
+        "Nothing is pressed or bypassed on a check page",
+        "Lifting does not restart held work"
+      ],
+      "invariants": ["INV-010", "INV-017"],
+      "acceptance_criteria": [
+        "A hold line alone on its line in a command's output holds the account once and tells the owner once; quoted or broken lines hold nothing",
+        "A post to a held account is refused before Publisher is asked to publish, and the request is not blocked; another account in the same request still posts",
+        "A request whose open destinations are all held wakes nobody; once lifted it does",
+        "Every run started while a hold stands begins with the held-account line",
+        "Only the owner lifts a hold; the employee who found it is told",
+        "The office shows a red mark and a card whose button lifts it; the phone call names no account"
+      ],
+      "evidence": [
+        "2026-12-07 an employee ran one command that opened sixteen analytics pages of an X account already sent to X's human check, three minutes after a colleague reported the check; the owner killed the company. 2026-12-08 the owner asked that the same problem cannot happen again."
+      ]
     }
   ]
 }
