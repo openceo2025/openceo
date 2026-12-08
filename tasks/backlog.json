@@ -10569,6 +10569,58 @@
       "evidence": [
         "2026-12-07 an employee ran one command that opened sixteen analytics pages of an X account already sent to X's human check, three minutes after a colleague reported the check; the owner killed the company. 2026-12-08 the owner asked that the same problem cannot happen again."
       ]
+    },
+    {
+      "id": "CO-142",
+      "status": "done",
+      "priority": 364,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-142"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0154-accounts-waiting-for-the-owners-check.md"
+      ],
+      "title": "A hold R10 reports from a send is recorded by OpenCEO",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "When a publish stops because the X page showed the owner's check, the account is held from what Publisher returns: Publisher forwards only R10's OPENCEO_ACCOUNT_HOLD line in the publish result, and OpenCEO records the hold before the employee hears the outcome, so the next post to that account is refused.",
+      "scope": [
+        "Publisher returns the account's hold lines from R10's publish error, and nothing else of the error",
+        "OpenCEO records a hold from hold_marks in a publish result, and the publish answer itself is unchanged",
+        "Offline tests for both sides: only the hold line is forwarded; the next publish to the held account is refused before anything is sent"
+      ],
+      "non_goals": [
+        "No live X, Chrome, R10 run, Publisher run, post or publish",
+        "No other R10 error text, account refs, handles or profiles leave Publisher",
+        "Lifting the hold, and publishing again, stay the owner's"
+      ],
+      "invariants": ["INV-010", "INV-017"],
+      "acceptance_criteria": [
+        "A publish result whose R10 error carries a hold line returns hold_marks with that line alone; an error without one returns no hold_marks",
+        "OpenCEO saves the hold from hold_marks and the same publisher_publish to that account is refused before Publisher is asked to publish",
+        "The publish result the employee gets is otherwise unchanged"
+      ],
+      "evidence": [
+        "2026-12-09 the owner asked for the remaining P61 work offline: OpenCEO reads OPENCEO_ACCOUNT_HOLD from Publisher's publish result and records the account hold, with no live check."
+      ]
     }
   ]
 }

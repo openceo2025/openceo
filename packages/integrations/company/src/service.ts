@@ -254,6 +254,7 @@ import {
   withoutHold,
   accountName,
   type AccountHold,
+  type HoldMark,
 } from "./account-holds.ts";
 import {
   DEFAULT_AUTONOMY,
@@ -1601,6 +1602,19 @@ export class CompanyService {
         turnId: turn.id,
       });
     }
+  }
+
+  /**
+   * The hold lines a Publisher publish result carries (ADR 0154): Publisher
+   * forwards only the `OPENCEO_ACCOUNT_HOLD` lines of R10's failure, so a
+   * check met while sending records the account here as well.
+   */
+  private holdMarksInPublisherResult(result: unknown): HoldMark[] {
+    const lines = (result as { hold_marks?: unknown } | null)?.hold_marks;
+    if (!Array.isArray(lines)) return [];
+    return holdMarks(
+      lines.filter((one): one is string => typeof one === "string").join("\n"),
+    );
   }
 
   /** An employee saw a check only the owner can pass (`hold_account`). */
@@ -8395,6 +8409,26 @@ export class CompanyService {
           result,
           String(args["destination"]),
         );
+      // A check met while sending is a hold even though the send stopped
+      // (ADR 0154): Publisher returns only the hold lines of R10's failure,
+      // and OpenCEO records them before the employee hears the outcome.
+      // A failed write is diagnosed, never turned into a failed publish:
+      // the send already happened, and its result is still the answer.
+      if (action === "publish")
+        for (const mark of this.holdMarksInPublisherResult(result)) {
+          try {
+            await this.holdAccount({
+              account: mark.account,
+              reason: mark.reason,
+              since: this.now().toISOString(),
+              by: profile.id,
+              evidence: "Publisher の publish 結果",
+              turnId: turn.id,
+            });
+          } catch (error) {
+            await this.store.diagnose(error).catch(() => undefined);
+          }
+        }
       // A post that went out is the first record of its own experience
       // (ADR 0131). Never in the way of the post: a failure to record it is
       // only diagnosed, and posting itself goes on.

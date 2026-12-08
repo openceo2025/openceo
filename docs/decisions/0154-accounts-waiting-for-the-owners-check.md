@@ -2,8 +2,9 @@
 
 - Status: Accepted
 - Date: 2026-12-08
-- Tasks: CO-141
+- Tasks: CO-141、CO-142
 - 実装の状態（2026-12-08）: 実装済みです。
+- 実装の状態（2026-12-09）: Publisher の publish 結果からの自動登録も実装済みです（CO-142）。
 - Relates to: [0096](0096-turns-on-foundations-and-quieter-windows.md)、[0100](0100-conversation-publisher-authority.md)、[0102](0102-calling-the-owner-when-work-stops.md)、[0130](0130-one-posting-level-per-employee.md)、[0153](0153-a-company-that-keeps-moving.md)
 
 ## Context
@@ -27,6 +28,7 @@
 ### 2. だれが止めるか
 
 - **道具の1行（自動）。** 人の確認が要る画面に当たった道具は、行の頭から `OPENCEO_ACCOUNT_HOLD` と空白1つ、続けて `account` と `reason`（と `evidence`）を持つ JSON を、その行だけに出します。OpenCEO は社員のコマンドの出力（`command_completed` の `output`、Claude Code の Bash の結果）を読み、その行があれば、社員が次に何をするかに関係なく、その場で止めます。ソースや引用の中の文字列（行の頭が違う、JSON が壊れている、アカウントの形でない）は止めません。止める側に倒れる誤りは、オーナーが外せば済みます。
+- **R10 の停止行（自動、2026-12-09 追加）。** R10 は投稿の途中で人の確認に当たると、止めたことをその1行として失敗の `error.message` に残します。Publisher は `publisher_publish` の結果で、そのメッセージから `OPENCEO_ACCOUNT_HOLD` で始まる行だけを `hold_marks` として返します。R10 のほかのエラー文・アカウント参照・ハンドル・プロフィールは返しません。OpenCEO は結果に `hold_marks` があれば、コマンド出力の1行と同じように `account-holds.json` へ記録します（記録元は「Publisher の publish 結果」）。投稿はすでに止まっているので、記録がその投稿を変えることはなく、次の投稿から同じ関所で断ります。
 - **社員の道具 `hold_account`（手動）。** 道具を使わずに画面で見た社員は、`hold_account` でアカウントと何が出たかを渡します。全員の指示書に、確認画面は押さず回避もせず、これで止めると書きます。
 
 ### 3. 止めている間にすること

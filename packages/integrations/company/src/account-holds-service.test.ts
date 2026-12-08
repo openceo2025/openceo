@@ -71,6 +71,12 @@ class PrintingBridge implements BridgePort {
 class Desk implements PublisherPort {
   readonly calls: string[] = [];
   requests: PublisherRequest[] = [];
+  /** What publish answers; Publisher sends only R10's hold lines back. */
+  publishResult: unknown = {
+    status: "succeeded",
+    published_count: 1,
+    url: "https://x.com/example/status/123456789",
+  };
   async call(
     action: string,
     _actor: PublisherActor,
@@ -79,12 +85,7 @@ class Desk implements PublisherPort {
     this.calls.push(
       action === "publish" ? `publish:${String(args["destination"])}` : action,
     );
-    if (action === "publish")
-      return {
-        status: "succeeded",
-        published_count: 1,
-        url: "https://x.com/example/status/123456789",
-      };
+    if (action === "publish") return this.publishResult;
     if (action === "review") {
       const id = String(args["request_id"] ?? "post-01");
       const target = (platform: string) => {
@@ -367,6 +368,83 @@ test("an employee holds what they saw; posting to it is refused before anything 
     assert.deepEqual(
       f.desk.calls.filter((one) => one.startsWith("publish")),
       ["publish:note", "publish:x"],
+    );
+    release();
+    await talk.done;
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a hold line in the publish result holds the account before the employee hears it (ADR 0154)", async () => {
+  const f = await fixture();
+  f.bridge.printed = [];
+  try {
+    await f.service.setPermission(
+      { employeeId: f.profile.id, permission: "posting", value: "free" },
+      "PC",
+    );
+    const project = await f.store.addProject({
+      name: "r10",
+      folder: f.store.roomOf(f.profile.id),
+      atlasCard: "R10",
+    });
+    await f.store.setProjectShared(project.id, true);
+    await f.store.setProjectOneAtATime(project.id, true);
+    // A run that is still going, as when an employee calls a tool.
+    let release = (): void => undefined;
+    const holding = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const follow = f.bridge.follow.bind(f.bridge);
+    f.bridge.follow = async (runId, onEvent) => {
+      await holding;
+      await follow(runId, onEvent);
+    };
+    const talk = await f.service.talk(f.profile.id, { text: "投稿して" });
+    for (let i = 0; i < 200 && f.bridge.started.length === 0; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+
+    assert.equal(
+      (await f.service.reserveFoundation(f.token, { project: "r10" })).granted,
+      true,
+    );
+    // What R10's failure says when the X page showed the owner's check.
+    const hold = `${HOLD_MARK} {"account":"x-example","reason":"Xの人間確認の画面（x.com/account/access）が出た","evidence":"R10 の X 手順"}`;
+    f.desk.publishResult = {
+      status: "failed",
+      published_count: 0,
+      url: null,
+      hold_marks: [hold],
+    };
+    const first = (await f.service.useTool(f.token, {
+      tool: "publisher_publish",
+      args: { request_id: "post-01", destination: "x" },
+    })) as { hold_marks?: unknown; status?: unknown };
+    // The result the employee gets is unchanged, hold line and all.
+    assert.deepEqual(first.hold_marks, [hold]);
+    assert.equal(first.status, "failed");
+    const holds = (await f.service.view()).accountHolds ?? [];
+    assert.deepEqual(
+      holds.map(({ account, reason }) => ({ account, reason })),
+      [
+        {
+          account: "x/example",
+          reason: "Xの人間確認の画面（x.com/account/access）が出た",
+        },
+      ],
+    );
+    // The next post to the account is refused before anything is sent.
+    await assert.rejects(
+      f.service.useTool(f.token, {
+        tool: "publisher_publish",
+        args: { request_id: "post-01", destination: "x" },
+      }),
+      /x\/example は止めてあります（Xの人間確認の画面/u,
+    );
+    assert.deepEqual(
+      f.desk.calls.filter((one) => one.startsWith("publish")),
+      ["publish:x"],
     );
     release();
     await talk.done;
