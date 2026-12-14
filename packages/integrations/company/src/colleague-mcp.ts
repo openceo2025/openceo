@@ -281,11 +281,15 @@ const TOOLS = [
   {
     name: "set_my_effort",
     description:
-      "Change how hard you think on your next runs: low for quick replies, high or xhigh for hard work. Your model stays the one you were hired with.",
+      "Change how hard you think on your next runs: low for quick replies, high, xhigh or max for hard work. Some Codex models also take ultra or persistent. Only the levels your model offers are accepted; the refusal lists them. Your model stays the one you were hired with.",
     inputSchema: {
       type: "object",
       properties: {
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh"] },
+        effort: {
+          type: "string",
+          description:
+            "low, medium, high, xhigh, max; ultra or persistent where your Codex model has them.",
+        },
       },
       required: ["effort"],
     },

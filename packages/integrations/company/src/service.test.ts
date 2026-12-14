@@ -5082,16 +5082,89 @@ test("an employee changes their own effort; the model they ran on is shown", asy
       }),
       { effort: "high" },
     );
-    await assert.rejects(
-      service.useTool(token, {
+    // max is one of the levels; one the model does not list is refused,
+    // naming the ones it does (ADR 0162).
+    assert.deepEqual(
+      await service.useTool(token, {
         tool: "set_my_effort",
         args: { effort: "max" },
       }),
-      /low、medium、high、xhigh/u,
+      { effort: "max" },
     );
+    await assert.rejects(
+      service.useTool(token, {
+        tool: "set_my_effort",
+        args: { effort: "ultra" },
+      }),
+      /low、medium、high、xhigh、max のどれか/u,
+    );
+    await service.useTool(token, {
+      tool: "set_my_effort",
+      args: { effort: "high" },
+    });
     const view = (await service.view()).employees[0];
     assert.equal(view?.effort, "high");
     assert.equal(view?.modelInUse, "claude-sonnet-4-6");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Codex employee and the hiring take the levels their model lists, ultra included (ADR 0162)", async () => {
+  const bridge = new ModelBridge();
+  bridge.events = [{ kind: "message_completed", text: "はい。" }];
+  bridge.final = { status: "completed", text: "はい。" };
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const store = new CompanyStore(dir);
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    colleagueServer: {
+      command: "node",
+      args: ["colleague-mcp.js"],
+      origin: "http://127.0.0.1:3000",
+    },
+  });
+  try {
+    const aoi = await service.hire({
+      name: "アオイ",
+      look: "look-d",
+      agency: "openai-plan",
+      tool: "codex",
+      model: "gpt-6.2-sol",
+      effort: "ultra",
+    });
+    assert.equal(aoi.effort, "ultra");
+    await assert.rejects(
+      service.hire({
+        name: "ユイ",
+        look: "look-e",
+        agency: "openai-plan",
+        tool: "codex",
+        model: "gpt-6.2-sol",
+        effort: "persistent",
+      }),
+      /low・medium・high・xhigh・max・ultra のどれか/u,
+    );
+    const { done } = await service.talk(aoi.id, { text: "やあ" });
+    await done;
+    const token = tokenOf(bridge.started[0]);
+    assert.deepEqual(
+      await service.useTool(token, {
+        tool: "set_my_effort",
+        args: { effort: "max" },
+      }),
+      { effort: "max" },
+    );
+    await assert.rejects(
+      service.useTool(token, {
+        tool: "set_my_effort",
+        args: { effort: "persistent" },
+      }),
+      /low、medium、high、xhigh、max、ultra のどれか/u,
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

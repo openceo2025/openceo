@@ -2271,6 +2271,18 @@ export class CompanyService {
       );
     }
     if (request.model) await this.requireModel(request.agency, request.model);
+    if (request.effort) {
+      // Any level the chosen model lists, as the hiring screen offers them.
+      const allowed = await this.effortsOfModel(
+        request.agency,
+        request.model ?? "",
+      );
+      if (!allowed.includes(request.effort)) {
+        throw new ServiceRefusal(
+          `考える深さは ${allowed.join("・")} のどれかです。`,
+        );
+      }
+    }
     const profile = await this.store.hire({
       name: request.name,
       look: request.look,
@@ -6809,9 +6821,12 @@ export class CompanyService {
     const caller = await this.requireEmployee(await this.requireCaller(token));
     const effort =
       typeof args["effort"] === "string" ? args["effort"].trim() : "";
-    if (!["low", "medium", "high", "xhigh"].includes(effort)) {
+    // The levels their own model takes, as the owner's screen offers them:
+    // max, and ultra or persistent where a Codex model has them (ADR 0162).
+    const allowed = await this.effortsFor(caller);
+    if (!allowed.includes(effort)) {
       throw new ServiceRefusal(
-        "effort は low、medium、high、xhigh のどれかです。",
+        `effort は、あなたのモデルが選べる ${allowed.join("、")} のどれかです。`,
       );
     }
     await this.store.updateProfile(caller.id, { effort });
@@ -7157,12 +7172,18 @@ export class CompanyService {
 
   /** The efforts somebody's model takes, as the tool listed them. */
   async effortsFor(profile: HiredEmployee): Promise<string[]> {
-    const fallback = ["low", "medium", "high", "xhigh", "max"];
-    const choices = await this.modelChoices({ agency: profile.agency }).catch(
-      () => null,
-    );
     const model =
       profile.model || (await this.store.modelsInUse())[profile.id] || "";
+    return await this.effortsOfModel(profile.agency, model);
+  }
+
+  /** The efforts a model of an agency takes; the common five when unlisted. */
+  private async effortsOfModel(
+    agency: AgencyKind,
+    model: string,
+  ): Promise<string[]> {
+    const fallback = ["low", "medium", "high", "xhigh", "max"];
+    const choices = await this.modelChoices({ agency }).catch(() => null);
     const found = choices?.options.find(
       (one) => one.model && one.model === model,
     );
@@ -10240,9 +10261,10 @@ function parseHire(body: unknown): HireRequest {
   if (model.length > 120 || !/^[A-Za-z0-9.:_@/\-[\]]*$/u.test(model)) {
     throw new ServiceRefusal("モデル名に使えない文字があります。");
   }
-  if (!["", "low", "medium", "high", "xhigh", "max"].includes(effort)) {
+  // Its level is checked against the chosen model's list in hire().
+  if (!/^[a-z]{0,20}$/u.test(effort)) {
     throw new ServiceRefusal(
-      "力の入れ方は low・medium・high・xhigh・max のどれかです。",
+      "力の入れ方は low・medium・high・xhigh・max など、モデルが選べる段階です。",
     );
   }
   const access =

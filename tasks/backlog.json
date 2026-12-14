@@ -11038,6 +11038,57 @@
       "evidence": [
         "2026-12-14 the owner asked (weekly check item 3-3 with 1-6). On 2026-12-08 13:14 UTC Kai (anthropic-plan, claude-fable-5-2) had a work turn stopped by the limit and four queued colleague turns failed within 22 seconds (company turns)."
       ]
+    },
+    {
+      "id": "CO-150",
+      "status": "done",
+      "priority": 389,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-150"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0162-effort-levels-the-model-lists.md"],
+      "title": "Let set_my_effort and hiring take every effort level the model lists",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "An employee's set_my_effort accepts any level their model lists (max, and ultra or persistent on Codex models that have them), as the owner's screen already did; hiring checks the chosen level against the chosen model's list; the brief names the levels. The actual effort of a Codex employee without one is recorded: xhigh from the owner's Codex config.",
+      "scope": [
+        "setMyEffort validates with effortsFor",
+        "hire validates the effort against the model's list (effortsOfModel)",
+        "set_my_effort tool schema and brief text",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No Claude ultracode",
+        "No effort set for employees who have none",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "set_my_effort accepts max and refuses a level the model does not list, naming the ones it does",
+        "A Codex employee and the hiring accept ultra where the model lists it and refuse persistent where it does not",
+        "The brief names max and ultra or persistent"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked (weekly check item 3-4). The running office listed GPT-6.3-Astra with ultra and persistent and GPT-6.2-Sol with ultra; the one Codex employee without an effort ran at xhigh (bridge run 7eb71529 session record), from ~/.codex/config.toml model_reasoning_effort."
+      ]
     }
   ]
 }
