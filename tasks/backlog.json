@@ -10867,6 +10867,65 @@
       "evidence": [
         "2026-12-14 the owner asked (weekly check item 2C) to build the catalogue's model column from the bridge's list. The running office's pickers listed claude-fable-5-2 on anthropic-plan before the restart; prices checked at https://platform.claude.com/docs/en/about-claude/pricing on 2026-12-14."
       ]
+    },
+    {
+      "id": "CO-147",
+      "status": "done",
+      "priority": 389,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-147"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0078-the-owners-list.md",
+        "docs/decisions/0142-approvals-wait-for-the-owner-in-openceo.md",
+        "docs/decisions/0147-owner-auto-approve-switch.md",
+        "docs/decisions/0159-auto-mode-that-cannot-check-asks-the-owner.md"
+      ],
+      "title": "Bring an action Claude's auto mode cannot check to the owner's approval card",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "In standard work (permission mode auto) OpenCEO asks Claude Code, through the bridge's initialize request, to send an action auto mode cannot check to can_use_tool instead of ending the run with is_error; such a request waits on the owner's approval card marked as unchecked. A run auto mode still refused names that cause in the owner's words instead of showing Claude's last words as the error.",
+      "scope": [
+        "askWhenAutoModeCannotCheck in claudeSettings only when CLAUDE_MODE is auto",
+        "The approval card's reason starts with the unchecked note when the bridge marks autoModeUnchecked",
+        "failureReason recognises the bridge's auto mode unchecked failure",
+        "Mind Atlas bridge (separate repository): initialize with askWhenAutoModeCannotCheck, autoModeUnchecked on approval_requested, a named failure and warning from permission_denials",
+        "Offline tests on both sides"
+      ],
+      "non_goals": [
+        "No CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR",
+        "No change to what each access level means",
+        "No automatic retry of a refused run",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-007", "INV-011", "INV-012"],
+      "acceptance_criteria": [
+        "Only standard work sends askWhenAutoModeCannotCheck; careful and trusted work and conversations do not",
+        "An approval marked autoModeUnchecked waits for the owner and its reason starts with the unchecked note",
+        "A failure from the bridge's auto mode unchecked text is shown as such in Japanese, not as Claude's reply",
+        "The bridge sends initialize before the prompt only in auto mode with the setting, and npm run verify:agent-runtime passes"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked (weekly check item 3-1). Claude Code CHANGELOG 2.1.337 and 2.1.339, Agent SDK CHANGELOG 0.3.337 and 0.3.339 and sdk.d.ts 0.3.346 read on 2026-12-14; the local Claude Code 2.1.341 answered initialize with askWhenAutoModeCannotCheck with success."
+      ]
     }
   ]
 }

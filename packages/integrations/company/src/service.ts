@@ -510,6 +510,14 @@ const REST_RECHECK_MS = 15 * 60_000;
 /** How many such looks before they are woken to try anyway (about 2 hours). */
 const REST_CHECKS = 8;
 
+/**
+ * What the bridge says when Claude Code's auto mode refused actions it could
+ * not check (Claude Code 2.1.337: `is_error` with `permission_denials`
+ * marked `auto_mode_unchecked`). ADR 0159.
+ */
+const AUTO_MODE_UNCHECKED =
+  /auto mode could not check (\d+) action\(s\) and refused them \(([^;)]*)/iu;
+
 /** What a tool says when the plan's limit stops it (ADR 0076, ADR 0110). */
 const OUT_OF_PLAN =
   /usage limit|rate.?limit|hit your (?:[a-z-]+ )?limit|limit reached|上限/iu;
@@ -4026,6 +4034,12 @@ export class CompanyService {
             authMode:
               profile.agency === "anthropic-plan" ? "subscription" : "api",
             permissionMode: CLAUDE_MODE[access],
+            // Auto mode that cannot check an action asks the owner through
+            // the approval card instead of ending the run (ADR 0159). Every
+            // request of a run is held or answered by OpenCEO's own rules.
+            ...(CLAUDE_MODE[access] === "auto"
+              ? { askWhenAutoModeCannotCheck: "true" }
+              : {}),
             ...(profile.model ? { model: profile.model } : {}),
             ...(profile.effort ? { reasoningEffort: profile.effort } : {}),
             ...(agency.vendor === "deepseek"
@@ -10078,6 +10092,11 @@ function failureReason(error: string, status: string): string {
   if (old) {
     // What to do, in the owner's words (ADR 0081).
     return `この PC の Claude Code が古いため、このモデルでは働けません（いま ${old[1] ?? "?"}、${old[2] ?? "?"} 以上が必要）。start-company.bat で起動し直すと、Claude Code は自動で最新になります（winget で入れたもの）。そのほかの入れ方なら「claude update」を実行してください。すぐに話したいときは、社員管理の「モデル」で別のモデルを選んでください。`;
+  }
+  const unchecked = AUTO_MODE_UNCHECKED.exec(error);
+  if (unchecked) {
+    // Not Claude's words: auto mode's safety check gave no answer (ADR 0159).
+    return `Claude Code の auto モードの安全チェックが答えを出せず、${unchecked[1] ?? "?"}件の操作（${unchecked[2] ?? "?"}）が止められました。危ないと判断されたのではありません。少し待ってもう一度頼むか、この社員の権限を「慎重」にすると、操作ごとに承認カードで聞きます。`;
   }
   if (OUT_OF_PLAN.test(error)) {
     return "利用枠の上限に達したようです。少し待ってから話しかけてください。";

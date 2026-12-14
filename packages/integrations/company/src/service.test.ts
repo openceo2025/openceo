@@ -37,6 +37,7 @@ import { attentionCalls } from "./attention.ts";
 import { scheduleResultFrom } from "./answer-inbox.ts";
 import { LAST_REPLY_REMINDER } from "./brief.ts";
 import { MAX_EMPLOYEE_REQUEST } from "./limits.ts";
+import { AUTO_MODE_UNCHECKED_NOTE } from "./work.ts";
 
 /**
  * A bridge that plays back a scripted run and records what it was asked.
@@ -966,6 +967,30 @@ test("a conversation that failed for a revoked login leaves them fallen until wo
   }
 });
 
+test("a run auto mode refused unchecked says so instead of showing Claude's last words (ADR 0159)", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = {
+    status: "failed",
+    text: "テストを走らせられませんでした。",
+    error:
+      "Claude Code's auto mode could not check 2 action(s) and refused them (Bash, Write; no_verdict).",
+  };
+  const { service, cleanup } = await company(bridge);
+  try {
+    const sora = await service.hire(hireSora);
+    const { turn, done } = await service.talk(sora.id, { text: "テストして" });
+    await done;
+    const failed = await service.turn(turn.id);
+    assert.match(failed.error, /auto モードの安全チェックが答えを出せず/u);
+    assert.match(failed.error, /2件の操作（Bash, Write）/u);
+    assert.match(failed.error, /危ないと判断されたのではありません/u);
+    assert.match(failed.error, /「慎重」/u);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("only a Claude plan employee can be woken", async () => {
   const { service, cleanup } = await company(new SigningBridge());
   try {
@@ -1358,6 +1383,84 @@ async function workCompany(now: () => Date = () => new Date()) {
     },
   };
 }
+
+test("in standard work, an action auto mode cannot check waits for the owner, marked as unchecked (ADR 0159)", async () => {
+  const { bridge, service, store, folder, cleanup } = await workCompany();
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "veg",
+      folder,
+      atlasCard: "veg",
+    });
+    bridge.approval = {
+      ...bridge.approval,
+      command: "rm -rf build",
+      reason: "Auto mode could not check this action.",
+      autoModeUnchecked: true,
+    };
+    const working = await service.work(sora.id, {
+      projectId: project.id,
+      text: "ビルドを片付けて",
+    });
+    const settings = bridge.started[0]?.claudeSettings ?? {};
+    assert.equal(settings["permissionMode"], "auto");
+    assert.equal(settings["askWhenAutoModeCannotCheck"], "true");
+    let pending = null;
+    for (let tries = 0; tries < 50 && !pending; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      pending = (await service.view()).employees[0]?.approval ?? null;
+    }
+    assert.ok(pending, "the unchecked action waits for the owner");
+    assert.deepEqual(bridge.decisions, []);
+    assert.ok(pending.reason.startsWith(AUTO_MODE_UNCHECKED_NOTE));
+    await service.decide({
+      requestId: pending.requestId,
+      fingerprint: pending.fingerprint,
+      decision: "allow",
+    });
+    await working.done;
+    assert.deepEqual(bridge.decisions, ["req-1:allow"]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("careful and trusted work and every conversation do not ask Claude to bring unchecked actions (ADR 0159)", async () => {
+  const { bridge, service, store, folder, cleanup } = await workCompany();
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "veg",
+      folder,
+      atlasCard: "veg",
+    });
+    bridge.approval = { ...bridge.approval, command: "Get-Content notes.md" };
+    const talk = await service.talk(sora.id, { text: "読んで" });
+    await talk.done;
+    for (const access of ["careful", "trusted"] as const) {
+      await store.setAccess(sora.id, access);
+      const working = await service.work(sora.id, {
+        projectId: project.id,
+        text: "読んで",
+      });
+      await working.done;
+    }
+    assert.equal(bridge.started.length, 3);
+    for (const request of bridge.started) {
+      assert.equal(
+        request.claudeSettings["askWhenAutoModeCannotCheck"],
+        undefined,
+      );
+    }
+    assert.deepEqual(
+      bridge.started.map((one) => one.claudeSettings["permissionMode"]),
+      ["default", "default", "bypassPermissions"],
+    );
+  } finally {
+    await cleanup();
+  }
+});
 
 /** A conversation held open until released; the work after it asks as usual. */
 class ConversationThenWorkBridge extends GatedBridge {

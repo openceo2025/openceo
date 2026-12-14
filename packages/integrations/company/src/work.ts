@@ -135,9 +135,18 @@ export function approvalContent(event: Record<string, unknown>): {
     command: text(event["command"], 4000),
     cwd: text(event["cwd"], 1000),
     changes,
-    reason: text(event["reason"], 2000),
+    // Auto mode's safety check did not run for it (ADR 0159): the owner is
+    // the only check, and 許可する covers this one call.
+    reason:
+      event["autoModeUnchecked"] === true
+        ? `${AUTO_MODE_UNCHECKED_NOTE}${text(event["reason"], 1900)}`
+        : text(event["reason"], 2000),
   };
 }
+
+/** What an approval says first when auto mode could not check it. */
+export const AUTO_MODE_UNCHECKED_NOTE =
+  "自動の安全チェックが動かなかった操作です（許可はこの1回だけ）。";
 
 /** sha256 of what an approval shows, so a decision is about exactly that. */
 export async function fingerprintOf(content: {
