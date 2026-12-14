@@ -343,7 +343,8 @@ export type RecordName =
   | "digests"
   | "autonomy"
   | "routines"
-  | "account-holds";
+  | "account-holds"
+  | "toolkit";
 
 /** Telling whoever assigned work that it ended, until it is told. */
 export interface WorkNotice {

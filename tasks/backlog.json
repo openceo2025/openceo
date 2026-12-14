@@ -11089,6 +11089,63 @@
       "evidence": [
         "2026-12-14 the owner asked (weekly check item 3-4). The running office listed GPT-6.3-Astra with ultra and persistent and GPT-6.2-Sol with ultra; the one Codex employee without an effort ran at xhigh (bridge run 7eb71529 session record), from ~/.codex/config.toml model_reasoning_effort."
       ]
+    },
+    {
+      "id": "CO-151",
+      "status": "done",
+      "priority": 390,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-151"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0163-each-start-says-what-the-tools-can-newly-do.md"
+      ],
+      "title": "Each start notes what the tools can do and tells the owner what is new",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "Once per start OpenCEO reads the bridge's report of Claude Code and Codex (version, features, built-in tools, permission modes), every agency's models and efforts, and the CLIs' --help options, keeps them in toolkit.json, and tells the owner in one company message what was added since the start before. A resumed Claude session that 2.1.341 stops because another account or API key began it is begun again as a new conversation, and the owner is told.",
+      "scope": [
+        "toolkit.ts snapshot and differences",
+        "cli-options.ts --help reader (server only)",
+        "HttpBridge reads supports, tools, permission modes",
+        "checkToolkit at start, retried until the bridge answers",
+        "Other account's session falls back to a new conversation",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No change of employees' settings from what is new",
+        "No CHANGELOG fetched from the network",
+        "No --allow-account-switch",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "The first start keeps a record and says nothing",
+        "A later start tells the owner once, one line per added tool, feature, mode, option, model or effort and a changed version",
+        "What could not be read is kept from before, neither gone nor new later",
+        "A resumed run refused with Claude Code 2.1.341's other-sign-in words and nothing spent is begun again and the owner is told"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked (weekly check item 3-6). The bridge's /api/agent-capabilities listed version, supports, 70 tools and permission modes for Claude Code 2.1.341; claude --help listed 68 long options including --allow-account-switch; the 2.1.341 build carries the print-mode words for another sign-in's session."
+      ]
     }
   ]
 }

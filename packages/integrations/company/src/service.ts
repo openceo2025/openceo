@@ -160,6 +160,14 @@ import {
   type Served,
 } from "./pages.ts";
 import { grantOfTurn, ownersOwnTurn } from "./owner-turns.ts";
+import type { CliOptionsPort } from "./cli-options.ts";
+import {
+  isToolkitSnapshot,
+  keptToolkit,
+  toolkitChanges,
+  toolkitLines,
+  toolkitReading,
+} from "./toolkit.ts";
 import { requestList, type RequestsView } from "./request-list.ts";
 import {
   EVERYBODY,
@@ -402,6 +410,11 @@ export interface ServiceOptions {
   /** What changed in a work folder over a turn (ADR 0129). */
   readonly workFolder?: WorkFolderPort;
   /**
+   * The CLIs' `--help` options, for the start's check (ADR 0163). None
+   * unless given: the server gives the real reader, tests give none.
+   */
+  readonly cliOptions?: CliOptionsPort | null;
+  /**
    * How long the owner's stop waits for the run to say it ended before the
    * turn is ended without it (ADR 0114). 8 seconds by default.
    */
@@ -493,6 +506,8 @@ const NOTICE_RETRY_MINUTES = 15;
 const NOTICE_CHECK_MS = 5 * 60_000;
 /** How often schedules are looked at (ADR 0109). */
 const SCHEDULE_CHECK_MS = 60_000;
+/** How long after a start the tools are first looked at (ADR 0163). */
+const TOOLKIT_FIRST_LOOK_MS = 15_000;
 /** How long a scheduled occurrence waits for the owner's reply that finishes it (CO-144). */
 const OWNER_REPLY_WINDOW_MS = 24 * 3600_000;
 /** How many one-line progress reports are kept (ADR 0153). */
@@ -533,6 +548,15 @@ const OUT_OF_PLAN =
  */
 const REFUSED_REQUEST =
   /API Error: (?:400|422)\b.*(?:deserialize|invalid_request|unknown variant|messages\[)/iu;
+/**
+ * What Claude Code says when `claude -p` stops before continuing a session
+ * that another account or API key began (2.1.341, ADR 0163), as the 2.1.341
+ * build words it ("Nothing was sent: this session can't continue on your
+ * current sign-in.", "This session belongs to another account, …"). Only
+ * counts when the continuation failed having spent nothing.
+ */
+const OTHER_ACCOUNTS_SESSION =
+  /session can(?:'|\u2019|no)t continue on your current sign-in|session belongs to another account/iu;
 /**
  * The rest note of a plan limit the windows did not show (ADR 0161). No
  * provider figure has this id: the rest ends at its time, not by a report.
@@ -591,6 +615,9 @@ export class CompanyService {
     detail: string;
   } | null = null;
   private metrics: { at: number; value: ProviderMetric[] | null } | null = null;
+  /** Whether this start has looked at what the tools can do (ADR 0163). */
+  private toolkitChecked = false;
+  private readonly cliOptions: CliOptionsPort | null;
   /** Each employee's use over the last days, worked out at most once a minute. */
   private employeeUse: {
     at: number;
@@ -747,6 +774,7 @@ export class CompanyService {
     this.showInExplorer = options.showInExplorer ?? explorerShow;
     this.runProcesses = options.runProcesses ?? windowsRunProcesses;
     this.workFolder = options.workFolder ?? gitWorkFolder;
+    this.cliOptions = options.child ? null : (options.cliOptions ?? null);
     this.stopGraceMs = options.stopGraceMs ?? 8000;
     this.restarter = options.child ? null : (options.restarter ?? null);
     this.child = options.child === true;
@@ -785,6 +813,20 @@ export class CompanyService {
           .catch(() => undefined);
       }, SCHEDULE_CHECK_MS);
       (clock as { unref?: () => void }).unref?.();
+      // What the tools can do now, against the start before (ADR 0163):
+      // once the bridge answers, then not again until the next start.
+      const look = setTimeout(() => {
+        void this.checkToolkit().catch(() => null);
+      }, TOOLKIT_FIRST_LOOK_MS);
+      (look as { unref?: () => void }).unref?.();
+      const lookAgain = setInterval(() => {
+        if (this.toolkitChecked) {
+          clearInterval(lookAgain);
+          return;
+        }
+        void this.checkToolkit().catch(() => null);
+      }, SCHEDULE_CHECK_MS);
+      (lookAgain as { unref?: () => void }).unref?.();
       // Work states left open by somebody who has gone are closed once at
       // start (CO-121, ADR 0140); a dismissal closes them as it happens.
       const sweep = setTimeout(() => {
@@ -799,6 +841,47 @@ export class CompanyService {
         (restart as { unref?: () => void }).unref?.();
       }
     }
+  }
+
+  /**
+   * What the tools can do at this start, against the start before (ADR
+   * 0163): the bridge's report of Claude Code and Codex (version, features,
+   * built-in tools, permission modes) and every agency's models and efforts.
+   * What is new is said once to the owner in the company's conversation.
+   * Returns the lines said, or null when the bridge did not answer and it is
+   * to be tried again.
+   */
+  async checkToolkit(): Promise<string[] | null> {
+    if (this.child || this.toolkitChecked) return [];
+    const { capabilities } = await this.loadCapabilities(true);
+    if (!capabilities) return null;
+    this.toolkitChecked = true;
+    const catalogue = await this.modelCatalogue();
+    const cli = this.cliOptions
+      ? await this.cliOptions.read().catch(() => ({}))
+      : {};
+    const now = toolkitReading(
+      this.now().toISOString(),
+      capabilities,
+      catalogue.agencies,
+      cli,
+    );
+    const stored = await this.store.companyRecord("toolkit");
+    const before = isToolkitSnapshot(stored) ? stored : null;
+    const lines = toolkitLines(toolkitChanges(before, now), (agency) =>
+      isAgencyKind(agency) ? agencyOf(agency).label : agency,
+    );
+    await this.store.saveCompanyRecord("toolkit", keptToolkit(before, now));
+    if (lines.length > 0) {
+      await this.store.appendLog({
+        from: OPENCEO_SPEAKER,
+        to: OWNER_SPEAKER,
+        text: `（OpenCEO の起動時の点検: 前の起動から新しく使えるものがあります）\n${lines
+          .map((line) => `・${line}`)
+          .join("\n")}`,
+      });
+    }
+    return lines;
   }
 
   /**
@@ -4555,15 +4638,29 @@ export class CompanyService {
       usage === null || !Number(usage["totalTokens"] ?? usage["outputTokens"]);
     // Nothing said, or only the endpoint refusing the conversation it was
     // sent: the session itself is what cannot go on (ADR 0141).
+    // Or Claude Code stopping before another account's session (ADR 0163).
+    const otherAccount =
+      !outOfPlan &&
+      (OTHER_ACCOUNTS_SESSION.test(text) ||
+        OTHER_ACCOUNTS_SESSION.test(description?.error ?? ""));
     const nothingDone =
       nothingSpent &&
       (!text ||
+        otherAccount ||
         REFUSED_REQUEST.test(text) ||
         REFUSED_REQUEST.test(description?.error ?? ""));
     if (!stopped && !parked && !completed && resumedWith && nothingDone) {
       // The earlier session could not be continued (gone after a sign-in,
       // or from another machine): forget it and say the same thing anew.
       await this.store.clearSession(profile.id);
+      if (otherAccount) {
+        // Said once to the owner: the account changed under the employee.
+        await this.store.appendLog({
+          from: OPENCEO_SPEAKER,
+          to: OWNER_SPEAKER,
+          text: `（OpenCEO: ${profile.name}の前の会話は別のアカウントか API キーで始めたものだったので、Claude Code が続けるのを止めました。新しい会話で同じ言葉を伝え直します）`,
+        });
+      }
       const again = await this.bridge.startRun({
         ...resumedWith.request,
         // Told as a new conversation is: memory and all (ADR 0113).

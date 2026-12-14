@@ -67,3 +67,38 @@ test("an employee's Codex run asks the bridge to keep its thread out of the owne
   await bridge.startRun({ ...base, provider: "claude", session: null });
   assert.equal(requests.at(-1)?.["archiveCodexThread"], undefined);
 });
+
+test("the bridge's report of each tool gives its features, tools and permission modes (ADR 0163)", async (t) => {
+  t.mock.method(globalThis, "fetch", () =>
+    Promise.resolve(
+      Response.json({
+        providers: [
+          {
+            provider: "claude",
+            route: "claude-stream-json",
+            available: true,
+            runtimeVersion: "2.1.341",
+            supports: { streaming: true, browser: false, resume: true },
+            tools: ["Bash", "mcp__openceo__assign_work", 3],
+            permissionModes: [{ id: "default", label: "default" }, "auto"],
+          },
+          {
+            provider: "codex",
+            route: "codex-app-server",
+            available: false,
+            supports: ["not", "an", "object"],
+          },
+        ],
+      }),
+    ),
+  );
+  const [claude, codex] = await new HttpBridge(
+    "http://127.0.0.1:8787",
+  ).capabilities();
+  assert.deepEqual(claude?.supports, ["streaming", "resume"]);
+  assert.deepEqual(claude?.tools, ["Bash", "mcp__openceo__assign_work"]);
+  assert.deepEqual(claude?.permissionModes, ["default", "auto"]);
+  assert.equal(claude?.version, "2.1.341");
+  assert.equal(codex?.supports, undefined);
+  assert.equal(codex?.tools, undefined);
+});

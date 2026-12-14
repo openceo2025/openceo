@@ -16,6 +16,7 @@ import {
   type AttentionChannel,
 } from "./attention-channels.ts";
 import { HttpBridge, type BridgePort } from "./bridge.ts";
+import { helpCliOptions } from "./cli-options.ts";
 import { gitWorktrees } from "./handoff.ts";
 import { HttpLocalModels, localServersFromEnv } from "./local-models.ts";
 import {
@@ -141,6 +142,8 @@ export function companyService(options?: {
         }
       : {}),
     colleagueServer: recorded ? null : colleagueServer(),
+    // What Claude Code and Codex list in `--help`, read once a start (ADR 0163).
+    cliOptions: recorded || childMode() ? null : helpCliOptions,
     child: childMode(),
     // A screen an employee starts, on the owner's phone (ADR 0095). Not in
     // the child's room, whose employee makes games, not screens.

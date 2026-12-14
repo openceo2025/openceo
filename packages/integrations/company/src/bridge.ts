@@ -21,6 +21,58 @@ export interface BridgeCapability {
   readonly reason: string;
   /** The installed tool's version, as it reported it (`claude --version`). */
   readonly version?: string;
+  /** What the bridge said the tool supports, by name (ADR 0163). */
+  readonly supports?: readonly string[];
+  /** The tools the tool listed, built-in and MCP (ADR 0163). */
+  readonly tools?: readonly string[];
+  /** The permission modes it listed, by id (ADR 0163). */
+  readonly permissionModes?: readonly string[];
+}
+
+/**
+ * What a provider listed of itself, for the start's check (ADR 0163): the
+ * features it said it supports, its tools, and its permission modes. Lists
+ * that are missing or of another shape are left out.
+ */
+function capabilityLists(one: Record<string, unknown>): {
+  supports?: string[];
+  tools?: string[];
+  permissionModes?: string[];
+} {
+  const out: {
+    supports?: string[];
+    tools?: string[];
+    permissionModes?: string[];
+  } = {};
+  const supports = one["supports"];
+  if (
+    typeof supports === "object" &&
+    supports !== null &&
+    !Array.isArray(supports)
+  ) {
+    out.supports = Object.entries(supports)
+      .filter(([, on]) => on === true)
+      .map(([name]) => name);
+  }
+  const tools = one["tools"];
+  if (Array.isArray(tools)) {
+    out.tools = tools.filter(
+      (name): name is string => typeof name === "string",
+    );
+  }
+  const modes = one["permissionModes"];
+  if (Array.isArray(modes)) {
+    out.permissionModes = modes
+      .map((mode) =>
+        typeof mode === "string"
+          ? mode
+          : typeof mode === "object" && mode !== null
+            ? String((mode as Record<string, unknown>)["id"] ?? "")
+            : "",
+      )
+      .filter((id) => id !== "");
+  }
+  return out;
 }
 
 export interface RunSession {
@@ -509,6 +561,7 @@ export class HttpBridge implements BridgePort {
         ...(typeof one["runtimeVersion"] === "string" && one["runtimeVersion"]
           ? { version: one["runtimeVersion"] }
           : {}),
+        ...capabilityLists(one),
       };
     });
   }

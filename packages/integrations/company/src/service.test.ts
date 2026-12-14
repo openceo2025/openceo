@@ -10370,3 +10370,133 @@ test("a run is offered the tools and brief its role uses (CO-139)", async () => 
     await cleanup();
   }
 });
+
+// ------------------------------------- what the tools can do (ADR 0163)
+
+/** A bridge whose report of the tools and models the test changes. */
+class ToolkitBridge extends ScriptedBridge {
+  extraModel = false;
+  private readonly listing = new ModelBridge();
+  async modelOptions() {
+    const listed = await this.listing.modelOptions();
+    const plan: {
+      model: string;
+      label: string;
+      vendor: string;
+      efforts: string[];
+    }[] = listed.claudePlan.map((one) => ({
+      ...one,
+      efforts: [...one.efforts],
+    }));
+    if (this.extraModel) {
+      plan.push({
+        model: "claude-fable-5-2",
+        label: "Claude Fable 5.2",
+        vendor: "anthropic",
+        efforts: ["low", "high"],
+      });
+    }
+    return { ...listed, claudePlan: plan };
+  }
+}
+
+test("each start says once what the tools can do that they could not before (ADR 0163)", async () => {
+  const bridge = new ToolkitBridge();
+  bridge.capabilityList = [
+    {
+      provider: "claude",
+      route: "claude-stream-json",
+      available: true,
+      reason: "",
+      version: "2.1.340",
+      supports: ["streaming"],
+      tools: ["Bash", "mcp__openceo__assign_work"],
+      permissionModes: ["default"],
+    },
+  ];
+  const { dir, store, service, cleanup } = await company(bridge);
+  try {
+    let help: Record<string, string[]> = { claude: ["--print"] };
+    // The bridge is down at first: nothing is kept, and it is tried again.
+    bridge.unreachable = true;
+    assert.equal(await service.checkToolkit(), null);
+    assert.equal(await store.companyRecord("toolkit"), null);
+    bridge.unreachable = false;
+    // The first start only writes down what there is.
+    const first = new CompanyService({
+      store,
+      bridge,
+      constitution: "",
+      settleMs: 1,
+      cliOptions: { read: async () => help },
+    });
+    assert.deepEqual(await first.checkToolkit(), []);
+    // Once a start.
+    assert.deepEqual(await first.checkToolkit(), []);
+    assert.equal(
+      (await store.companyLog()).filter((one) => one.from === "openceo").length,
+      0,
+    );
+    // Claude Code was updated, and a model came to the plan.
+    bridge.capabilityList = [
+      {
+        ...bridge.capabilityList[0]!,
+        version: "2.1.341",
+        tools: ["Bash", "Monitor", "mcp__openceo__assign_work"],
+      },
+    ];
+    bridge.extraModel = true;
+    help = { claude: ["--print", "--allow-account-switch"] };
+    const next = new CompanyService({
+      store: new CompanyStore(dir),
+      bridge,
+      constitution: "",
+      settleMs: 1,
+      cliOptions: { read: async () => help },
+    });
+    const lines = (await next.checkToolkit()) ?? [];
+    assert.deepEqual(lines, [
+      "Claude Code が 2.1.340 から 2.1.341 になりました",
+      "Claude Code の新しい道具: Monitor",
+      "Claude Code の新しいオプション: --allow-account-switch",
+      "Anthropic（月額プラン）の新しいモデル: claude-fable-5-2（本気度 high・low）",
+    ]);
+    const said = (await store.companyLog()).filter(
+      (one) => one.from === "openceo",
+    );
+    assert.equal(said.length, 1);
+    assert.equal(said[0]?.to, "owner");
+    assert.match(said[0]?.text ?? "", /起動時の点検/u);
+    assert.match(said[0]?.text ?? "", /・Claude Code の新しい道具: Monitor/u);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a session Claude Code will not continue on this sign-in is begun again, and the owner is told (ADR 0163)", async () => {
+  // As Claude Code 2.1.341 words it in print mode.
+  const bridge = new LostSessionBridge(
+    "Nothing was sent: this session can't continue on your current sign-in. To continue it here, sign in again with the account or API key it began with. To keep your current sign-in, start a new session.",
+  );
+  const { service, store, cleanup } = await company(bridge);
+  try {
+    const sora = await service.hire(hireSora);
+    await (
+      await service.talk(sora.id, { text: "おはよう" })
+    ).done;
+    const second = await service.talk(sora.id, { text: "元気？" });
+    await second.done;
+    assert.deepEqual(
+      bridge.started.map((one) => one.sessionMode),
+      ["new", "resume", "new"],
+    );
+    assert.equal((await store.turn(second.turn.id))?.reply, "はい。");
+    const told = (await store.companyLog()).filter(
+      (one) => one.from === "openceo" && one.to === "owner",
+    );
+    assert.equal(told.length, 1);
+    assert.match(told[0]?.text ?? "", /別のアカウントか API キー/u);
+  } finally {
+    await cleanup();
+  }
+});
