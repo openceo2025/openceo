@@ -10926,6 +10926,60 @@
       "evidence": [
         "2026-12-14 the owner asked (weekly check item 3-1). Claude Code CHANGELOG 2.1.337 and 2.1.339, Agent SDK CHANGELOG 0.3.337 and 0.3.339 and sdk.d.ts 0.3.346 read on 2026-12-14; the local Claude Code 2.1.341 answered initialize with askWhenAutoModeCannotCheck with success."
       ]
+    },
+    {
+      "id": "CO-148",
+      "status": "done",
+      "priority": 389,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-148"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0155-stalled-work-starts-again.md",
+        "docs/decisions/0160-work-waits-for-claudes-background-work.md"
+      ],
+      "title": "Keep a work turn open while Claude's background work runs",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-143"],
+      "outcome": "A Claude work run asks the bridge to wait for its background work: a turn that ends with non-ambient background tasks live does not end the run, and the turn Claude starts when they finish is part of the same OpenCEO turn. Conversations answer at once as before.",
+      "scope": [
+        "waitForBackground in claudeSettings for work runs only",
+        "Mind Atlas bridge (separate repository): hold a successful result while background_tasks_changed lists live non-ambient tasks, end on the next result, a 2 minute settle and a 2 hour 10 minute cap, summed usage",
+        "Offline tests on both sides"
+      ],
+      "non_goals": [
+        "No Codex background work",
+        "No holding for conversations",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-003", "INV-012"],
+      "acceptance_criteria": [
+        "Work runs send waitForBackground and conversations do not",
+        "In the bridge, a run with live background work stays running after the first result and completes with the next turn's reply",
+        "A held run ends when no turn follows within the settle time and after the longest hold",
+        "The held run's usage is the sum of its turns"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked (weekly check item 3-2). Claude Code 2.1.341 seen on this PC with stdin open: after the result, background_tasks_changed to 0, task_notification, a new init and a second result; total_cost_usd cumulative, usage per turn."
+      ]
     }
   ]
 }

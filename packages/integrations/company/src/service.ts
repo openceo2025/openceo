@@ -4040,6 +4040,10 @@ export class CompanyService {
             ...(CLAUDE_MODE[access] === "auto"
               ? { askWhenAutoModeCannotCheck: "true" }
               : {}),
+            // Work stays open while Claude's background work runs, so the
+            // turn Claude starts when it finishes is this turn (ADR 0160).
+            // A conversation answers at once, as before.
+            ...(work ? { waitForBackground: "true" } : {}),
             ...(profile.model ? { model: profile.model } : {}),
             ...(profile.effort ? { reasoningEffort: profile.effort } : {}),
             ...(agency.vendor === "deepseek"

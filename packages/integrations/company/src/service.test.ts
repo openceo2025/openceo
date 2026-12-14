@@ -1462,6 +1462,35 @@ test("careful and trusted work and every conversation do not ask Claude to bring
   }
 });
 
+test("work asks the bridge to wait for Claude's background work; a conversation does not (ADR 0160)", async () => {
+  const { bridge, service, store, folder, cleanup } = await workCompany();
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "veg",
+      folder,
+      atlasCard: "veg",
+    });
+    bridge.approval = { ...bridge.approval, command: "Get-Content notes.md" };
+    const talk = await service.talk(sora.id, { text: "読んで" });
+    await talk.done;
+    for (const access of ["careful", "standard", "trusted"] as const) {
+      await store.setAccess(sora.id, access);
+      const working = await service.work(sora.id, {
+        projectId: project.id,
+        text: "生成して公開して",
+      });
+      await working.done;
+    }
+    assert.deepEqual(
+      bridge.started.map((one) => one.claudeSettings["waitForBackground"]),
+      [undefined, "true", "true", "true"],
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 /** A conversation held open until released; the work after it asks as usual. */
 class ConversationThenWorkBridge extends GatedBridge {
   private hold: (() => void) | null = null;
