@@ -553,6 +553,13 @@ export const LINES = {
     budgetFailed: "（予算を入れられませんでした。{error}）",
     /** Shown on the strip when nothing could be asked. */
     unknown: "利用状況はまだ分かりません",
+    /** Above each employee's use over the last 7 days (ADR 0161). */
+    employeesTitle: "\n社員ごと（この7日）",
+    /** {name}, {agency}, {turns}, {input}, {output}, {spent} */
+    employeeRow:
+      "・{name}（{agency}）：{turns}回・入力 {input}・出力 {output}{spent}",
+    /** {usd} — what the API charged, from the ledger. */
+    employeeSpent: "・API の実費 ${usd}",
   },
 
   /**

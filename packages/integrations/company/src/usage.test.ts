@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatUsd, microUsdOf, parseUsd, usageView } from "./usage.ts";
+import {
+  employeeUsage,
+  formatUsd,
+  microUsdOf,
+  parseUsd,
+  usageView,
+} from "./usage.ts";
 
 /**
  * The strip at the room's edge (ADR 0061). Fixed here: money is whole
@@ -137,4 +143,90 @@ test("the plan window read as /usage reads it says so (ADR 0087)", () => {
   const item = view.items.find((one) => one.id === "claude-plan-five-hour");
   assert.equal(item?.value, "77%");
   assert.match(item?.note ?? "", /\/usage と同じところ/u);
+});
+
+test("each employee's use over the days: turns and tokens as reported, API money from the ledger only (ADR 0161)", () => {
+  const since = "2026-12-07T00:00:00.000Z";
+  const measures = [
+    {
+      at: "2026-12-06T23:59:59.000Z",
+      employeeId: "kai",
+      runId: "old",
+      inputTokens: 999,
+      outputTokens: 999,
+    },
+    {
+      at: "2026-12-08T01:00:00.000Z",
+      employeeId: "kai",
+      runId: "k1",
+      inputTokens: 1000,
+      outputTokens: 10,
+    },
+    {
+      at: "2026-12-09T01:00:00.000Z",
+      employeeId: "kai",
+      runId: "k2",
+      inputTokens: 2000,
+      outputTokens: null,
+    },
+    {
+      at: "2026-12-09T02:00:00.000Z",
+      employeeId: "nao",
+      runId: "n1",
+      inputTokens: 50,
+      outputTokens: 5,
+    },
+    {
+      at: "2026-12-09T03:00:00.000Z",
+      employeeId: "nao",
+      runId: null,
+      inputTokens: null,
+      outputTokens: null,
+    },
+    {
+      at: "2026-12-09T03:00:00.000Z",
+      employeeId: "gone",
+      runId: "g1",
+      inputTokens: 1,
+      outputTokens: 1,
+    },
+  ];
+  const charges = [
+    { reference: "run:n1:charge", microUsd: 493_455 },
+    { reference: "run:n1:reserve", microUsd: 493_455 },
+    { reference: "run:k1:charge", microUsd: 7 },
+    { reference: "budget:anthropic:2026-12-01", microUsd: 50_000_000 },
+  ];
+  const people = [
+    { id: "nao", name: "ナオ", agencyLabel: "Anthropic（API）", metered: true },
+    {
+      id: "kai",
+      name: "カイ",
+      agencyLabel: "Anthropic（月額プラン）",
+      metered: false,
+    },
+    { id: "idle", name: "アオイ", agencyLabel: "OpenAI（API）", metered: true },
+  ];
+  const rows = employeeUsage(measures, charges, people, since);
+  assert.deepEqual(rows, [
+    {
+      employeeId: "kai",
+      name: "カイ",
+      agency: "Anthropic（月額プラン）",
+      turns: 2,
+      inputTokens: 3000,
+      outputTokens: 10,
+      // A monthly plan has no per-token bill, even if a charge names its run.
+      spentMicroUsd: null,
+    },
+    {
+      employeeId: "nao",
+      name: "ナオ",
+      agency: "Anthropic（API）",
+      turns: 2,
+      inputTokens: 50,
+      outputTokens: 5,
+      spentMicroUsd: 493_455,
+    },
+  ]);
 });

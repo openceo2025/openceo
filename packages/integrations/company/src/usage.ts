@@ -41,6 +41,9 @@ export interface UsageItem {
 export interface UsageView {
   readonly items: readonly UsageItem[];
   readonly fetchedAt: string;
+  /** Each employee's use since `employeesSince` (ADR 0161). */
+  readonly employees?: readonly EmployeeUsage[];
+  readonly employeesSince?: string;
 }
 
 /** A provider figure as Mind Atlas's /api/provider-usage reports it. */
@@ -253,4 +256,87 @@ function deepSeek(
 
 function clamp(value: number): number {
   return Math.max(0, Math.min(100, value));
+}
+
+/** How many days the owner's per-employee figures cover (ADR 0161). */
+export const EMPLOYEE_USAGE_DAYS = 7;
+
+/** One employee's use over the last days, as the 利用状況 lists it. */
+export interface EmployeeUsage {
+  readonly employeeId: string;
+  readonly name: string;
+  /** The agency's label: which contract it came out of. */
+  readonly agency: string;
+  readonly turns: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /**
+   * What the API charged for their runs, in micro-dollars, from the ledger;
+   * null for an agency billed monthly or not at all (no per-token bill).
+   */
+  readonly spentMicroUsd: number | null;
+}
+
+/** A turn's measure, only the parts the per-employee figures read. */
+export interface MeasuredTurn {
+  readonly at: string;
+  readonly employeeId: string;
+  readonly runId: string | null;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+}
+
+/** A ledger charge, only the parts the per-employee figures read. */
+export interface RunCharge {
+  readonly reference: string;
+  readonly microUsd: number;
+}
+
+/**
+ * Each employee's turns, tokens and API charges since `since`, the busiest
+ * first. Tokens are what the tools reported (turn measures); money is what
+ * the ledger charged per run, never an estimate from tokens (INV-008). Pure.
+ */
+export function employeeUsage(
+  measures: readonly MeasuredTurn[],
+  charges: readonly RunCharge[],
+  employees: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly agencyLabel: string;
+    readonly metered: boolean;
+  }[],
+  since: string,
+): EmployeeUsage[] {
+  const charged = new Map<string, number>();
+  for (const one of charges) {
+    const run = /^run:(.+):charge$/u.exec(one.reference)?.[1];
+    if (run) charged.set(run, (charged.get(run) ?? 0) + one.microUsd);
+  }
+  const out: EmployeeUsage[] = [];
+  for (const employee of employees) {
+    const mine = measures.filter(
+      (one) => one.employeeId === employee.id && one.at >= since,
+    );
+    if (mine.length === 0) continue;
+    const sum = (pick: (one: MeasuredTurn) => number | null) =>
+      mine.reduce((total, one) => total + Math.max(0, pick(one) ?? 0), 0);
+    const runs = new Set(
+      mine.map((one) => one.runId).filter((one): one is string => Boolean(one)),
+    );
+    out.push({
+      employeeId: employee.id,
+      name: employee.name,
+      agency: employee.agencyLabel,
+      turns: mine.length,
+      inputTokens: sum((one) => one.inputTokens),
+      outputTokens: sum((one) => one.outputTokens),
+      spentMicroUsd: employee.metered
+        ? [...runs].reduce((total, run) => total + (charged.get(run) ?? 0), 0)
+        : null,
+    });
+  }
+  return out.sort(
+    (a, b) => b.inputTokens + b.outputTokens - (a.inputTokens + a.outputTokens),
+  );
 }

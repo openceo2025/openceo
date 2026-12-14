@@ -3461,6 +3461,98 @@ async function limitCompany(bridge: LimitBridge) {
   };
 }
 
+test("a plan limit the windows do not show still puts them to bed, so queued words do not each fail at once (ADR 0161)", async () => {
+  const bridge = new LimitBridge();
+  // The 5-hour and weekly windows read room: the limit was one model's.
+  bridge.windows = claudeWindows(100);
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+  const app = await limitCompany(bridge);
+  try {
+    const kai = await app.service.hire({ ...hireSora, name: "カイ" });
+    const first = await app.service.talk(kai.id, { text: "調べて" });
+    await first.done;
+    assert.equal(bridge.started.length, 1);
+    const note = await app.store.restingNote(kai.id);
+    assert.equal(note?.window, "plan-limit-hit");
+    assert.equal(note?.until, "2026-10-19T12:15:00.000Z");
+    assert.deepEqual((await app.service.view()).employees[0]?.resting, {
+      until: "2026-10-19T12:15:00.000Z",
+    });
+
+    // The next words wait for them instead of starting a turn that fails.
+    const next = await app.service.talk(kai.id, { text: "もう一度" });
+    assert.equal(next.turn.queued, true);
+    assert.equal(bridge.started.length, 1);
+
+    // After the rest, one more try; nothing could confirm the window anyway.
+    app.advance(16 * 60_000);
+    assert.equal((await app.service.view()).employees[0]?.resting, undefined);
+    assert.equal(await app.store.restingNote(kai.id), null);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("the usage the office shows lists each employee's turns and tokens of the last 7 days (ADR 0161)", async () => {
+  const bridge = new PlanBridge();
+  bridge.windows = claudeWindows(80);
+  bridge.events = [
+    { kind: "message_completed", text: "はい。" },
+    {
+      kind: "usage_updated",
+      usage: {
+        scope: "provider_session",
+        inputTokens: 1200,
+        outputTokens: 30,
+        totalTokens: 1230,
+        numTurns: 1,
+      },
+    },
+  ];
+  bridge.final = { text: "はい。" };
+  const app = await planCompany(bridge);
+  try {
+    const sora = await app.service.hire(hireSora);
+    const { done } = await app.service.talk(sora.id, { text: "おはよう" });
+    await done;
+    const usage = (await app.service.view()).usage;
+    assert.equal(usage?.employeesSince, "2026-10-12T12:00:00.000Z");
+    assert.deepEqual(usage?.employees, [
+      {
+        employeeId: sora.id,
+        name: "ソラ",
+        agency: "Anthropic（月額プラン）",
+        turns: 1,
+        inputTokens: 1200,
+        outputTokens: 30,
+        spentMicroUsd: null,
+      },
+    ]);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("an API employee the limit stops is not put to bed by it (ADR 0161)", async () => {
+  const bridge = new LimitBridge();
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+  const app = await limitCompany(bridge);
+  try {
+    const nao = await app.service.hire({
+      ...hireSora,
+      name: "ナオ",
+      agency: "anthropic-api",
+    });
+    const first = await app.service.talk(nao.id, { text: "調べて" });
+    await first.done;
+    assert.equal(await app.store.restingNote(nao.id), null);
+  } finally {
+    await app.cleanup();
+  }
+});
+
 test("a turn the plan's limit stops is carried on by itself when the plan comes back, and nobody is told it stopped (ADR 0110)", async () => {
   const bridge = new LimitBridge();
   const until = "2026-10-19T18:00:00.000Z";

@@ -3016,6 +3016,27 @@ test("what is left to use is always shown, and explained when tapped", () => {
           note: "推定。",
         },
       ],
+      employees: [
+        {
+          employeeId: "kai",
+          name: "カイ",
+          agency: "Anthropic（月額プラン）",
+          turns: 62,
+          inputTokens: 570_000_000,
+          outputTokens: 3_800_000,
+          spentMicroUsd: null,
+        },
+        {
+          employeeId: "nao",
+          name: "ナオ",
+          agency: "Anthropic（API）",
+          turns: 3,
+          inputTokens: 920,
+          outputTokens: 40,
+          spentMicroUsd: 493_455,
+        },
+      ],
+      employeesSince: "2026-10-03T12:00:00.000Z",
     },
   });
   const strip = app.find("office__usage");
@@ -3032,6 +3053,16 @@ test("what is left to use is always shown, and explained when tapped", () => {
   strip.click();
   assert.match(app.line(), /Codex 5h：5%（10\/10 \d\d:09 に戻る）/u);
   assert.match(app.line(), /Claude API：\$37\.50/u);
+  // Who used it, on the same screen (ADR 0161).
+  assert.match(app.line(), /社員ごと（この7日）/u);
+  assert.match(
+    app.line(),
+    /・カイ（Anthropic（月額プラン））：62回・入力 5\.7億・出力 380万\n/u,
+  );
+  assert.match(
+    app.line(),
+    /・ナオ（Anthropic（API））：3回・入力 920・出力 40・API の実費 \$0\.49/u,
+  );
   assert.ok(
     app
       .choices()

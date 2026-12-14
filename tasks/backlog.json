@@ -10980,6 +10980,64 @@
       "evidence": [
         "2026-12-14 the owner asked (weekly check item 3-2). Claude Code 2.1.341 seen on this PC with stdin open: after the result, background_tasks_changed to 0, task_notification, a new init and a second result; total_cost_usd cumulative, usage per turn."
       ]
+    },
+    {
+      "id": "CO-149",
+      "status": "done",
+      "priority": 389,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-149"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0061-usage-strip.md",
+        "docs/decisions/0090-the-owners-notes-of-10-19.md",
+        "docs/decisions/0161-who-used-the-plan-and-a-limit-the-windows-hide.md"
+      ],
+      "title": "Rest after a plan limit the windows do not show, and list each employee's use beside what is left",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "apps/web/src/office/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "A plan employee stopped by the plan's limit while the 5-hour and weekly windows still read room rests 15 minutes before one more try, so queued words do not each start a failing turn. The 利用状況 panel lists each employee's turns, input and output tokens of the last 7 days, and the ledger's API charges for API employees, under the per-contract figures.",
+      "scope": [
+        "restAfterLimit with a plan-limit-hit rest note for plan agencies",
+        "restingOf ends that note at its time; resumeFor does not take its time from it",
+        "employeeUsage (pure) from turn measures and ledger charges, cached a minute, on UsageView",
+        "The office's usage panel lists the employees",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No model_scoped usage or Codex account rate limits through the bridge",
+        "No warning before heavy work when little is left",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-008", "INV-012"],
+      "acceptance_criteria": [
+        "A plan limit with windows reading room puts the employee to bed for 15 minutes and queues the next words",
+        "An API employee is not put to bed by a limit",
+        "The view's usage lists each employee's last 7 days of turns and tokens, with money only from ledger charges of metered agencies",
+        "The office's usage panel shows the per-employee rows"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked (weekly check item 3-3 with 1-6). On 2026-12-08 13:14 UTC Kai (anthropic-plan, claude-fable-5-2) had a work turn stopped by the limit and four queued colleague turns failed within 22 seconds (company turns)."
+      ]
     }
   ]
 }

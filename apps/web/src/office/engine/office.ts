@@ -5496,7 +5496,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   /** Every figure in words: where it came from and when a window resets. */
   function showUsage(): void {
     const items = companyView?.usage?.items ?? [];
-    const text =
+    const figures =
       items.length === 0
         ? LINES.usage.unknown
         : items
@@ -5511,6 +5511,30 @@ export function mountOffice(options: MountOptions): OfficeHandle {
               }),
             )
             .join("\n");
+    // Who used it, on the same screen as what is left (ADR 0161).
+    const people = companyView?.usage?.employees ?? [];
+    const text =
+      people.length === 0
+        ? figures
+        : [
+            figures,
+            LINES.usage.employeesTitle,
+            ...people.map((one) =>
+              fill(LINES.usage.employeeRow, {
+                name: one.name,
+                agency: one.agency,
+                turns: String(one.turns),
+                input: tokensText(one.inputTokens),
+                output: tokensText(one.outputTokens),
+                spent:
+                  one.spentMicroUsd === null
+                    ? ""
+                    : fill(LINES.usage.employeeSpent, {
+                        usd: (one.spentMicroUsd / 1_000_000).toFixed(2),
+                      }),
+              }),
+            ),
+          ].join("\n");
     say(
       null,
       text,
@@ -5529,6 +5553,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         : [CLOSE()],
       LINES.usage.title,
     );
+  }
+
+  /** Tokens as the owner reads them: 5.7億, 380万, 920. */
+  function tokensText(count: number): string {
+    if (count >= 100_000_000) return `${(count / 100_000_000).toFixed(1)}億`;
+    if (count >= 10_000) return `${String(Math.round(count / 10_000))}万`;
+    return String(count);
   }
 
   function openBudget(vendor: "anthropic" | "openai"): void {

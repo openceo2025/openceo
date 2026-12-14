@@ -183,6 +183,10 @@ import {
   microUsdOf,
   parseUsd,
   usageView,
+  employeeUsage,
+  EMPLOYEE_USAGE_DAYS,
+  type EmployeeUsage,
+  type UsageView,
   type ApiBudget,
   type ProviderMetric,
 } from "./usage.ts";
@@ -529,6 +533,12 @@ const OUT_OF_PLAN =
  */
 const REFUSED_REQUEST =
   /API Error: (?:400|422)\b.*(?:deserialize|invalid_request|unknown variant|messages\[)/iu;
+/**
+ * The rest note of a plan limit the windows did not show (ADR 0161). No
+ * provider figure has this id: the rest ends at its time, not by a report.
+ */
+const LIMIT_HIT_WINDOW = "plan-limit-hit";
+
 /** How many times a turn the limit stopped is carried on by itself (ADR 0110). */
 const RESUME_TRIES = 5;
 /** Minutes until it is tried when nobody knows when the plan comes back. */
@@ -581,6 +591,12 @@ export class CompanyService {
     detail: string;
   } | null = null;
   private metrics: { at: number; value: ProviderMetric[] | null } | null = null;
+  /** Each employee's use over the last days, worked out at most once a minute. */
+  private employeeUse: {
+    at: number;
+    since: string;
+    value: EmployeeUsage[];
+  } | null = null;
   /** Requests for the owner's approval, by request id (ADR 0064). */
   private readonly pending = new Map<
     string,
@@ -922,11 +938,7 @@ export class CompanyService {
       // own bridge is not asked about the company's (ADR 0091).
       ...(!this.child && this.bridge.providerUsage
         ? {
-            usage: usageView(
-              await this.providerMetrics(),
-              budgetsFrom(await this.store.ledger()),
-              this.now(),
-            ),
+            usage: await this.usageWithEmployees(),
           }
         : {}),
     };
@@ -982,6 +994,55 @@ export class CompanyService {
     }
     await this.store.saveAttentionSettings(next);
     return next;
+  }
+
+  /**
+   * The strip's figures, and each employee's use over the last days next to
+   * them, so what is left and who used it are read on one screen (ADR 0161).
+   */
+  private async usageWithEmployees(): Promise<UsageView> {
+    const ledger = await this.store.ledger();
+    const view = usageView(
+      await this.providerMetrics(),
+      budgetsFrom(ledger),
+      this.now(),
+    );
+    const now = this.now().getTime();
+    if (!this.employeeUse || now - this.employeeUse.at >= 60_000) {
+      const since = new Date(
+        now - EMPLOYEE_USAGE_DAYS * 24 * 60 * 60_000,
+      ).toISOString();
+      const people = (await this.store.employees()).map((one) => {
+        const agency = agencyOf(one.agency);
+        return {
+          id: one.id,
+          name: one.name,
+          agencyLabel: agency.label,
+          metered: agency.billing === "metered",
+        };
+      });
+      const charges = ledger
+        .filter((one) => one.kind === "charge")
+        .map((one) => ({
+          reference: one.source.reference,
+          microUsd: Number(one.entries[0]?.amount.minorUnits ?? 0n),
+        }));
+      this.employeeUse = {
+        at: now,
+        since,
+        value: employeeUsage(
+          await this.store.turnMeasures(),
+          charges,
+          people,
+          since,
+        ),
+      };
+    }
+    return {
+      ...view,
+      employees: this.employeeUse.value,
+      employeesSince: this.employeeUse.since,
+    };
   }
 
   /** Mind Atlas's plan windows and balances, asked at most once a minute. */
@@ -3586,6 +3647,13 @@ export class CompanyService {
       return { until };
     }
     if (!note) return null;
+    if (note.window === LIMIT_HIT_WINDOW) {
+      // No figure will ever confirm it: one more try once the rest is over,
+      // and a failure puts them back (ADR 0161).
+      if (note.until > nowIso) return { until: note.until };
+      await this.store.clearRestingNote(profile.id);
+      return null;
+    }
 
     // Only evidence that the window is usable again wakes them: a report of
     // room left, or the tool saying it may be used without saying how much.
@@ -3619,6 +3687,27 @@ export class CompanyService {
     // Long after the reset and still nothing to go on: let them try.
     await this.store.clearRestingNote(profile.id);
     return null;
+  }
+
+  /**
+   * A plan employee the limit stopped while the windows still read room (a
+   * limit of one model, as Fable's, that the 5-hour and weekly windows do not
+   * show): to bed for a while, so the words queued for them do not each start
+   * a turn that fails at once (seen 2026-12-08: four in 22 seconds). The
+   * windows' own report, when it comes, takes over; otherwise one more try
+   * once the rest is over (ADR 0161).
+   */
+  private async restAfterLimit(profile: HiredEmployee): Promise<void> {
+    if (profile.agency !== "anthropic-plan" && profile.agency !== "openai-plan")
+      return;
+    if ((await this.restingOf(profile)) !== null) return;
+    const now = this.now();
+    await this.store.saveRestingNote(profile.id, {
+      window: LIMIT_HIT_WINDOW,
+      until: new Date(now.getTime() + REST_RECHECK_MS).toISOString(),
+      at: now.toISOString(),
+      checks: 0,
+    });
   }
 
   /** Why a request needs no owner, or null when it does. */
@@ -4448,6 +4537,7 @@ export class CompanyService {
       // The plan ran out: ask Mind Atlas for the windows now, so whoever it
       // is goes to sleep at once rather than at the next minute (ADR 0076).
       this.metrics = null;
+      await this.restAfterLimit(profile);
     }
     const nothingSpent =
       usage === null || !Number(usage["totalTokens"] ?? usage["outputTokens"]);
@@ -4820,7 +4910,10 @@ export class CompanyService {
       return null;
     }
     const resting = await this.restingOf(profile);
-    const until = resting?.until ? Date.parse(resting.until) : NaN;
+    // A rest nobody can confirm says nothing of when the plan comes back.
+    const guessed =
+      (await this.store.restingNote(profile.id))?.window === LIMIT_HIT_WINDOW;
+    const until = resting?.until && !guessed ? Date.parse(resting.until) : NaN;
     // A minute after the plan comes back; not knowing when, a while later,
     // longer each time.
     const at = Number.isFinite(until)
