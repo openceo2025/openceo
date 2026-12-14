@@ -24,6 +24,7 @@ test("permissions are one list of definitions the panel draws from (ADR 0130)", 
     [
       ["access", "level"],
       ["posting", "level"],
+      ["artifact", "level"],
     ],
   );
   assert.deepEqual(

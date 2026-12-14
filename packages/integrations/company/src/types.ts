@@ -294,6 +294,8 @@ export interface PermissionsRow {
   readonly access: AccessLevel;
   /** How their conversation goes on (ADR 0129); no column on the panel. */
   readonly conversation: ConversationMode;
+  /** Whether their room offers the Artifact tools (ADR 0165). */
+  readonly artifact: "on" | "off";
   /** Their posting level (ADR 0130); the default is 「禁止」. */
   readonly postingLevel: PostingLevel;
   /** When and from where the owner set it, if they did. */

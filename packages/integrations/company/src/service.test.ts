@@ -7390,7 +7390,7 @@ test("the owner sets posting as one level per employee; the brief says it, and t
     assert.deepEqual(row?.efforts, ["low", "medium", "high", "xhigh", "max"]);
     assert.deepEqual(
       view.definitions.map((one) => one.id),
-      ["access", "posting"],
+      ["access", "posting", "artifact"],
     );
     // Nothing of the old per-destination UI is sent any more.
     assert.ok(!("destinations" in view));

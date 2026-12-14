@@ -22,7 +22,7 @@ import {
 export type PermissionKind = "level";
 
 export interface PermissionDefinition {
-  readonly id: "access" | "posting";
+  readonly id: "access" | "posting" | "artifact";
   readonly label: string;
   /** What it lets the employee do, in one or two sentences. */
   readonly help: string;
@@ -69,6 +69,16 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
       value,
       label: POSTING_LEVEL_LABELS[value],
     })),
+  },
+  {
+    id: "artifact",
+    label: "Artifact",
+    help: "控え室の会話で Claude Code の Artifact の道具（claude.ai のページを作る・読む）を出すか（ADR 0165）。使わない社員は「出さない」にすると、毎回読む量が減ります。プロジェクトの作業の回には効きません。",
+    kind: "level",
+    options: [
+      { value: "on", label: "出す" },
+      { value: "off", label: "出さない" },
+    ],
   },
 ];
 

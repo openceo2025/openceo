@@ -121,6 +121,11 @@
   color: #5b6475;
   white-space: nowrap;
 }
+.req-tokens {
+  font-size: 11px;
+  color: #5b6475;
+  white-space: nowrap;
+}
 .req-said {
   flex: 1 1 100%;
   padding-left: 17px;

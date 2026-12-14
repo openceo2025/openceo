@@ -122,6 +122,7 @@ export function PermissionsPanel(): ReactElement {
   const reading = adding.repeat.trim() ? readRepeat(adding.repeat) : null;
   const access = view.definitions.find((one) => one.id === "access");
   const posting = view.definitions.find((one) => one.id === "posting");
+  const artifact = view.definitions.find((one) => one.id === "artifact");
 
   return h(
     "main",
@@ -168,6 +169,11 @@ export function PermissionsPanel(): ReactElement {
                   "th",
                   { scope: "col", title: posting?.help },
                   posting?.label ?? "外への発信",
+                ),
+                h(
+                  "th",
+                  { scope: "col", title: artifact?.help },
+                  artifact?.label ?? "Artifact",
                 ),
               ),
             ),
@@ -273,6 +279,21 @@ export function PermissionsPanel(): ReactElement {
                           `${new Date(row.postingSetAt).toLocaleString("ja-JP")}・${row.postingSetFrom ?? ""}`,
                         )
                       : null,
+                  ),
+                  h(
+                    "td",
+                    { "data-label": artifact?.label ?? "Artifact" },
+                    select(
+                      row,
+                      artifact,
+                      row.artifact,
+                      busy,
+                      (value) =>
+                        void run(
+                          () => client.setPermission(row.id, "artifact", value),
+                          `${row.name} の Artifact を「${artifact?.options?.find((one) => one.value === value)?.label ?? value}」にしました。`,
+                        ),
+                    ),
                   ),
                 ),
               ),

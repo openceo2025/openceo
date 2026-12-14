@@ -173,6 +173,7 @@ function Row(props: { readonly row: RequestView }): ReactElement {
         one.toAll ? h("span", { className: "req-all" }, "全員に") : null,
         one.unread ? h("span", { className: "req-new" }, "新しい返事") : null,
         h("span", { className: "req-at" }, when(one.at)),
+        one.tokens ? tokensBadge(one.tokens) : null,
         h("span", { className: "req-said" }, one.said.replace(/\s+/gu, " ")),
       ),
       h(
@@ -334,4 +335,28 @@ function when(iso: string): string {
   return `${String(at.getMonth() + 1)}/${String(at.getDate())} ${String(
     at.getHours(),
   ).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * What a request cost (ADR 0165): measured tokens, and how many of its
+ * turns nobody measured, so a small number is not taken for the whole.
+ */
+function tokensBadge(tokens: {
+  readonly measured: number;
+  readonly unmeasured: number;
+}): ReactElement {
+  const amount =
+    tokens.measured >= 1_000_000
+      ? `${(tokens.measured / 1_000_000).toFixed(1)}M`
+      : tokens.measured >= 1_000
+        ? `${String(Math.round(tokens.measured / 1_000))}k`
+        : String(tokens.measured);
+  return h(
+    "span",
+    {
+      className: "req-tokens",
+      title: `測ったトークン ${tokens.measured.toLocaleString("ja-JP")}${tokens.unmeasured > 0 ? `、測っていない回 ${String(tokens.unmeasured)}` : ""}`,
+    },
+    `${amount} トークン${tokens.unmeasured > 0 ? `（未計測 ${String(tokens.unmeasured)}回）` : ""}`,
+  );
 }

@@ -92,6 +92,12 @@ export interface RequestView {
   readonly pages: readonly PageView[];
   /** The newest answer has not been read in the office (ADR 0083). */
   readonly unread: boolean;
+  /**
+   * What the request cost, from the measured runs of every turn on it
+   * (CO-139, ADR 0165): their tokens, and how many ended turns have no
+   * measure (before measuring began, or a run that never said).
+   */
+  readonly tokens?: { readonly measured: number; readonly unmeasured: number };
 }
 
 /** What the request list page is shown. */
@@ -126,6 +132,8 @@ export interface RequestListInput {
   readonly now: string;
   /** How many recent requests to keep. Open ones are kept past it. */
   readonly limit?: number;
+  /** Each measured turn's tokens, by turn id (ADR 0129, ADR 0165). */
+  readonly measured?: ReadonlyMap<string, number>;
 }
 
 /** The requests the page keeps unless the caller says otherwise. */
@@ -239,6 +247,7 @@ export function requestList(input: RequestListInput): RequestsView {
       input.pages,
       seen,
       nameOf,
+      input.measured,
     ),
   );
   rows.sort(byNewest);
@@ -297,6 +306,7 @@ function rowOf(
   pages: readonly PageView[],
   seen: ReadonlySet<string>,
   nameOf: (id: string) => string,
+  measured?: ReadonlyMap<string, number>,
 ): RequestView {
   const newest = draft.chain[draft.chain.length - 1];
   const running = draft.chain.filter(
@@ -340,7 +350,24 @@ function rowOf(
       answered !== undefined && answered.finishedAt !== null
         ? !seen.has(answered.id)
         : false,
+    ...(measured ? { tokens: tokensOf(draft.chain, measured) } : {}),
   };
+}
+
+/** The tokens of a request's turns, and the ended ones nobody measured. */
+function tokensOf(
+  chain: readonly TurnView[],
+  measured: ReadonlyMap<string, number>,
+): { measured: number; unmeasured: number } {
+  let total = 0;
+  let unmeasured = 0;
+  for (const turn of chain) {
+    const tokens = measured.get(turn.id);
+    if (tokens !== undefined) total += tokens;
+    else if (turn.status !== "starting" && turn.status !== "running")
+      unmeasured += 1;
+  }
+  return { measured: total, unmeasured };
 }
 
 function waitingOf(

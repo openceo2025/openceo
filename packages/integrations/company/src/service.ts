@@ -40,6 +40,11 @@ import { kindOf } from "./reading.ts";
 import { ServiceRefusal } from "./refusal.ts";
 import type { RestartPort } from "./restart.ts";
 import {
+  DEFAULT_ARTIFACT,
+  isArtifactSetting,
+  roomSettingsWith,
+} from "./room-settings.ts";
+import {
   MAX_EMPLOYEE_REQUEST,
   MAX_ROOM_EXTRA,
   employeesFor,
@@ -431,6 +436,11 @@ export interface ServiceOptions {
    */
   readonly restarter?: RestartPort | null;
   /**
+   * How many steps (tools, commands, file changes) a work run takes before
+   * it is cut, kept as wip and carried on in a new run (CO-139, ADR 0165).
+   */
+  readonly workStepCap?: number;
+  /**
    * How long a booked restart waits for everybody's hands to stop before it
    * sets aside the work still going (ADR 0164). 30 minutes by default.
    */
@@ -584,6 +594,21 @@ const LIMIT_HIT_WINDOW = "plan-limit-hit";
 
 /** How many times a turn the limit stopped is carried on by itself (ADR 0110). */
 const RESUME_TRIES = 5;
+/**
+ * Steps a work run takes before it is cut and carried on in a new run
+ * (CO-139, ADR 0165). Measured on 444 work runs to 2026-12-14: half took
+ * at most 56 model calls, 99 in 100 at most 359, the longest 646, and each
+ * call reads the whole run again. Past this, a fresh run reads less.
+ */
+const WORK_STEP_CAP = 400;
+/** The events that are a step of work: a tool, a command, a file (ADR 0165). */
+const WORK_STEP_KINDS: ReadonlySet<string> = new Set([
+  "tool_started",
+  "command_started",
+  "file_change",
+]);
+/** How many times one piece of work is cut and carried on (ADR 0165). */
+const WORK_CAP_TRIES = 5;
 /** Minutes until it is tried when nobody knows when the plan comes back. */
 const RESUME_RETRY_MINUTES = 15;
 
@@ -780,6 +805,12 @@ export class CompanyService {
   private readonly restartDeadlineMs: number;
   /** Turns kept, whose run is being started, by turn id (ADR 0150). */
   private readonly launching = new Set<string>();
+  /** Steps each work turn's run has taken (ADR 0165). */
+  private readonly workSteps = new Map<string, number>();
+  /** Work turns being cut at the step cap, to carry on (ADR 0165). */
+  private readonly capping = new Set<string>();
+  /** Steps a work run takes before it is cut (ADR 0165). */
+  private readonly workStepCap: number;
 
   constructor(options: ServiceOptions) {
     this.runTools = options.runTools ?? (async () => []);
@@ -803,6 +834,7 @@ export class CompanyService {
     this.cliOptions = options.child ? null : (options.cliOptions ?? null);
     this.stopGraceMs = options.stopGraceMs ?? 8000;
     this.restarter = options.child ? null : (options.restarter ?? null);
+    this.workStepCap = options.workStepCap ?? WORK_STEP_CAP;
     this.restartDeadlineMs = options.restartDeadlineMs ?? RESTART_DEADLINE_MS;
     this.child = options.child === true;
     this.previews = options.previews ?? null;
@@ -4348,6 +4380,12 @@ export class CompanyService {
     );
     await this.store.furnishRoom(profile.id, "CLAUDE.md", brief);
     await this.store.furnishRoom(profile.id, "AGENTS.md", brief);
+    // The Artifact tools as the owner chose for them (ADR 0165).
+    const artifact =
+      (await this.store.artifactSettings())[profile.id] ?? DEFAULT_ARTIFACT;
+    await this.store.furnishRoomSettings(profile.id, (existing) =>
+      roomSettingsWith(existing, artifact),
+    );
     if (this.constitution !== null) {
       await this.store.furnishRoom(
         profile.id,
@@ -4428,6 +4466,9 @@ export class CompanyService {
         if (drivesThePc(step)) this.computerUse.add(turn.id);
         const held = this.doing.get(profile.id) ?? [];
         this.doing.set(profile.id, [...held, step].slice(-RECENT_STEPS));
+        // Only what the run did, not each piece of its words (ADR 0165).
+        if (WORK_STEP_KINDS.has(event.kind))
+          await this.countWorkStep(profile, turn, runId);
       }
       if (
         event.kind === "message_delta" &&
@@ -4572,6 +4613,9 @@ export class CompanyService {
     const stopped = this.stopping.has(turn.id) || this.stopEnded.has(turn.id);
     // Set aside for a booked restart (ADR 0150): carried on after it.
     const parked = this.parking.has(turn.id) || this.parkEnded.has(turn.id);
+    // Cut at the step cap (ADR 0165): carried on in a new run.
+    const capped = this.capping.delete(turn.id) && !stopped && !parked;
+    this.workSteps.delete(turn.id);
     const status =
       description && ENDED.has(description.status)
         ? description.status
@@ -4639,7 +4683,7 @@ export class CompanyService {
       await this.store.post(runSpend("anthropic", spent, runId));
     }
 
-    if (fellBack && !stopped && !parked) {
+    if (fellBack && !stopped && !parked && !capped) {
       await this.finish(turn, {
         status: "failed",
         reply: text,
@@ -4653,6 +4697,7 @@ export class CompanyService {
     const outOfPlan =
       !stopped &&
       !parked &&
+      !capped &&
       !completed &&
       OUT_OF_PLAN.test(description?.error || reply);
     if (outOfPlan) {
@@ -4676,7 +4721,14 @@ export class CompanyService {
         otherAccount ||
         REFUSED_REQUEST.test(text) ||
         REFUSED_REQUEST.test(description?.error ?? ""));
-    if (!stopped && !parked && !completed && resumedWith && nothingDone) {
+    if (
+      !stopped &&
+      !parked &&
+      !capped &&
+      !completed &&
+      resumedWith &&
+      nothingDone
+    ) {
       // The earlier session could not be continued (gone after a sign-in,
       // or from another machine): forget it and say the same thing anew.
       await this.store.clearSession(profile.id);
@@ -4716,13 +4768,15 @@ export class CompanyService {
         ? "社長が止めました"
         : parked
           ? "再起動のために区切りました"
-          : outOfPlan
-            ? "利用枠で止まりました"
-            : completed
-              ? "回の終わり"
-              : "失敗で止まりました",
+          : capped
+            ? "長い回を区切りました"
+            : outOfPlan
+              ? "利用枠で止まりました"
+              : completed
+                ? "回の終わり"
+                : "失敗で止まりました",
     );
-    if (completed && text && !stopped && !parked) {
+    if (completed && text && !stopped && !parked && !capped) {
       await this.store.remember(profile.id, { kind: "self", text });
       await this.store.appendLog({
         from: profile.id,
@@ -4768,6 +4822,10 @@ export class CompanyService {
       // Its conversation is kept above too, so carrying on goes on from it.
       if (!this.parkEnded.delete(turn.id))
         await this.endParked(profile, turn, text);
+      return;
+    }
+    if (capped) {
+      await this.endCapped(profile, turn, text);
       return;
     }
     if (!completed)
@@ -5027,6 +5085,130 @@ export class CompanyService {
    * way back, a colleague's question was answered with the failure, and
    * after RESUME_TRIES it is left to the owner.
    */
+  /**
+   * Counts a step of a work run, and cuts the run at the cap (ADR 0165):
+   * not a post, a retrospective or the child's room, and not while it holds
+   * a shared foundation such as the PC's mouse, which is cut at its next
+   * step after it lets go.
+   */
+  private async countWorkStep(
+    profile: HiredEmployee,
+    turn: TurnView,
+    runId: string,
+  ): Promise<void> {
+    if (!turn.projectId || turn.publisher || turn.retrospective || this.child)
+      return;
+    const taken = (this.workSteps.get(turn.id) ?? 0) + 1;
+    this.workSteps.set(turn.id, taken);
+    if (taken < this.workStepCap || !runId) return;
+    if (
+      this.capping.has(turn.id) ||
+      this.stopping.has(turn.id) ||
+      this.parking.has(turn.id)
+    )
+      return;
+    const holding = (await this.store.foundations()).holds.some(
+      (one) => one.turnId === turn.id,
+    );
+    if (holding) return;
+    this.capping.add(turn.id);
+    await this.endRun(profile, runId).catch(async (error: unknown) => {
+      this.capping.delete(turn.id);
+      await this.store.diagnose(error).catch(() => undefined);
+    });
+  }
+
+  /**
+   * Ends a work turn cut at the step cap, and carries it on in a new run a
+   * minute later (ADR 0165): what it left is kept as wip already; the new
+   * run reads the work afresh instead of the whole long run again.
+   */
+  private async endCapped(
+    profile: HiredEmployee,
+    turn: TurnView,
+    reply: string,
+  ): Promise<void> {
+    const tries = (turn.resumes ?? 0) + 1;
+    if (tries > WORK_CAP_TRIES) {
+      await this.finish(turn, {
+        status: "failed",
+        reply,
+        error: `仕事の回が長くなり、${String(WORK_CAP_TRIES)}回区切って続けても終わらなかったので、自動で続けるのをやめました。途中までは作業フォルダの wip コミットにあります。`,
+      });
+      await this.store.appendLog({
+        from: OPENCEO_SPEAKER,
+        to: profile.id,
+        text: `（長い仕事の回を${String(WORK_CAP_TRIES)}回区切っても終わらなかったので、自動で続けるのをやめました。続けるときは、${profile.name}に話しかけてください）`,
+      });
+      return;
+    }
+    const origin = turn.resumeOf
+      ? ((await this.store.turn(turn.resumeOf)) ?? turn)
+      : turn;
+    const tell = turn.projectId && turn.from ? turn.from : turn.reportTo;
+    const grant = turn.projectId ? grantOf(turn.granted) : undefined;
+    const resume: Schedule = {
+      id: globalThis.crypto.randomUUID(),
+      employeeId: profile.id,
+      at: new Date(this.now().getTime() + 60_000).toISOString(),
+      text: await this.cappedText(origin),
+      by: COMPANY_SPEAKER,
+      createdAt: this.now().toISOString(),
+      ...(turn.projectId ? { projectId: turn.projectId } : {}),
+      ...(grant
+        ? {
+            granted: {
+              ...grant,
+              ...(grant.turnId === undefined &&
+              origin === turn &&
+              ownersOwnTurn(turn)
+                ? { turnId: turn.id }
+                : {}),
+            },
+          }
+        : {}),
+      resume: {
+        turnId: turn.resumeOf ?? turn.id,
+        tries,
+        ...(tell && tell !== profile.id ? { reportTo: tell } : {}),
+      },
+    };
+    await this.finish(turn, {
+      status: "failed",
+      reply,
+      error: `仕事の回が長くなったので（道具を${String(this.workStepCap)}回使いました）、いったん区切りました。途中までは作業フォルダに wip コミットとして残し、${this.whenText(resume)}ごろ新しい回で続きを始めます。`,
+      resuming: true,
+    });
+    await this.editSchedules((all) => withOneResume(all, resume));
+    // Not news for the owner: it goes on by itself.
+    const seen = (await this.store.seenTurns()).filter(
+      (one) => one !== turn.id,
+    );
+    await this.store.saveSeenTurns([...seen, turn.id]);
+    await this.store.appendLog({
+      from: OPENCEO_SPEAKER,
+      to: profile.id,
+      text: `（仕事の回が長くなったので区切りました。${this.whenText(resume)}ごろ、新しい回で続きを始めます）`,
+    });
+  }
+
+  /** What carrying on a cut work run says (ADR 0165). */
+  private async cappedText(origin: TurnView): Promise<string> {
+    const asker = origin.from
+      ? ((await this.store.employee(origin.from))?.name ?? "同僚")
+      : origin.system
+        ? "OpenCEO"
+        : "社長";
+    return [
+      `（OpenCEO から）仕事の回が長くなったので（道具を${String(this.workStepCap)}回使いました）、いったん区切りました。新しい回で続きをしてください。`,
+      `${asker}から頼まれていたこと:`,
+      origin.said,
+      "",
+      "途中までの変更は、作業フォルダに wip コミットとして残してあります（git log と git status で確かめてください）。Mind Atlas のカードと仕事の状態（read_work_state）も読んで、どこまで済んだかを確かめてから、残りだけを進めてください。もう済んでいれば、短くそう答えてください。",
+      "共有の基盤（R10 など）の順番は返してあります。使うときは取り直してください。公開・投稿・送信は、済んだかどうかを先に確かめ、出たか分からないものは出し直さないでください。",
+    ].join("\n");
+  }
+
   private async resumeFor(
     profile: HiredEmployee,
     turn: TurnView,
@@ -5567,6 +5749,8 @@ export class CompanyService {
       pages: pages.map(pageView),
       seen,
       now: this.now().toISOString(),
+      // What each request cost, from the measured turns (ADR 0165).
+      measured: measuredTokens(await this.store.turnMeasures()),
     });
   }
 
@@ -5585,6 +5769,7 @@ export class CompanyService {
       runs,
       versions,
       inUse,
+      artifacts,
     ] = await Promise.all([
       this.store.employees(),
       this.store.access(),
@@ -5595,6 +5780,7 @@ export class CompanyService {
       this.store.turnMeasures(),
       this.store.workStateVersions(),
       this.store.modelsInUse(),
+      this.store.artifactSettings(),
     ]);
     // The models their agency offers are the same choices the office shows;
     // read once per agency, not once per employee.
@@ -5644,6 +5830,7 @@ export class CompanyService {
               : ["low", "medium", "high", "xhigh", "max"],
           access: levels[one.id] ?? DEFAULT_ACCESS,
           conversation: modes[one.id] ?? DEFAULT_CONVERSATION_MODE,
+          artifact: artifacts[one.id] ?? DEFAULT_ARTIFACT,
           postingLevel: record?.level ?? DEFAULT_POSTING_LEVEL,
           ...(record
             ? { postingSetAt: record.setAt, postingSetFrom: record.setFrom }
@@ -5697,6 +5884,18 @@ export class CompanyService {
       // measures its growth from there (ADR 0129).
       if (before !== mode) await this.store.clearSession(profile.id);
       said = `会話の続け方を「${CONVERSATION_MODE_LABELS[mode]}」にしました`;
+    } else if (fields["permission"] === "artifact") {
+      const value = fields["value"];
+      if (!isArtifactSetting(value))
+        throw new ServiceRefusal(
+          "Artifact は「出す」か「出さない」を選んでください。",
+        );
+      await this.store.setArtifactSetting(profile.id, value);
+      // Written now, so the next conversation reads it (ADR 0165).
+      await this.store.furnishRoomSettings(profile.id, (existing) =>
+        roomSettingsWith(existing, value),
+      );
+      said = `Artifact の道具を「${value === "on" ? "出す" : "出さない"}」にしました`;
     } else if (fields["permission"] === "posting") {
       if (fields["value"] === null) {
         await this.store.savePostingLevel(profile.id, null);
@@ -10375,6 +10574,19 @@ function wakeView(login: ClaudeLogin): WakeView {
  * many repeats, and this many once (ADR 0155).
  */
 const SCHEDULES_PER_EMPLOYEE = 5;
+
+/** Each measured turn's tokens, summed over its runs (ADR 0165). */
+function measuredTokens(
+  measures: readonly { turnId: string; totalTokens: number | null }[],
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const one of measures) {
+    // A run that never said what it used is not a measure of nothing.
+    if (one.totalTokens === null) continue;
+    out.set(one.turnId, (out.get(one.turnId) ?? 0) + one.totalTokens);
+  }
+  return out;
+}
 
 const IF_LATE_REASON =
   "遅れたときの扱いを読めませんでした。if_late は now（すぐ1回）・skip（飛ばす）・cheap（割安の時間まで待つ。cheap_from と cheap_to に「01:30」のような時刻）・default（いつもどおり）のどれかです。";

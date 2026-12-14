@@ -110,6 +110,7 @@ import {
   type Role,
 } from "./organization.ts";
 import { orgTableFrom, type OrgTable } from "./org-table.ts";
+import { isArtifactSetting, type ArtifactSetting } from "./room-settings.ts";
 import { NO_TEAMS, keptTeams, type Teams } from "./teams.ts";
 import {
   allocateTeamColours,
@@ -948,6 +949,50 @@ export class CompanyStore implements CompanyRecords {
     await writeJson(join(this.root, "conversation-modes.json"), {
       modes: { ...(await this.conversationModes()), [id]: mode },
     });
+  }
+
+  /** Whether each employee's room offers the Artifact tools (ADR 0165). */
+  async artifactSettings(): Promise<Record<string, ArtifactSetting>> {
+    const stored = await readJson<{ rooms?: Record<string, unknown> }>(
+      join(this.root, "artifact.json"),
+    );
+    const out: Record<string, ArtifactSetting> = {};
+    for (const [id, value] of Object.entries(stored?.rooms ?? {}))
+      if (isRecordId(id) && isArtifactSetting(value)) out[id] = value;
+    return out;
+  }
+
+  async setArtifactSetting(id: string, value: ArtifactSetting): Promise<void> {
+    await writeJson(join(this.root, "artifact.json"), {
+      rooms: { ...(await this.artifactSettings()), [id]: value },
+    });
+  }
+
+  /**
+   * The room's `.claude/settings.json`, changed by `change` (ADR 0165): left
+   * alone when it says the same, not made when `change` gives null.
+   */
+  async furnishRoomSettings(
+    id: string,
+    change: (existing: unknown) => Record<string, unknown> | null,
+  ): Promise<void> {
+    const file = join(this.roomOf(id), ".claude", "settings.json");
+    const raw = await readFile(file, "utf8").catch(() => null);
+    let existing: unknown = null;
+    if (raw !== null) {
+      try {
+        existing = JSON.parse(raw) as unknown;
+      } catch {
+        // Not JSON: left as it is rather than written over.
+        return;
+      }
+    }
+    const next = change(existing);
+    if (next === null) return;
+    const text = `${JSON.stringify(next, null, 2)}\n`;
+    if (raw === text) return;
+    await mkdir(join(this.roomOf(id), ".claude"), { recursive: true });
+    await writeAtomically(file, text);
   }
 
   /** One ended turn, once, in turn-measures.jsonl (ADR 0129). */

@@ -10412,7 +10412,7 @@
     },
     {
       "id": "CO-139",
-      "status": "pending",
+      "status": "done",
       "priority": 361,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -10431,7 +10431,10 @@
         }
       ],
       "blocked_reason": null,
-      "docs_to_read": ["docs/decisions/0153-a-company-that-keeps-moving.md"],
+      "docs_to_read": [
+        "docs/decisions/0153-a-company-that-keeps-moving.md",
+        "docs/decisions/0165-artifact-per-room-a-step-cap-and-tokens-per-request.md"
+      ],
       "title": "Fewer tokens: Artifact only where chosen, tools by role, own team only, capped work runs, tokens per request",
       "allowed_paths": [
         "packages/integrations/company/**",
@@ -10453,7 +10456,7 @@
       "non_goals": ["No change to Mind Atlas's bridge"],
       "invariants": ["INV-016"],
       "acceptance_criteria": [
-        "Without the setting a room denies the Artifact tools; with it the room's settings turn them on",
+        "The owner chooses the Artifact tools per employee; off denies them in the room's settings, on takes them back out; without a choice they stay offered as before, the default being the owner's to change (ADR 0165)",
         "Tools that change the company go only to secretaries and leaders; Publisher tools only to posting employees and Publisher work",
         "The brief describes only the employee's own teams and rows",
         "A work run past the cap is stopped, committed as wip and continued in a new run",
@@ -10462,7 +10465,8 @@
       "evidence": [
         "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
         "2026-11-07 on this PC Claude Code 2.1.302 read 39,913 tokens first with the Artifact tools and 27,375 with them denied in the room's settings",
-        "2026-12-14 the owner asked to measure first and then cut each brief to its role (CO-139, the brief part). Measured on a copy of the company: room briefs averaged 55,005 bytes (max 58,923) before and 39,628 bytes (max 49,926) after; practices, Publisher paragraph, other teams and company-shaping tools now follow the role (brief-scope.ts). Left pending, not in_progress, because CO-059 holds the one in_progress slot. Not done yet: Artifact per employee, the step cap with wip and continuation, tokens per request."
+        "2026-12-14 the owner asked to measure first and then cut each brief to its role (CO-139, the brief part). Measured on a copy of the company: room briefs averaged 55,005 bytes (max 58,923) before and 39,628 bytes (max 49,926) after; practices, Publisher paragraph, other teams and company-shaping tools now follow the role (brief-scope.ts). Left pending, not in_progress, because CO-059 holds the one in_progress slot. Not done yet: Artifact per employee, the step cap with wip and continuation, tokens per request.",
+        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-2, the rest of CO-139). Artifact links appear in turns of three employees only (ナオ 11, サクラ冠 2, 冠 2), so the default stays on and is put to the owner. Of 444 work runs, 99 in 100 took at most 359 model calls and the longest 646; the cap is 400 tool steps, carried on in a new run at most five times (ADR 0165)."
       ]
     },
     {

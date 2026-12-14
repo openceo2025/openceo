@@ -51,6 +51,7 @@ function list(parts: {
   readonly pages?: readonly PageView[];
   readonly seen?: readonly string[];
   readonly limit?: number;
+  readonly measured?: ReadonlyMap<string, number>;
 }): RequestsView {
   const turns = new Map<string, TurnView[]>();
   for (const employee of employees) turns.set(employee.id, []);
@@ -66,6 +67,7 @@ function list(parts: {
     seen: parts.seen ?? [],
     now: "2026-11-06T02:00:00.000Z",
     ...(parts.limit !== undefined ? { limit: parts.limit } : {}),
+    ...(parts.measured ? { measured: parts.measured } : {}),
   });
 }
 
@@ -490,4 +492,48 @@ test("the owner saying it to everybody is marked", () => {
     turns: [turn({ id: "o1", employeeId: "aoi", toAll: true })],
   });
   assert.equal(view.requests[0]!.toAll, true);
+});
+
+test("each request shows the tokens of every turn on it, and how many ended turns nobody measured (ADR 0165)", () => {
+  const turns = [
+    turn({ id: "o1", employeeId: "aoi", said: "ミツキにこの修正を頼んで" }),
+    turn({
+      id: "m1",
+      employeeId: "mitsuki",
+      from: "aoi",
+      projectId: "p1",
+      granted: { said: "x", at: "2026-11-06T01:00:00.000Z", turnId: "o1" },
+      startedAt: "2026-11-06T01:02:00.000Z",
+    }),
+    turn({
+      id: "m2",
+      employeeId: "mitsuki",
+      resumeOf: "m1",
+      resumes: 1,
+      startedAt: "2026-11-06T01:20:00.000Z",
+    }),
+    turn({
+      id: "m3",
+      employeeId: "mitsuki",
+      resumeOf: "m1",
+      resumes: 2,
+      status: "running",
+      finishedAt: null,
+      startedAt: "2026-11-06T01:40:00.000Z",
+    }),
+  ];
+  const view = list({
+    turns,
+    measured: new Map([
+      ["o1", 120_000],
+      ["m1", 2_400_000],
+    ]),
+  });
+  // m2 ended without a measure; m3 is still running, not yet unmeasured.
+  assert.deepEqual(view.requests[0]?.tokens, {
+    measured: 2_520_000,
+    unmeasured: 1,
+  });
+  // Without measures given, nothing is said about tokens.
+  assert.equal(list({ turns }).requests[0]?.tokens, undefined);
 });

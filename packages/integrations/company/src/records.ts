@@ -43,6 +43,7 @@ import {
   type PostingRecord,
   type PostingRecordDraft,
 } from "./posting-memory.ts";
+import type { ArtifactSetting } from "./room-settings.ts";
 import {
   isIfLate,
   isRepeat,
@@ -623,6 +624,14 @@ export interface CompanyRecords {
   /** How each employee's conversation goes on, by id (ADR 0129). */
   conversationModes(): Promise<Record<string, ConversationMode>>;
   setConversationMode(id: string, mode: ConversationMode): Promise<void>;
+  /** Whether each employee's room offers the Artifact tools (ADR 0165). */
+  artifactSettings(): Promise<Record<string, ArtifactSetting>>;
+  setArtifactSetting(id: string, value: ArtifactSetting): Promise<void>;
+  /** The room's Claude Code settings, changed by `change` (ADR 0165). */
+  furnishRoomSettings(
+    id: string,
+    change: (existing: unknown) => Record<string, unknown> | null,
+  ): Promise<void>;
   /** One ended turn, as it is measured; once a turn (ADR 0129). */
   addTurnMeasure(record: TurnMeasure): Promise<void>;
   turnMeasures(): Promise<TurnMeasure[]>;
@@ -1114,6 +1123,26 @@ export class MemoryRecords implements CompanyRecords {
 
   async setConversationMode(id: string, mode: ConversationMode): Promise<void> {
     this.modes = { ...this.modes, [id]: mode };
+  }
+
+  private artifacts: Record<string, ArtifactSetting> = {};
+  /** Each room's Claude Code settings, as written (ADR 0165). */
+  readonly roomSettings = new Map<string, Record<string, unknown>>();
+
+  async artifactSettings(): Promise<Record<string, ArtifactSetting>> {
+    return { ...this.artifacts };
+  }
+
+  async setArtifactSetting(id: string, value: ArtifactSetting): Promise<void> {
+    this.artifacts = { ...this.artifacts, [id]: value };
+  }
+
+  async furnishRoomSettings(
+    id: string,
+    change: (existing: unknown) => Record<string, unknown> | null,
+  ): Promise<void> {
+    const next = change(this.roomSettings.get(id) ?? null);
+    if (next !== null) this.roomSettings.set(id, next);
   }
 
   async addTurnMeasure(record: TurnMeasure): Promise<void> {
