@@ -416,20 +416,6 @@ function companyScreen(
                         into: { id: "sharedToggle", ref: one.id },
                       },
                     ];
-                // The MCP servers its work does not get (ADR 0168).
-                const mcp = company.view?.child
-                  ? []
-                  : [
-                      {
-                        label: LINES.work.mcp,
-                        value:
-                          (one.withheldMcp ?? []).length > 0
-                            ? (one.withheldMcp ?? []).join("、")
-                            : LINES.work.mcpNone,
-                        soft: (one.withheldMcp ?? []).length === 0,
-                        into: { id: "projectMcp", ref: one.id },
-                      },
-                    ];
                 // Who uses a one-at-a-time foundation now (ADR 0096).
                 const turn = (company.view?.foundations ?? []).find(
                   (hold) => hold.projectId === one.id,
@@ -477,7 +463,6 @@ function companyScreen(
                         value: LINES.work.sharedMembers,
                       },
                       ...taking,
-                      ...mcp,
                       ...share,
                     ]
                   : [
@@ -494,7 +479,6 @@ function companyScreen(
                         label: LINES.work.setMembers,
                         into: { id: "projectPeople", ref: one.id },
                       },
-                      ...mcp,
                       ...share,
                     ];
               })),

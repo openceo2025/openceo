@@ -1491,62 +1491,6 @@ test("work asks the bridge to wait for Claude's background work; a conversation 
   }
 });
 
-test("the owner keeps MCP servers out of a project's work; OpenCEO's own stay (ADR 0168)", async () => {
-  const { bridge, service, store, folder, cleanup } = await workCompany();
-  try {
-    const sora = await service.hire(hireSora);
-    const project = await store.addProject({
-      name: "veg",
-      folder,
-      atlasCard: "veg",
-    });
-    await assert.rejects(
-      service.setProjectMcp({
-        projectId: project.id,
-        withheldMcp: "github, openceo",
-      }),
-      /openceo/u,
-    );
-    await assert.rejects(
-      service.setProjectMcp({ projectId: project.id, withheldMcp: "a b;c" }),
-      /読めません/u,
-    );
-    const saved = await service.setProjectMcp({
-      projectId: project.id,
-      withheldMcp: "mcp__Roblox_Studio、github, github",
-    });
-    assert.deepEqual(saved.withheldMcp, ["Roblox_Studio", "github"]);
-    bridge.approval = { ...bridge.approval, command: "Get-Content notes.md" };
-    const talk = await service.talk(sora.id, { text: "読んで" });
-    await talk.done;
-    const working = await service.work(sora.id, {
-      projectId: project.id,
-      text: "直して",
-    });
-    await working.done;
-    await service.setProjectMcp({ projectId: project.id, withheldMcp: "" });
-    assert.equal(
-      (await store.projects()).find((one) => one.id === project.id)
-        ?.withheldMcp,
-      undefined,
-    );
-    const again = await service.work(sora.id, {
-      projectId: project.id,
-      text: "もう一度",
-    });
-    await again.done;
-    assert.deepEqual(
-      bridge.started.map((one) => one.claudeSettings["disallowedTools"]),
-      [undefined, "mcp__Roblox_Studio,mcp__github", undefined],
-    );
-    const log = (await store.companyLog()).map((one) => one.text).join("\n");
-    assert.match(log, /Roblox_Studio、github を渡さない/u);
-    assert.match(log, /また全部渡す/u);
-  } finally {
-    await cleanup();
-  }
-});
-
 /** A conversation held open until released; the work after it asks as usual. */
 class ConversationThenWorkBridge extends GatedBridge {
   private hold: (() => void) | null = null;

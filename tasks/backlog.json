@@ -11359,7 +11359,7 @@
     },
     {
       "id": "CO-156",
-      "status": "done",
+      "status": "cancelled",
       "priority": 395,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -11409,7 +11409,8 @@
         "Clearing the field gives every server again"
       ],
       "evidence": [
-        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 3-5). Employees already had every MCP server on the PC; the owner's decision card offered a per-project field with none withheld as the default."
+        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 3-5). Employees already had every MCP server on the PC; the owner's decision card offered a per-project field with none withheld as the default.",
+        "2026-12-14 withdrawn: the owner answered the decision card with 今のまま（欄は作らない） (keep things as they are; no field). It had been built on the card default before the answer came, and was reverted the same day. Employees keep every MCP server and plugin on the PC. ADR 0168 stays as Rejected."
       ]
     }
   ]

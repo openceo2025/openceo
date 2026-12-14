@@ -1,9 +1,15 @@
 # 0168. プロジェクトごとに、仕事に渡さない MCP を決められる
 
-- Status: Accepted
+- Status: Rejected — withdrawn on 2026-12-14. The owner answered the decision card "今のまま（欄は作らない）" (keep things as they are; no field).
 - Date: 2026-12-14
 - Tasks: CO-156
-- 実装の状態（2026-12-14）: 実装済みです。OpenCEO の再起動と Mind Atlas のブリッジの再起動のあとに始まる仕事から効きます。Claude Code の社員だけに効き、Codex の社員にはまだ効きません。
+- 実装の状態（2026-12-14）: 取り下げました。社長の答えが来る前に、判断のカードの既定の選択肢で作って main に入れていたので、同じ日に外しました（git revert）。プロジェクトの欄「渡さない MCP」も、ブリッジへの `claudeSettings.disallowedTools` の受け渡しもありません。社員は、これまでどおりこの PC のすべての MCP・プラグインを使えます。この文書は、何を考えて何を外したかの記録として残します。
+
+## Withdrawal
+
+社長は判断のカード「③5の前提が違いました。社員はいまも、このPCに入っているMCP・プラグインを全員が使える状態です。どうしますか？」に「今のまま（欄は作らない）」と答えました。答えが出る前に既定の選択肢で進めたのは、判断のカードの既定を「答えがないときに進める安全なほう」として使い過ぎたためです。新しい機能を足す選択肢は、答えを待ってから作ります。
+
+下の Context・Decision・Consequences は、取り下げた案の記録です。
 
 ## Context
 

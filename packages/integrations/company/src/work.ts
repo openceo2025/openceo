@@ -30,53 +30,6 @@ export interface Project {
    * PC's mouse and browser: employees take turns on it.
    */
   readonly oneAtATime?: boolean;
-  /**
-   * MCP servers on this PC that work in this project does not get, by
-   * server name (ADR 0168). None by default: every server, as before. Only
-   * Claude Code honours it so far.
-   */
-  readonly withheldMcp?: readonly string[];
-}
-
-/** OpenCEO's own servers: the company's work needs them (ADR 0168). */
-export const COMPANY_MCP_SERVERS: readonly string[] = ["openceo", "mind_atlas"];
-
-/** How many servers one project may withhold. */
-export const WITHHELD_MCP_MAX = 30;
-
-/**
- * Reads the servers a project withholds, from a list or from words like
- * "Roblox_Studio, github" (ADR 0168). Empty is none withheld. Returns the
- * refusal in words when a name cannot be a server's, or is OpenCEO's own.
- */
-export function readWithheldMcp(
-  value: unknown,
-): { readonly names: string[] } | { readonly refusal: string } {
-  const raw = Array.isArray(value)
-    ? value.map((one) => String(one))
-    : typeof value === "string"
-      ? value.split(/[,、\s]+/u)
-      : null;
-  if (!raw) return { refusal: "渡さない MCP は、名前の並びで書いてください。" };
-  const names = [
-    ...new Set(
-      raw.map((one) => one.trim().replace(/^mcp__/u, "")).filter(Boolean),
-    ),
-  ];
-  const bad = names.find((one) => !/^[A-Za-z0-9_-]{1,64}$/u.test(one));
-  if (bad !== undefined) {
-    return {
-      refusal: `「${bad}」は MCP の名前として読めません（英数字と _ - だけです）。`,
-    };
-  }
-  const own = names.find((one) => COMPANY_MCP_SERVERS.includes(one));
-  if (own !== undefined) {
-    return { refusal: `「${own}」は OpenCEO の仕事に要るので、外せません。` };
-  }
-  if (names.length > WITHHELD_MCP_MAX) {
-    return { refusal: `渡さない MCP は${WITHHELD_MCP_MAX}個までです。` };
-  }
-  return { names };
 }
 
 /**
@@ -223,22 +176,8 @@ export function isProject(value: unknown): value is Project {
     typeof one["name"] === "string" &&
     typeof one["folder"] === "string" &&
     typeof one["atlasCard"] === "string" &&
-    typeof one["createdAt"] === "string" &&
-    (one["withheldMcp"] === undefined ||
-      (Array.isArray(one["withheldMcp"]) &&
-        one["withheldMcp"].every((name) => typeof name === "string")))
+    typeof one["createdAt"] === "string"
   );
-}
-
-/** The project with these MCP servers withheld; none drops the field (ADR 0168). */
-export function withWithheldMcp(
-  project: Project,
-  names: readonly string[],
-): Project {
-  if (names.length > 0) return { ...project, withheldMcp: [...names] };
-  const kept: Record<string, unknown> = { ...project };
-  delete kept["withheldMcp"];
-  return isProject(kept) ? kept : project;
 }
 
 /** The part of an employee's instructions that says what this work is. */

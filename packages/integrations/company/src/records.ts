@@ -23,7 +23,7 @@ import {
   type PostedTransaction,
 } from "@openceo/domain";
 import type { LogEntry } from "./conversation.ts";
-import { withWithheldMcp, type Project } from "./work.ts";
+import type { Project } from "./work.ts";
 import type { Page } from "./pages.ts";
 import { NO_FOUNDATIONS, type Foundations } from "./foundations.ts";
 import type { Duty } from "./duties.ts";
@@ -664,11 +664,6 @@ export interface CompanyRecords {
   setProjectShared(id: string, shared: boolean): Promise<Project | null>;
   /** Marks a project one that only one may use at a time (ADR 0096). */
   setProjectOneAtATime(id: string, on: boolean): Promise<Project | null>;
-  /** The MCP servers work in a project does not get (ADR 0168). */
-  setProjectWithheldMcp(
-    id: string,
-    names: readonly string[],
-  ): Promise<Project | null>;
   /** What each employee does again and again, and where (ADR 0098). */
   duties(employeeId: string): Promise<Duty[]>;
   saveDuties(employeeId: string, duties: readonly Duty[]): Promise<void>;
@@ -1291,19 +1286,6 @@ export class MemoryRecords implements CompanyRecords {
     const found = this.projectList.find((one) => one.id === id);
     if (!found) return null;
     const next = { ...found, oneAtATime: on };
-    this.projectList = this.projectList.map((one) =>
-      one.id === id ? next : one,
-    );
-    return next;
-  }
-
-  async setProjectWithheldMcp(
-    id: string,
-    names: readonly string[],
-  ): Promise<Project | null> {
-    const found = this.projectList.find((one) => one.id === id);
-    if (!found) return null;
-    const next = withWithheldMcp(found, names);
     this.projectList = this.projectList.map((one) =>
       one.id === id ? next : one,
     );

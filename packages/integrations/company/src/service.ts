@@ -113,7 +113,6 @@ import {
   decisionFor,
   fingerprintOf,
   projectFromText,
-  readWithheldMcp,
   workBrief,
   type ApprovalView,
   type Project,
@@ -4367,15 +4366,6 @@ export class CompanyService {
             // turn Claude starts when it finishes is this turn (ADR 0160).
             // A conversation answers at once, as before.
             ...(work ? { waitForBackground: "true" } : {}),
-            // The MCP servers the owner keeps out of this project's work
-            // (ADR 0168), by whole server.
-            ...(work && (work.project.withheldMcp ?? []).length > 0
-              ? {
-                  disallowedTools: (work.project.withheldMcp ?? [])
-                    .map((name) => `mcp__${name}`)
-                    .join(","),
-                }
-              : {}),
             ...(profile.model ? { model: profile.model } : {}),
             ...(profile.effort ? { reasoningEffort: profile.effort } : {}),
             ...(agency.vendor === "deepseek"
@@ -7831,34 +7821,6 @@ export class CompanyService {
    * The owner sets where new projects are made (ADR 0086): a folder on this
    * PC that exists, or "" for where the other projects are.
    */
-  /**
-   * The owner says which MCP servers on this PC work in a project does not
-   * get (ADR 0168). Empty gives every server again, as before. OpenCEO's own
-   * servers cannot be withheld; only Claude Code honours it so far.
-   */
-  async setProjectMcp(body: unknown): Promise<Project> {
-    this.refuseInChildRoom();
-    const fields = (body ?? {}) as Record<string, unknown>;
-    const read = readWithheldMcp(fields["withheldMcp"] ?? "");
-    if ("refusal" in read) throw new ServiceRefusal(read.refusal);
-    const project = await this.store.setProjectWithheldMcp(
-      String(fields["projectId"] ?? ""),
-      read.names,
-    );
-    if (!project) {
-      throw new ServiceRefusal("そのプロジェクトは見つかりません。", 404);
-    }
-    await this.store.appendLog({
-      from: OWNER,
-      to: EVERYBODY,
-      text:
-        read.names.length > 0
-          ? `「${project.name}」の仕事では、MCP の ${read.names.join("、")} を渡さないことにしました（次に始まる仕事から。Claude Code の社員だけに効きます）。`
-          : `「${project.name}」の仕事に、この PC の MCP をまた全部渡すことにしました。`,
-    });
-    return project;
-  }
-
   async setProjectsRoot(body: unknown): Promise<{ projectsRoot: string }> {
     this.refuseInChildRoom();
     const raw = String(

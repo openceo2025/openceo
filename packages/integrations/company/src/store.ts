@@ -86,7 +86,7 @@ import {
   type Improvements,
 } from "./improvement.ts";
 import { isLogEntry, type LogEntry } from "./conversation.ts";
-import { isProject, withWithheldMcp, type Project } from "./work.ts";
+import { isProject, type Project } from "./work.ts";
 import { isPage, type Page } from "./pages.ts";
 import { DUTIES_KEPT, isDuty, type Duty } from "./duties.ts";
 import { isWorkState, type WorkState } from "./work-state.ts";
@@ -1030,20 +1030,6 @@ export class CompanyStore implements CompanyRecords {
     const found = projects.find((one) => one.id === id);
     if (!found) return null;
     const next: Project = { ...found, oneAtATime: on };
-    await writeJson(join(this.root, "projects.json"), {
-      projects: projects.map((one) => (one.id === id ? next : one)),
-    });
-    return next;
-  }
-
-  async setProjectWithheldMcp(
-    id: string,
-    names: readonly string[],
-  ): Promise<Project | null> {
-    const projects = await this.projects();
-    const found = projects.find((one) => one.id === id);
-    if (!found) return null;
-    const next = withWithheldMcp(found, names);
     await writeJson(join(this.root, "projects.json"), {
       projects: projects.map((one) => (one.id === id ? next : one)),
     });
