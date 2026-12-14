@@ -200,7 +200,7 @@ export function holdLead(holds: readonly AccountHold[]): string {
   const names = holds
     .map((one) => `${one.account}（${one.reason}）`)
     .join("、");
-  return `【止めてあるアカウント】${names}。人の確認（Xの人間確認やログインなど）が出たので、オーナーが確認を通して止めを外すまで、このアカウントを開く・測る・投稿する仕事はしません。頼むことも、引き受けることもしないでください。頼まれたら、止めてあることだけを伝えて終えてください。確認画面は押さず、回避もしません。\n\n`;
+  return `【止めてあるアカウント】${names}。人の確認（Xの人間確認やログインなど）が出たので、オーナーが確認を通して止めを外すまで、このアカウントを開く・測る・投稿する仕事はしません。頼むことも、引き受けることもしないでください。頼まれたら、止めてあることだけを伝えて終えてください。確認画面は押さず、回避もしません。オーナーには OpenCEO が1回伝えてあり、オフィスの「止めてあるアカウント」に出ています。報告のたびに確認を頼み直したり、ask_owner で聞き直したり、社長を呼ぶ待ちメモにしたりしないでください。止めが外れたら OpenCEO が知らせます。\n\n`;
 }
 
 /**
@@ -222,4 +222,35 @@ export function holdFromTool(args: Readonly<Record<string, unknown>>):
     return "reason に、何が出たかを1行で書いてください（例: Xの人間確認の画面 x.com/account/access が出た）。";
   const evidence = oneLine(args["evidence"], EVIDENCE_LIMIT);
   return { account, reason, ...(evidence ? { evidence } : {}) };
+}
+
+/**
+ * Whether words name an account (ADR 0166): `x/name`, `@name`, the R10
+ * name `x-name`, or the name alone as a word. A name shorter than four
+ * letters is only taken with its platform or `@`, so a short word in
+ * passing is not taken for it.
+ */
+export function mentionsAccount(text: string, account: string): boolean {
+  const [platform, name] = account.split("/");
+  if (!platform || !name) return false;
+  const words = text.toLowerCase();
+  const edge = "[^a-z0-9_.-]";
+  const quoted = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const forms = [
+    `${platform}/${quoted}`,
+    `${platform}-${quoted}`,
+    `@${quoted}`,
+    ...(name.length >= 4 ? [quoted] : []),
+  ];
+  return forms.some((form) =>
+    new RegExp(`(^|${edge})${form}($|${edge})`, "u").test(words),
+  );
+}
+
+/** The held account words name, if any (ADR 0166). */
+export function heldIn(
+  text: string,
+  holds: readonly AccountHold[],
+): AccountHold | null {
+  return holds.find((one) => mentionsAccount(text, one.account)) ?? null;
 }

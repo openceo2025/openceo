@@ -11205,6 +11205,59 @@
       "evidence": [
         "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-1, the rest). On 12/13-12/14 a booked restart waited about fifteen hours; the 21:00 selection was passed over and the 03:00 and 07:30 runs started nine hours late."
       ]
+    },
+    {
+      "id": "CO-153",
+      "status": "done",
+      "priority": 392,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-153"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0166-a-held-account-reaches-everybody-who-uses-it.md"
+      ],
+      "title": "A held account reaches everybody who uses it, and the owner is asked once",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "Holding an account and lifting its hold are told to whoever saw it and to every employee whose schedules, duties or wait note name it, in the company's conversation and their memory. While held, an ask_owner naming it is not put to the owner and a wait naming it does not call the owner: the hold is the one card.",
+      "scope": [
+        "mentionsAccount and heldIn",
+        "tellAccountUsers on hold and lift",
+        "ask_owner and note_my_wait for held accounts",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No change to who may lift a hold",
+        "No rewriting of employees' replies"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "A hold and its lifting reach the employees whose schedules, duties or wait note name the account, and nobody else",
+        "An ask_owner naming a held account is refused with where the owner already sees it",
+        "A wait naming a held account is kept without calling the owner",
+        "Another decision still reaches the owner"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-4). The lifting of an X hold reached カイ and ヒカリ only; other employees asked the owner for the human check in every report for four days."
+      ]
     }
   ]
 }

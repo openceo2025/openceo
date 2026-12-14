@@ -223,9 +223,12 @@ test("a tool's hold line holds the account at once, tells the owner, and every n
     const second = await f.service.talk(f.profile.id, { text: "もう一度" });
     await second.done;
     assert.equal((await f.service.view()).accountHolds?.length, 1);
-    assert.equal(
-      (await log(f.dir)).filter((one) => /を止めました/u.test(one.text)).length,
-      1,
+    // Once to the owner, once to who saw it (ADR 0166); not again.
+    assert.deepEqual(
+      (await log(f.dir))
+        .filter((one) => /を止めました/u.test(one.text))
+        .map((one) => one.to),
+      ["owner", f.profile.id],
     );
     // The run after it was told first.
     assert.match(
@@ -516,6 +519,109 @@ test("nobody is started to post where every account still to post to is held (AD
       f.bridge.started.at(-1)?.prompt ?? "",
       /止めてあるアカウント/u,
     );
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a hold and its lifting reach everybody whose schedules, duties or wait name the account; nobody asks the owner again (ADR 0166)", async () => {
+  const f = await fixture();
+  try {
+    const hire = (name: string) =>
+      f.store.hire({
+        name,
+        look: "look-a",
+        agency: "openai-plan",
+        tool: "codex",
+        model: "synthetic-model",
+        effort: "high",
+      });
+    const riku = await hire("リク");
+    const mio = await hire("ミオ");
+    const ken = await hire("ケン");
+    await f.store.saveSchedules([
+      {
+        id: "s1",
+        employeeId: riku.id,
+        at: "2026-12-15T04:00:00.000Z",
+        text: "X告知を @example で1本出す",
+        by: "owner",
+        createdAt: "2026-12-14T00:00:00.000Z",
+      },
+      {
+        id: "s2",
+        employeeId: ken.id,
+        at: "2026-12-15T04:00:00.000Z",
+        text: "note を出す",
+        by: "owner",
+        createdAt: "2026-12-14T00:00:00.000Z",
+      },
+    ]);
+    await f.store.saveDuties(mio.id, [
+      {
+        duty: "X の計測",
+        project: "r10",
+        where: "x/example の計測手順",
+        updatedAt: "2026-12-14T00:00:00.000Z",
+      },
+    ]);
+    await f.service.useTool(f.token, {
+      tool: "hold_account",
+      args: { account: "x/example", reason: "Xの人間確認の画面が出た" },
+    });
+    const told = (await log(f.dir)).filter(
+      (one) =>
+        one.from === "openceo" &&
+        one.to !== "owner" &&
+        /x\/example を止めました/u.test(one.text),
+    );
+    assert.deepEqual(
+      told.map((one) => one.to).sort(),
+      [f.profile.id, mio.id, riku.id].sort(),
+    );
+    assert.ok(told.every((one) => /聞き直したりしないで/u.test(one.text)));
+
+    // リク does not put it to the owner again: not as a decision, and not
+    // as a wait that calls the owner.
+    const rikuToken = await f.store.toolToken(riku.id);
+    const asked = (await f.service.useTool(rikuToken, {
+      tool: "ask_owner",
+      args: {
+        question: "@example の人間確認を通してもらえますか？",
+        options: ["通した", "まだ"],
+        default: "まだ",
+      },
+    })) as { asked: boolean; reply: string };
+    assert.equal(asked.asked, false);
+    assert.match(asked.reply, /1回出しています/u);
+    const noted = (await f.service.useTool(rikuToken, {
+      tool: "note_my_wait",
+      args: { what: "x/example の人間確認", owner_action: true },
+    })) as { noted: boolean; reminder: string };
+    assert.equal(noted.noted, true);
+    assert.match(noted.reminder, /社長を呼びません/u);
+    assert.equal((await f.store.waitNotes())[riku.id]?.ownerAction, false);
+    // Something else still reaches the owner.
+    const other = (await f.service.useTool(rikuToken, {
+      tool: "ask_owner",
+      args: {
+        question: "note の題を A と B のどちらにしますか？",
+        options: ["A", "B"],
+        default: "A",
+      },
+    })) as { asked: boolean };
+    assert.equal(other.asked, true);
+
+    // Lifted: the same three hear it, ケン does not.
+    await f.service.liftAccountHold({ account: "x/example" });
+    const lifted = (await log(f.dir)).filter(
+      (one) => one.from === "openceo" && /止めを外しました/u.test(one.text),
+    );
+    assert.deepEqual(
+      lifted.map((one) => one.to).sort(),
+      [f.profile.id, mio.id, riku.id].sort(),
+    );
+    assert.ok(!lifted.some((one) => one.to === ken.id));
   } finally {
     await f.cleanup();
   }

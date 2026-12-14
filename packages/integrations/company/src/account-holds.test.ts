@@ -5,12 +5,14 @@ import {
   HOLD_LIMIT,
   HOLD_MARK,
   accountName,
+  heldIn,
   holdFromTool,
   holdLead,
   holdMarks,
   holdOn,
   holdOnTargets,
   holdsFrom,
+  mentionsAccount,
   withHold,
   withoutHold,
   type AccountHold,
@@ -147,4 +149,21 @@ test("a request's destination is held when the account its review names is", () 
   assert.equal(holdOnTargets([hold], { targets: "x" }, "x"), null);
   // A destination that already names the account.
   assert.equal(holdOnTargets([hold], null, "x/example")?.account, "x/example");
+});
+
+test("words name an account by its route, its @name, R10's name, or a long enough name alone (ADR 0166)", () => {
+  assert.ok(
+    mentionsAccount("もるすこ X @morusukochan の告知", "x/morusukochan"),
+  );
+  assert.ok(mentionsAccount("x/morusukochan を測る", "x/morusukochan"));
+  assert.ok(mentionsAccount("R10 の x-morusukochan で", "x/morusukochan"));
+  assert.ok(mentionsAccount("MORUSUKOCHAN の計測", "x/morusukochan"));
+  // Part of a longer name is not the account.
+  assert.ok(!mentionsAccount("@morusukochan2 の告知", "x/morusukochan"));
+  assert.ok(!mentionsAccount("note/morusukochanx", "x/morusukochan"));
+  // A short name only with its route or @.
+  assert.ok(!mentionsAccount("abc の話", "x/abc"));
+  assert.ok(mentionsAccount("@abc の話", "x/abc"));
+  assert.equal(heldIn("@example の人間確認を", [hold])?.account, "x/example");
+  assert.equal(heldIn("note の公開", [hold]), null);
 });

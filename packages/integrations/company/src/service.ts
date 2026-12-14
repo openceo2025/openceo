@@ -266,8 +266,10 @@ import {
 } from "./decisions.ts";
 import {
   holdFromTool,
+  heldIn,
   holdLead,
   holdMarks,
+  mentionsAccount,
   holdOnTargets,
   holdsFrom,
   withHold,
@@ -1489,20 +1491,30 @@ export class CompanyService {
         : "";
     const doneWhen = await this.waitDoneFrom(args);
     if (typeof doneWhen === "string") return { noted: false, reason: doneWhen };
+    // The owner is called for a held account once, by its hold (ADR 0166).
+    const held =
+      args["owner_action"] === true
+        ? heldIn(what, await this.accountHolds())
+        : null;
     await this.inWaits(async () => {
       const notes = await this.store.waitNotes();
       await this.store.saveWaitNotes({
         ...notes,
         [caller.id]: {
           what: what.slice(0, 200),
-          ownerAction: args["owner_action"] === true,
+          ownerAction: args["owner_action"] === true && !held,
           nextCheck,
           at: this.now().toISOString(),
           ...(doneWhen ? { doneWhen } : {}),
         },
       });
     });
-    return { noted: true, reminder: LAST_REPLY_REMINDER };
+    return {
+      noted: true,
+      reminder: held
+        ? `${held.account} の止めは、オフィスの1枚で社長に伝わっているので、この待ちでは社長を呼びません。${LAST_REPLY_REMINDER}`
+        : LAST_REPLY_REMINDER,
+    };
   }
 
   /** The end of a wait OpenCEO can check, from note_my_wait (ADR 0153). */
@@ -1678,6 +1690,13 @@ export class CompanyService {
     const caller = await this.requireEmployee(await this.requireCaller(token));
     const made = decisionFrom(args, this.now());
     if (typeof made === "string") return { asked: false, reply: made };
+    // A held account is asked of the owner once already (ADR 0166).
+    const held = heldIn(made.question, await this.accountHolds());
+    if (held)
+      return {
+        asked: false,
+        reply: `${held.account} は止めてあり、確認のお願いは OpenCEO がオフィスの「止めてあるアカウント」で社長に1回出しています。聞き直さず、このアカウントに触らない仕事だけを進めてください。止めが外れたら OpenCEO が知らせます。`,
+      };
     const all = await this.decisions();
     if (
       all.filter((one) => one.employeeId === caller.id && one.status === "open")
@@ -1819,7 +1838,62 @@ export class CompanyService {
       to: OWNER_SPEAKER,
       text: `（OpenCEO: ${hold.account} を止めました。${who}の仕事で「${hold.reason}」が出たためです。あなたが確認を通したら、オフィスの「止めてあるアカウント」から止めを外してください。それまで、このアカウントへの投稿はせず、どの社員にも触らないよう伝えます）`,
     });
+    // Everybody whose work uses it hears it once, from OpenCEO (ADR 0166).
+    await this.tellAccountUsers(
+      hold.account,
+      hold.by,
+      `OpenCEO: ${hold.account} を止めました（${who}の仕事で「${hold.reason}」が出たため）。社長が確認を通して止めを外すまで、このアカウントを開く・測る・投稿する仕事はしません。社長には OpenCEO が1回伝えてあり、オフィスに出ています。報告のたびに確認を頼み直したり、ask_owner で聞き直したりしないでください。止めが外れたら OpenCEO が知らせます。`,
+    );
     return true;
+  }
+
+  /**
+   * Tells everybody whose work uses an account (ADR 0166): whoever saw the
+   * check, and whoever's schedules, duties or wait note name it. In the
+   * company's conversation and in their memory, so the next run knows.
+   */
+  private async tellAccountUsers(
+    account: string,
+    by: string,
+    text: string,
+  ): Promise<void> {
+    const users = await this.accountUsers(account, by);
+    for (const id of users) {
+      await this.store.appendLog({
+        from: OPENCEO_SPEAKER,
+        to: id,
+        text: `（${text}）`,
+      });
+      await this.store.remember(id, { kind: "note", text });
+    }
+  }
+
+  /** Who uses an account, as their own records name it (ADR 0166). */
+  private async accountUsers(account: string, by: string): Promise<string[]> {
+    const everybody = await this.store.employees();
+    const [schedules, waits] = await Promise.all([
+      this.store.schedules(),
+      this.store.waitNotes(),
+    ]);
+    const users: string[] = [];
+    for (const one of everybody) {
+      if (one.id === by) {
+        users.push(one.id);
+        continue;
+      }
+      const words = [
+        ...schedules
+          .filter((schedule) => schedule.employeeId === one.id)
+          .map((schedule) => schedule.text),
+        ...(await this.store.duties(one.id)).map(
+          (duty) => `${duty.duty} ${duty.where}`,
+        ),
+        waits[one.id]?.what ?? "",
+      ];
+      if (words.some((text) => mentionsAccount(text, account)))
+        users.push(one.id);
+    }
+    return users;
   }
 
   /** What printed a hold line, as the run went (ADR 0154). */
@@ -1918,12 +1992,12 @@ export class CompanyService {
       to: OPENCEO_SPEAKER,
       text: `（${account} の確認を通したので、止めを外しました）`,
     });
-    if (lifted.by !== OPENCEO_SPEAKER)
-      await this.store.appendLog({
-        from: OPENCEO_SPEAKER,
-        to: lifted.by,
-        text: `（OpenCEO: オーナーが ${account} の確認を通し、止めを外しました。止めていた仕事は、頼まれてから続けてください）`,
-      });
+    // Everybody whose work uses it, not only who saw it (ADR 0166).
+    await this.tellAccountUsers(
+      account,
+      lifted.by,
+      `OpenCEO: オーナーが ${account} の確認を通し、止めを外しました。止めていた仕事は、頼まれてから、または予定の次の回から続けてください。人間確認を頼む言葉は、もう要りません。`,
+    );
     return await this.accountHoldViews();
   }
 
