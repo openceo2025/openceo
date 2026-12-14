@@ -98,6 +98,7 @@ interface Menu {
 
 export function OrgTableView(): ReactElement {
   const [table, setTable] = useState<OrgTable | null>(null);
+  const baseline = useRef<OrgTable | null>(null);
   const [basedOn, setBasedOn] = useState("");
   const [seeded, setSeeded] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -132,6 +133,7 @@ export function OrgTableView(): ReactElement {
     setBusy(true);
     try {
       const answer = await client.orgTable();
+      baseline.current = answer.table;
       setTable(answer.table);
       setBasedOn(answer.table.updatedAt);
       setSeeded(answer.seeded);
@@ -151,6 +153,30 @@ export function OrgTableView(): ReactElement {
     void load();
   }, []);
 
+  useEffect(() => {
+    if (!table || dirty || busy || editing || teamsOpen) return;
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const fresh = await client.orgTable();
+        if (!stopped && fresh.table.updatedAt !== table.updatedAt) {
+          baseline.current = fresh.table;
+          setTable(fresh.table);
+          setBasedOn(fresh.table.updatedAt);
+          setPast([]);
+          setFuture([]);
+          setSeeded(fresh.seeded);
+        }
+      } catch (error) {
+        if (!stopped) setMessage({ bad: true, text: (error as Error).message });
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 3000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [table, dirty, busy, editing, teamsOpen]);
   const loaded = table !== null;
   useEffect(() => {
     // A PC's keys go to the sheet at once; a phone's keyboard stays down.
@@ -329,10 +355,11 @@ export function OrgTableView(): ReactElement {
     setEditing(null);
   };
 
-  const save = async () => {
+  const save = async (syncDirectory = false) => {
     setBusy(true);
     try {
-      const answer = await client.saveOrgTable(table, basedOn);
+      const answer = await client.saveOrgTable(table, basedOn, syncDirectory);
+      baseline.current = answer.table;
       setTable(answer.table);
       setBasedOn(answer.table.updatedAt);
       setSeeded(false);
@@ -345,6 +372,66 @@ export function OrgTableView(): ReactElement {
     }
   };
 
+  const reconcile = async () => {
+    const base = baseline.current;
+    if (!base) return;
+    setBusy(true);
+    try {
+      const latest = (await client.orgTable()).table;
+      const shape = (t: OrgTable) =>
+        JSON.stringify([t.columns, t.rows, t.header, t.merges]);
+      if (shape(base) !== shape(table) || shape(base) !== shape(latest))
+        throw new Error(
+          "行・列・結合が変わっています。編集中の範囲をコピーしてから読み直してください。",
+        );
+      const cells = { ...latest.cells };
+      for (const key of new Set([
+        ...Object.keys(base.cells),
+        ...Object.keys(table.cells),
+      ])) {
+        const local = table.cells[key],
+          remote = latest.cells[key],
+          original = base.cells[key];
+        if (
+          JSON.stringify(local) === JSON.stringify(original) ||
+          JSON.stringify(local) === JSON.stringify(remote)
+        )
+          continue;
+        if (JSON.stringify(remote) !== JSON.stringify(original)) {
+          const [r = 0, c = 0] = key.split(",").map(Number);
+          if (
+            !window.confirm(
+              columnName(c) +
+                String(r + 1) +
+                " の変更が競合しています。書式も含めて選択してください。\nOK：編集中「" +
+                (local?.text ?? "") +
+                "」\nキャンセル：保存済み「" +
+                (remote?.text ?? "") +
+                "」",
+            )
+          )
+            continue;
+        }
+        if (local) cells[key] = local;
+        else delete cells[key];
+      }
+      if (baseline.current !== base) return;
+      baseline.current = latest;
+      setBasedOn(latest.updatedAt);
+      setTable({ ...latest, cells });
+      setPast([]);
+      setFuture([]);
+      setDirty(true);
+      setMessage({
+        bad: false,
+        text: "変更をまとめました。内容を確認して保存してください。",
+      });
+    } catch (error) {
+      setMessage({ bad: true, text: (error as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
   const reload = () => {
     if (
       dirty &&
@@ -676,6 +763,18 @@ export function OrgTableView(): ReactElement {
         btn("元に戻す", undo, { disabled: past.length === 0 }),
         btn("やり直す", redo, { disabled: future.length === 0 }),
         btn("読み直す", reload, { disabled: busy }),
+        dirty && message?.bad
+          ? btn("最新と照合", () => void reconcile(), { disabled: busy })
+          : null,
+        !table.rows.some((row) => row.link === "directory")
+          ? btn("社員・所属の同期欄を追加", () => void save(true), {
+              disabled: busy || dirty,
+            })
+          : h(
+              "span",
+              null,
+              "同期欄を保存すると社員管理も更新します。所属は既存名で異動、兼務は「兼務：チーム名」、改名は「改名：新名称」。",
+            ),
       ),
       group(
         "行",
@@ -1038,6 +1137,7 @@ export function OrgTableView(): ReactElement {
       ? h(TeamsPanel, {
           onClose: () => {
             setTeamsOpen(false);
+            if (!dirty && !editing) void load();
             setTeamsDirty(false);
             sink.current?.focus({ preventScroll: true });
           },

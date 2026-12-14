@@ -512,10 +512,11 @@ export class CompanyClient {
   saveOrgTable(
     table: OrgTable,
     basedOn: string,
+    syncDirectory = false,
   ): Promise<{ table: OrgTable; seeded: boolean }> {
     return this.call("/org-table", {
       method: "PUT",
-      body: { table, basedOn },
+      body: { table, basedOn, ...(syncDirectory ? { syncDirectory } : {}) },
     });
   }
 

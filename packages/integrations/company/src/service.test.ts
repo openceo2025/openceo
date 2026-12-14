@@ -10703,3 +10703,35 @@ test("a session Claude Code will not continue on this sign-in is begun again, an
     await cleanup();
   }
 });
+
+test("linked directory survives owner saves and management renames", async () => {
+  const { service, cleanup } = await company(new ScriptedBridge());
+  try {
+    const person = await service.hire(hireSora);
+    const initial = await service.orgTable();
+    const { table } = await service.saveOrgTable({
+      table: initial.table,
+      basedOn: "",
+      syncDirectory: true,
+    });
+    const r = table.rows.findIndex((row) => row.link === person.id + ":");
+    assert.ok(r > 0);
+    const k = r + ",1";
+    const changed = await service.saveOrgTable({
+      table: { ...table, cells: { ...table.cells, [k]: { text: "Birch" } } },
+      basedOn: table.updatedAt,
+    });
+    assert.equal(
+      (await service.teams()).employees.find((p) => p.id === person.id)?.name,
+      "Birch",
+    );
+    await service.rename(person.id, { name: "Cedar" });
+    assert.equal((await service.orgTable()).table.cells[k]?.text, "Cedar");
+    await assert.rejects(
+      service.saveOrgTable({ table, basedOn: changed.table.updatedAt }),
+      ServiceRefusal,
+    );
+  } finally {
+    await cleanup();
+  }
+});

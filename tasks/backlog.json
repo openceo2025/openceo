@@ -11469,6 +11469,51 @@
       "evidence": [
         "2026-12-14 15:04 UTC the owner said they switched ChatGPT from Plus to Pro and asked to wake the ChatGPT employees. Their resting.json pointed at openai-rate-secondary until 2026-12-19T04:00:07Z while the bridge reported openai-rate-primary at 94% and secondary unavailable."
       ]
+    },
+    {
+      "id": "CO-158",
+      "status": "blocked",
+      "priority": 397,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-158"
+        }
+      ],
+      "blocked_reason": "Waiting for a designated leader to apply the directory migration",
+      "docs_to_read": [
+        "docs/decisions/0108-the-organization-table.md",
+        "docs/decisions/0111-teams-and-team-leaders.md"
+      ],
+      "title": "Keep linked organization rows and directory entries in sync",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json",
+        "apps/web/next-env.d.ts"
+      ],
+      "depends_on": [],
+      "outcome": "Stable employee and team links survive edits on either side.",
+      "scope": ["Linked rows", "Conflict handling", "Migration"],
+      "non_goals": ["No dismissal or permission changes from cell text"],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "Preserve unrelated cells and identities",
+        "Reject ambiguous edits",
+        "Round trip edits from both views"
+      ],
+      "evidence": []
     }
   ]
 }

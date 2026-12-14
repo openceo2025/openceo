@@ -37,6 +37,7 @@ import {
 } from "./publisher.ts";
 import { dirname, isAbsolute, join } from "node:path";
 import { kindOf } from "./reading.ts";
+import { projectDirectory, directoryChanges } from "./org-sync.ts";
 import { ServiceRefusal } from "./refusal.ts";
 import type { RestartPort } from "./restart.ts";
 import {
@@ -2513,6 +2514,7 @@ export class CompanyService {
     });
     // Chosen while hiring (ADR 0079); the default is `standard`.
     if (request.access) await this.store.setAccess(profile.id, request.access);
+    await this.refreshDirectory();
     await this.employeeSpace(profile);
     return await this.employeeView(profile);
   }
@@ -5770,6 +5772,7 @@ export class CompanyService {
     );
     if (taken) throw new ServiceRefusal(`「${name}」はもういます。`, 409);
     const next = await this.store.updateProfile(profile.id, { name });
+    await this.refreshDirectory();
     if (!next) throw new ServiceRefusal("その社員は見つかりません。", 404);
     await this.store.appendLog({
       from: OWNER_SPEAKER,
@@ -6939,6 +6942,29 @@ export class CompanyService {
    * is made from the role tree's records, and says so (`seeded`), so the
    * owner starts from what the company already has rather than a blank sheet.
    */
+  private async directorySnapshot() {
+    const [people, organization, teams] = await Promise.all([
+      this.store.employees(),
+      this.store.organization(),
+      this.store.teams(),
+    ]);
+    return { people, organization, teams };
+  }
+  private async refreshDirectory() {
+    const table = await this.store.orgTable();
+    if (!table?.rows.some((row) => row.link === "directory")) return;
+    const projected = projectDirectory(
+      table,
+      await this.directorySnapshot(),
+      this.now().toISOString(),
+    );
+    if ((await this.store.orgTable())?.updatedAt !== table.updatedAt)
+      throw new ServiceRefusal(
+        "同期中に表が更新されました。読み直してください。",
+        409,
+      );
+    await this.store.saveOrgTable(projected);
+  }
   async orgTable(): Promise<{ table: OrgTable; seeded: boolean }> {
     this.refuseInChildRoom();
     return await this.currentOrgTable();
@@ -6997,6 +7023,41 @@ export class CompanyService {
     }
     const table = orgTableFrom(input["table"], this.now().toISOString());
     if (typeof table === "string") throw new ServiceRefusal(table);
+    const now = table.updatedAt;
+    if (kept?.rows.some((row) => row.link === "directory")) {
+      const d = await this.directorySnapshot();
+      const plan = directoryChanges(kept, table, d, now);
+      if (
+        (await this.store.orgTable())?.updatedAt !== basedOn ||
+        (await this.store.teams()).updatedAt !== d.teams.updatedAt
+      )
+        throw new ServiceRefusal("編成を読み直してください。", 409);
+      for (const [id, name] of plan.names)
+        await this.store.updateProfile(id, { name });
+      for (const id of plan.titles.keys()) {
+        const role = plan.updated.organization.roles[id];
+        if (role) await this.store.setRole(id, role);
+      }
+      if (
+        JSON.stringify(plan.updated.teams.teams) !==
+        JSON.stringify(d.teams.teams)
+      )
+        await this.store.saveTeams(plan.updated.teams);
+      await this.store.saveOrgTable(plan.table);
+      return { table: plan.table, seeded: false };
+    }
+    if (table.rows.some((row) => row.link))
+      throw new ServiceRefusal("同期行を読み直してください。", 409);
+    if (input["syncDirectory"] === true) {
+      const linked = projectDirectory(
+        table,
+        await this.directorySnapshot(),
+        now,
+        true,
+      );
+      await this.store.saveOrgTable(linked);
+      return { table: linked, seeded: false };
+    }
     await this.store.saveOrgTable(table);
     return { table, seeded: false };
   }
@@ -7075,6 +7136,7 @@ export class CompanyService {
     );
     if (typeof teams === "string") throw new ServiceRefusal(teams);
     await this.store.saveTeams(teams);
+    await this.refreshDirectory();
     return await this.teams();
   }
 
@@ -7115,6 +7177,7 @@ export class CompanyService {
         teams: current.teams.filter((one) => one !== found),
         updatedAt: this.now().toISOString(),
       });
+      await this.refreshDirectory();
       await this.store.appendLog({
         from: caller.id,
         to: EVERYBODY,
@@ -7164,6 +7227,7 @@ export class CompanyService {
     );
     if (typeof teams === "string") return { done: false, reason: teams };
     await this.store.saveTeams(teams);
+    await this.refreshDirectory();
     const saved = teams.teams.find((one) => one.name === name);
     const nameOf = (id: string) =>
       everybody.find((one) => one.id === id)?.name ?? "";
@@ -7246,6 +7310,24 @@ export class CompanyService {
     if (typeof changed === "string") return { done: false, reason: changed };
     const saved = orgTableFrom(changed, this.now().toISOString());
     if (typeof saved === "string") return { done: false, reason: saved };
+    if (
+      table.rows.some((row) => row.link) &&
+      table.rows.some(
+        (row, r) =>
+          row.link &&
+          (row.link !== saved.rows[r]?.link ||
+            table.columns.length !== saved.columns.length ||
+            table.columns.some(
+              (_, c) =>
+                table.cells[r + "," + c]?.text !==
+                saved.cells[r + "," + c]?.text,
+            )),
+      )
+    )
+      return {
+        done: false,
+        reason: "同期行は社長の組織表画面で変更してください。",
+      };
     await this.store.saveOrgTable(saved);
     const what = [
       ...(edit.insertRowsAfter !== undefined
@@ -10379,6 +10461,7 @@ ${next.request ?? ""}`
       );
     }
     const saved = await this.store.setRole(profile.id, role);
+    await this.refreshDirectory();
     // "秘書" in the role field is the appointment itself (ADR 0090): the
     // role the owner reads and the organization agree. A secretary keeps the
     // post until the owner names somebody else or puts it down, so a saved

@@ -40,7 +40,10 @@ export interface OrgTable {
   readonly version: 1;
   /** Each column's width in CSS pixels. */
   readonly columns: readonly { readonly width: number }[];
-  readonly rows: readonly { readonly height?: number }[];
+  readonly rows: readonly {
+    readonly height?: number;
+    readonly link?: string | undefined;
+  }[];
   /** The row that names the columns. */
   readonly header: number;
   /** By `"row,column"`; an empty cell is not kept. */
@@ -94,15 +97,25 @@ export function orgTableFrom(
     if (!isSize(w, ORG_LIMITS.width)) return "列の幅が読めません。";
     outColumns.push({ width: w });
   }
-  const outRows: { height?: number }[] = [];
+  const outRows: { height?: number; link?: string }[] = [];
   for (const one of rows) {
+    const link = ((one ?? {}) as Record<string, unknown>)["link"];
+    if (
+      link !== undefined &&
+      (typeof link !== "string" ||
+        !/^(?:directory|(?:ref[0-9]+[ntg]\|)?[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{0,64})$/u.test(
+          link,
+        ))
+    )
+      return "同期IDが読めません。";
+    const meta = link ? { link } : {};
     const h = ((one ?? {}) as Record<string, unknown>)["height"];
     if (h === undefined || h === null) {
-      outRows.push({});
+      outRows.push(meta);
       continue;
     }
     if (!isSize(h, ORG_LIMITS.height)) return "行の高さが読めません。";
-    outRows.push({ height: h });
+    outRows.push({ ...meta, height: h });
   }
   const header = raw["header"] ?? 0;
   if (
