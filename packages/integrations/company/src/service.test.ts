@@ -4991,7 +4991,9 @@ test("each brief carries the organization table as the owner wrote it, with a cl
       /開発を率いる。/u,
       "the role's words are in the table",
     );
-    assert.match(seeded, /まだ社長が保存していない/u);
+    // Not a secretary or a leader: not told how to edit it (CO-139).
+    assert.doesNotMatch(seeded, /まだ社長が保存していない/u);
+    assert.match(seeded, /秘書かチームのリーダー/u);
     assert.doesNotMatch(seeded, /^# 組織$/mu, "the role tree is not described");
 
     // The owner lays it out their own way: the brief follows, as written.
@@ -5017,13 +5019,14 @@ test("each brief carries the organization table as the owner wrote it, with a cl
       join(store.roomOf(sora.id), "CLAUDE.md"),
       "utf8",
     );
-    assert.match(written, /\| 2 \| ゲーム \| 毎週金曜に遊べる版 \|/u);
-    assert.match(written, /\| 3 \| ↑ \|/u);
-    assert.match(written, /- A2:A3「ゲーム」/u);
+    assert.match(written, /\| 1 \| 仕事 \| ソラ \|/u);
     assert.match(written, /セルは B1 です/u);
+    // Only the header and their own rows (CO-139): the rest is read_org_table.
+    assert.doesNotMatch(written, /毎週金曜に遊べる版/u);
+    assert.match(written, /read_org_table で読めます/u);
     assert.ok(
-      written.includes(saved.table.updatedAt),
-      "the version to edit from",
+      !written.includes(saved.table.updatedAt),
+      "no version to edit from without the tool",
     );
     assert.match(written, /承認ではありません/u);
   } finally {
@@ -9964,5 +9967,78 @@ test("repeats and once are counted apart: a day full of repeats still leaves roo
   } finally {
     bridge.release();
     await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("a run is offered the tools and brief its role uses (CO-139)", async () => {
+  const { bridge, store, service, cleanup } = await talkingCompany();
+  try {
+    const sora = await service.hire(hireSora);
+    const ken = await store.hire({
+      name: "ケン",
+      look: "look-a",
+      agency: "deepseek-api",
+      tool: "claude-code",
+      model: "",
+      effort: "",
+    });
+    await service.saveTeams({
+      basedOn: "",
+      teams: [
+        { name: "開発チーム", members: [sora.id, ken.id], leaders: [ken.id] },
+      ],
+    });
+    const offOf = (index: number) =>
+      (
+        bridge.started[index]?.extraMcpServers?.[0]?.env["OPENCEO_TOOLS_OFF"] ??
+        ""
+      ).split(",");
+
+    // A member who does not post: neither the company-shaping tools nor
+    // Publisher's, and no Publisher paragraph in the room's brief.
+    await (
+      await service.talk(sora.id, { text: "おはよう" })
+    ).done;
+    const member = offOf(0);
+    assert.ok(member.includes("set_team"));
+    assert.ok(member.includes("add_project"));
+    assert.ok(member.includes("publisher_publish"));
+    assert.ok(
+      !member.includes("assign_work"),
+      "everybody gives work to themselves",
+    );
+    const room = await readFile(
+      join(store.roomOf(sora.id), "CLAUDE.md"),
+      "utf8",
+    );
+    assert.doesNotMatch(room, /^# Publisher/mu);
+
+    // Allowed to post: Publisher's tools and paragraph come back.
+    await store.savePostingLevel(sora.id, {
+      level: "ask",
+      setAt: "2026-12-14T00:00:00.000Z",
+      setFrom: "PC",
+    });
+    await (
+      await service.talk(sora.id, { text: "投稿の話" })
+    ).done;
+    const posting = offOf(1);
+    assert.ok(!posting.includes("publisher_publish"));
+    assert.ok(posting.includes("set_team"), "still not a leader");
+    const after = await readFile(
+      join(store.roomOf(sora.id), "CLAUDE.md"),
+      "utf8",
+    );
+    assert.match(after, /^# Publisher/mu);
+
+    // The leader shapes the company; not posting, Publisher's stay off.
+    await (
+      await service.talk(ken.id, { text: "おはよう" })
+    ).done;
+    const leader = offOf(2);
+    assert.ok(!leader.includes("set_team"));
+    assert.ok(leader.includes("publisher_publish"));
+  } finally {
+    await cleanup();
   }
 });

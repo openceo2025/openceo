@@ -164,7 +164,11 @@ test("the brief tells how to read it, where they are, and that it approves nothi
   assert.match(brief, /schedule_later の繰り返し/u);
   assert.match(brief, /edit_org_table/u);
   assert.match(brief, new RegExp(`based_on にこの文字.*|版: ${AT}`, "u"));
-  assert.match(brief, /\| 5 \| ↑ \| サクラ冠 \|/u, "the whole sheet");
+  assert.doesNotMatch(
+    brief,
+    /\| 5 \| ↑ \| サクラ冠 \|/u,
+    "another person's row is left to read_org_table (CO-139)",
+  );
 
   const lost = orgTableBrief({
     table: COMPANY,
@@ -176,12 +180,11 @@ test("the brief tells how to read it, where they are, and that it approves nothi
   assert.match(lost, /まだ社長が保存していない/u);
 });
 
-test("a sheet too big for the brief keeps the header and their own rows, and points to the rest", () => {
+test("the brief keeps the header and their own rows only, and points to the rest (CO-139)", () => {
   const brief = orgTableBrief({
     table: COMPANY,
     seeded: false,
     name: "サクラ冠",
-    budget: 200,
   });
   const text = brief.join("\n");
   assert.match(text, /read_org_table/u);
@@ -191,6 +194,16 @@ test("a sheet too big for the brief keeps the header and their own rows, and poi
     !brief.some((line) => line.startsWith("| 3 ")),
     "another person's rows are left to read_org_table",
   );
+  assert.match(text, /edit_org_table/u, "offered when not said otherwise");
+
+  const member = orgTableBrief({
+    table: COMPANY,
+    seeded: false,
+    name: "サクラ冠",
+    mayEdit: false,
+  }).join("\n");
+  assert.doesNotMatch(member, /edit_org_table/u, "not told of a tool it lacks");
+  assert.match(member, /秘書かチームのリーダー/u);
 });
 
 test("read_org_table answers the whole sheet, or says where to go on", () => {

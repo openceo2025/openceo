@@ -314,3 +314,55 @@ test("the child's room offers only the tools that work on its one folder", async
     child.kill();
   }
 });
+
+test("a run's role leaves out the tools it does not use, and refuses them (CO-139)", async () => {
+  const child = spawn(process.execPath, [SCRIPT], {
+    env: {
+      ...process.env,
+      OPENCEO_ORIGIN: "http://127.0.0.1:9",
+      OPENCEO_RUN_TOKEN: "token-for-asahi-00000000",
+      OPENCEO_TOOLS_OFF: "set_team,edit_org_table,publisher_publish",
+    },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const answers = new Map<number, (value: Record<string, unknown>) => void>();
+  let buffer = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const message = JSON.parse(line) as { id: number };
+      answers.get(message.id)?.(message as unknown as Record<string, unknown>);
+    }
+  });
+  let next = 1;
+  const ask = (method: string, params: unknown = {}) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      const id = next++;
+      answers.set(id, resolve);
+      child.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
+      );
+    });
+  try {
+    await ask("initialize");
+    const listed = (await ask("tools/list"))["result"] as {
+      tools: { name: string }[];
+    };
+    const names = listed.tools.map((one) => one.name);
+    for (const off of ["set_team", "edit_org_table", "publisher_publish"])
+      assert.ok(!names.includes(off), off);
+    for (const on of ["assign_work", "talk_to_colleague", "set_role"])
+      assert.ok(names.includes(on), on);
+    const refused = (
+      await ask("tools/call", { name: "set_team", arguments: { name: "x" } })
+    )["result"] as { isError: boolean; content: { text: string }[] };
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0]?.text ?? "", /役割の回には渡していません/u);
+  } finally {
+    child.kill();
+  }
+});

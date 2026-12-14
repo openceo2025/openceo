@@ -10461,7 +10461,8 @@
       ],
       "evidence": [
         "2026-11-07 the owner asked to implement all of: decisions as one question with buttons, a deadline and a default; morning and evening three-line reports; waiting and autonomous employees; OpenCEO's own handover when somebody stops; token cuts; one place for numbers and a daily integration by the team leader. Local only, then merged to main.",
-        "2026-11-07 on this PC Claude Code 2.1.302 read 39,913 tokens first with the Artifact tools and 27,375 with them denied in the room's settings"
+        "2026-11-07 on this PC Claude Code 2.1.302 read 39,913 tokens first with the Artifact tools and 27,375 with them denied in the room's settings",
+        "2026-12-14 the owner asked to measure first and then cut each brief to its role (CO-139, the brief part). Measured on a copy of the company: room briefs averaged 55,005 bytes (max 58,923) before and 39,628 bytes (max 49,926) after; practices, Publisher paragraph, other teams and company-shaping tools now follow the role (brief-scope.ts). Left pending, not in_progress, because CO-059 holds the one in_progress slot. Not done yet: Artifact per employee, the step cap with wip and continuation, tokens per request."
       ]
     },
     {

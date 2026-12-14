@@ -97,6 +97,12 @@ import {
   memoryLead,
   memorySince,
 } from "./brief.ts";
+import {
+  reachOf,
+  toolsOff,
+  type BriefReach,
+  type RunScope,
+} from "./brief-scope.ts";
 import type { LocalModelsPort } from "./local-models.ts";
 import { StepTranslation, type StepEnvelope } from "./steps.ts";
 import {
@@ -2879,6 +2885,21 @@ export class CompanyService {
       const fresh = work
         ? prompt
         : `${await this.standingLead(profile)}${memoryLead(memory, !this.child)}${prompt}`;
+      // What of the company this run carries (CO-139): work and Publisher's
+      // asks add what they are about; a conversation keeps its room's.
+      const reach = this.child
+        ? undefined
+        : await this.reachFor(
+            profile,
+            work || ask.publisher
+              ? {
+                  project: work?.name ?? "",
+                  folder: work?.folder ?? "",
+                  said: `${said}\n${heard?.text ?? ""}`,
+                  ...(ask.publisher ? { publisher: true } : {}),
+                }
+              : undefined,
+          );
       const request = await this.runRequest(
         profile,
         continued
@@ -2894,9 +2915,11 @@ export class CompanyService {
                 work,
                 ask.granted,
                 heard,
+                reach,
               ),
             }
           : undefined,
+        reach,
       );
       runId = (await this.bridge.startRun(request)).runId;
       if (request.sessionMode === "resume")
@@ -3283,6 +3306,7 @@ export class CompanyService {
     project: Project,
     granted?: { readonly said: string },
     heard?: MemoryEntry,
+    reach?: BriefReach,
   ): Promise<string> {
     const company = await this.store.company();
     const [memory, organization, everybody] = await Promise.all([
@@ -3290,18 +3314,28 @@ export class CompanyService {
       this.store.organization(),
       this.store.employees(),
     ]);
+    const scope = this.child
+      ? undefined
+      : (reach ??
+        (await this.reachFor(profile, {
+          project: project.name,
+          folder: project.folder,
+          said: `${granted?.said ?? ""}\n${heard?.text ?? ""}`,
+        })));
     const brief = employeeBrief({
       organization: await this.organizationLines(
         profile,
         organization,
         everybody,
+        scope,
       ),
-      ...(await this.briefSections(profile)),
+      ...(await this.briefSections(profile, scope)),
       profile,
       company: company.name,
       memory,
       hasConstitution: false,
       child: this.child,
+      ...(scope ? { reach: scope } : {}),
     });
     const space = this.child ? null : await this.projectSpace(project);
     // Where their open work stands, so a fresh session starts from there
@@ -3925,6 +3959,7 @@ export class CompanyService {
     } | null,
     turnId: string,
     work?: { project: Project; instructions: string },
+    reach?: BriefReach,
   ): Promise<StartRunRequest> {
     const agency = agencyOf(profile.agency);
     const provider = profile.tool === "codex" ? "codex" : "claude";
@@ -3983,7 +4018,7 @@ export class CompanyService {
       claudeSettings,
       clientRunId: `openceo-${turnId}`,
       extraMcpServers: [
-        ...(await this.colleagueTools(profile)),
+        ...(await this.colleagueTools(profile, reach)),
         ...(this.child || !work
           ? []
           : await this.runTools(profile.id, work?.project, turnId)),
@@ -4003,17 +4038,22 @@ export class CompanyService {
       this.store.organization(),
       this.store.employees(),
     ]);
+    // The room's brief carries what their role reaches, not one run's work
+    // (CO-139), so it stays the same from one conversation to the next.
+    const reach = this.child ? undefined : await this.reachFor(profile);
     const brief = employeeBrief({
       organization: await this.organizationLines(
         profile,
         organization,
         everybody,
+        reach,
       ),
-      ...(await this.briefSections(profile)),
+      ...(await this.briefSections(profile, reach)),
       profile,
       company: company.name,
       hasConstitution: this.constitution !== null,
       child: this.child,
+      ...(reach ? { reach } : {}),
     });
     await this.store.furnishRoom(
       profile.id,
@@ -5110,6 +5150,7 @@ export class CompanyService {
    */
   private async colleagueTools(
     profile: HiredEmployee,
+    reach?: BriefReach,
   ): Promise<ExtraMcpServer[]> {
     if (!this.colleagueServer) return [];
     const token = await this.store.toolToken(profile.id);
@@ -5125,6 +5166,10 @@ export class CompanyService {
           // The child's room gets the tools for its own work, never the ones
           // that change the company (ADR 0091).
           ...(this.child ? { OPENCEO_CHILD_ROOM: "1" } : {}),
+          // The tools their role does not use are not offered (CO-139).
+          ...(!this.child && reach && toolsOff(reach).length
+            ? { OPENCEO_TOOLS_OFF: toolsOff(reach).join(",") }
+            : {}),
         },
         toolTimeoutSec: 1800,
       },
@@ -6366,6 +6411,7 @@ export class CompanyService {
     profile: HiredEmployee,
     organization: Organization,
     everybody: readonly HiredEmployee[],
+    reach?: BriefReach,
   ): Promise<string[]> {
     if (this.child) return [];
     const [{ table, seeded }, teams] = await Promise.all([
@@ -6375,7 +6421,12 @@ export class CompanyService {
     return [
       ...organizationBrief(withSecretary(organization), everybody, profile.id),
       ...teamsBrief(teams, everybody, profile.id),
-      ...orgTableBrief({ table, seeded, name: profile.name }),
+      ...orgTableBrief({
+        table,
+        seeded,
+        name: profile.name,
+        ...(reach ? { mayEdit: reach.secretary || reach.leader } : {}),
+      }),
     ];
   }
 
@@ -6787,8 +6838,55 @@ export class CompanyService {
 
   // ------------------------------------- the secretary and self-improvement
 
+  /**
+   * What of the company reaches an employee (CO-139, brief-scope.ts): read
+   * from their role, teams, duties, schedules and posting level, and, for one
+   * run, from its project and what it was asked.
+   */
+  private async reachFor(
+    profile: HiredEmployee,
+    run?: RunScope,
+  ): Promise<BriefReach> {
+    const [organization, teams, levels, schedules, projects, duties] =
+      await Promise.all([
+        this.store.organization(),
+        this.store.teams(),
+        this.store.postingLevels(),
+        this.store.schedules(),
+        this.store.projects(),
+        this.store.duties(profile.id),
+      ]);
+    return reachOf(
+      {
+        organization: withSecretary(organization),
+        teams: teams.teams,
+        postingLevels: {
+          [profile.id]: levels[profile.id]?.level ?? DEFAULT_POSTING_LEVEL,
+        },
+        duties: { [profile.id]: duties },
+        schedules: schedules
+          .filter((one) => one.employeeId === profile.id)
+          .map((one) => {
+            const project = projects.find(
+              (each) => each.id === one.projectId,
+            )?.name;
+            return {
+              employeeId: one.employeeId,
+              text: one.text,
+              ...(project ? { project } : {}),
+            };
+          }),
+      },
+      profile.id,
+      run,
+    );
+  }
+
   /** What an employee's brief adds for practices, and for the secretary. */
-  private async briefSections(profile: HiredEmployee): Promise<{
+  private async briefSections(
+    profile: HiredEmployee,
+    reach?: BriefReach,
+  ): Promise<{
     practices: string[];
     secretary?: string[];
     space?: string;
@@ -6819,7 +6917,7 @@ export class CompanyService {
     // What they do again and again, and where (ADR 0098), before practices.
     const duties = dutiesBrief(await this.store.duties(profile.id));
     return {
-      practices: [...duties, ...practicesBrief(improvements)],
+      practices: [...duties, ...practicesBrief(improvements, reach)],
       // What the owner let them do, and when OpenCEO wakes them (ADR 0109).
       permissions: permissionsBrief({
         access: levels[profile.id] ?? DEFAULT_ACCESS,

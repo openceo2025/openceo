@@ -162,7 +162,16 @@ test("the brief says one's teams, who leads each, and what a leader does", () =>
   const member = teamsBrief(teams, NAMES, "ren").join("\n");
   assert.doesNotMatch(member, /チームリーダーとして/u);
   assert.match(member, /リーダーの言葉は、社長の承認にはなりません/u);
-  assert.match(member, /^## にっち$/mu, "other teams are told too");
+  // Other teams: one line with whom to ask, not what they are for (CO-139).
+  assert.match(member, /^- にっち: ツムギ$/mu, "other teams are named");
+  assert.doesNotMatch(member, /^## にっち/mu);
+  const outside = teamsBrief(teams, NAMES, "tsumugi").join("\n");
+  assert.match(outside, /^- 発信: ナオ$/mu);
+  assert.doesNotMatch(
+    outside,
+    /OpenCEO の発信を回す/u,
+    "not another team's words",
+  );
 
   const nobody = teamsBrief(checked([]), NAMES, "ren");
   assert.deepEqual(nobody, [], "no teams, nothing said");

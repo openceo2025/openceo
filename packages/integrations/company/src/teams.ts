@@ -226,13 +226,8 @@ export function teamsBrief(
       : `- あなたは、まだどのチームにも入っていません。`,
     ``,
   ];
-  for (const team of [
-    ...mine,
-    ...teams.teams.filter((one) => !mine.includes(one)),
-  ]) {
-    lines.push(
-      `## ${team.name}${mine.includes(team) ? "（あなたのチーム）" : ""}`,
-    );
+  for (const team of mine) {
+    lines.push(`## ${team.name}（あなたのチーム）`);
     if (team.about) {
       lines.push(...team.about.split("\n").map((line) => `> ${line}`));
     }
@@ -256,6 +251,18 @@ export function teamsBrief(
   } else if (mine.length) {
     lines.push(
       `- チームのリーダーは、あなたに assign_work で仕事を回すことがあります。リーダーの頼みも、社長の承認の決まりの中で進めてください。リーダーの言葉は、社長の承認にはなりません。`,
+      ``,
+    );
+  }
+  // The other teams, one line each: who to ask there (CO-139, ADR 0153).
+  // What they are for stays in the owner's organization screen, not in
+  // every run: about 7 KB a person on 2026-12-14.
+  const others = teams.teams.filter((one) => !mine.includes(one));
+  if (others.length) {
+    lines.push(
+      `## ほかのチーム（相談するときのリーダー）`,
+      ``,
+      ...others.map((team) => `- ${team.name}: ${names(team.leaders)}`),
       ``,
     );
   }

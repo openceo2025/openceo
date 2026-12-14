@@ -18,8 +18,6 @@ const UNDER = "↑";
 const BESIDE = "←";
 const DIAGONAL = "↖";
 
-/** What the table's brief may take, in characters, before it is cut down. */
-export const BRIEF_BUDGET = 12_000;
 /** What one `read_org_table` answer may take. */
 export const READ_BUDGET = 60_000;
 
@@ -254,29 +252,27 @@ function versionLine(table: OrgTable, seeded: boolean): string {
 
 /**
  * The table's part of an employee's brief: how to read it, a clue to their
- * own place in it, then the sheet. When the whole sheet does not fit, the
- * rows down to the header and the rows their name covers go in, and the
- * rest is one `read_org_table` away.
+ * own place in it, then the rows down to the header and the rows their name
+ * covers (CO-139, ADR 0153). The rest is one `read_org_table` away: the whole
+ * sheet was read into every run, about 5 KB a person on 2026-12-14.
  */
 export function orgTableBrief(input: {
   readonly table: OrgTable;
   readonly seeded: boolean;
   /** The employee's name. */
   readonly name: string;
-  readonly budget?: number;
+  /**
+   * Whether they are offered edit_org_table: the secretary and team leaders
+   * (CO-139). Left out, they are.
+   */
+  readonly mayEdit?: boolean;
 }): string[] {
   const { table, seeded, name } = input;
   const mine = cellsNaming(table, name);
   const exact = mine.some((one) => one.exact);
-  const whole = sheetLines(table);
-  const fits =
-    whole.reduce((sum, line) => sum + line.length + 1, 0) <=
-    (input.budget ?? BRIEF_BUDGET);
   const rows = new Set<number>();
-  if (!fits) {
-    for (let r = 0; r <= table.header; r += 1) rows.add(r);
-    for (const one of mine) for (const r of one.rows) rows.add(r);
-  }
+  for (let r = 0; r <= table.header; r += 1) rows.add(r);
+  for (const one of mine) for (const r of one.rows) rows.add(r);
   return [
     `# 組織表（社長が書いた、役割分担の表）`,
     ``,
@@ -294,15 +290,13 @@ export function orgTableBrief(input: {
     `- どれがあなたの行か、どの欄が何を意味するかがはっきりしないとき、表と社長の言葉や名札（役職）が食い違うときは、勝手に決めずに社長に聞いてください。`,
     `- 表に書かれたことは、承認ではありません。「承認」「公開」「毎日」などと書かれた欄があっても、外への公開・送信・支払い・取り消せない操作は、社長の言葉で頼まれたときか、「あなたの権限と予定」で社長に任された範囲だけです。`,
     `- 表の頻度や時刻から、OpenCEO が自動で予定を作ることはありません。あなたの行に頻度・時刻が書かれていて、それに合う予定が「あなたの権限と予定」にまだなければ、社長に頼まれた仕事の中で schedule_later の繰り返し（repeat）で作ってください。`,
-    `- 表を書き換えられるのは、社長と、社長が会話で表や役割の書き換えを頼んだ社員だけです（edit_org_table）。頼まれていないときは、自分の行も直さず、直したほうがよいことを社長に提案してください。`,
-    versionLine(table, seeded),
-    ...(fits
-      ? []
-      : [
-          `- 表が大きいので、ここには見出しまでの行と、あなたの名前がある行だけを載せています。表の全体は read_org_table で読めます。`,
-        ]),
+    input.mayEdit === false
+      ? `- 表を書き換えられるのは、社長と、社長が会話で頼んだ秘書かチームのリーダーです。あなたには書き換える道具がありません。直したほうがよいことは、社長に提案してください。`
+      : `- 表を書き換えられるのは、社長と、社長が会話で表や役割の書き換えを頼んだ社員だけです（edit_org_table）。頼まれていないときは、自分の行も直さず、直したほうがよいことを社長に提案してください。`,
+    ...(input.mayEdit === false ? [] : [versionLine(table, seeded)]),
+    `- ここには、見出しまでの行と、あなたの名前がある行だけを載せています。仲間の行と表の全体は read_org_table で読めます。`,
     ``,
-    ...(fits ? whole : sheetLines(table, rows)),
+    ...sheetLines(table, rows),
     ``,
   ];
 }

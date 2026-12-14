@@ -14,6 +14,8 @@
  *   OPENCEO_RUN_TOKEN  this run's token
  *   OPENCEO_CHILD_ROOM `1` in the child's room (ADR 0091): only the tools
  *                      that work on the one Roblox folder are offered
+ *   OPENCEO_TOOLS_OFF  tool names, comma separated, this run's role does not
+ *                      use (CO-139): neither offered nor answered
  */
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -1153,7 +1155,22 @@ const TOOLS = [
   },
 ];
 
-const OFFERED = CHILD ? TOOLS.filter((one) => !CHILD_OFF.has(one.name)) : TOOLS;
+/**
+ * What this run's role does not use (CO-139, ADR 0153): the tools that change
+ * the company's shape for anybody but the secretary and leaders, Publisher's
+ * for anybody not posting. OpenCEO names them per run; not offered, and
+ * refused if called anyway.
+ */
+const ROLE_OFF = new Set(
+  (process.env["OPENCEO_TOOLS_OFF"] ?? "")
+    .split(",")
+    .map((one) => one.trim())
+    .filter(Boolean),
+);
+
+const OFFERED = TOOLS.filter(
+  (one) => !(CHILD && CHILD_OFF.has(one.name)) && !ROLE_OFF.has(one.name),
+);
 
 /** Tools answered by the company's tool endpoint, as JSON. */
 const COMPANY_TOOLS = new Set([
@@ -1261,6 +1278,11 @@ async function call(
   if (CHILD && CHILD_OFF.has(name))
     return {
       text: "この部屋では、その道具は使えません。ゲーム作りだけができます。",
+      isError: true,
+    };
+  if (ROLE_OFF.has(name))
+    return {
+      text: "この道具は、あなたの役割の回には渡していません。秘書かチームのリーダー（会社の形を変える道具）、投稿する社員（Publisher の道具）に頼んでください。",
       isError: true,
     };
   if (name === "list_colleagues") {
