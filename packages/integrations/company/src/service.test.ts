@@ -3380,6 +3380,80 @@ test("if nothing confirms the window for about two hours, they are woken to try"
   }
 });
 
+const aiPlanEmployee = {
+  name: "アオイ",
+  look: "look-d",
+  agency: "openai-plan",
+  tool: "codex",
+} as const;
+
+const plusWindows = (until = "2026-12-19T04:00:07.000Z"): ProviderMetric[] => [
+  {
+    id: "openai-rate-primary",
+    available: true,
+    value: 100,
+    resetAt: "2026-12-14T13:00:00.000Z",
+  },
+  {
+    id: "openai-rate-secondary",
+    available: true,
+    value: 0,
+    resetAt: until,
+  },
+];
+
+test("a plan change that stops reporting the old window lets another window with room wake them", async () => {
+  for (const oldWindow of [
+    { id: "openai-rate-secondary", available: false },
+    null,
+  ]) {
+    const bridge = new PlanBridge();
+    bridge.windows = plusWindows();
+    const app = await planCompany(bridge, "2026-12-14T09:50:00.000Z");
+    try {
+      const aoi = await app.service.hire(aiPlanEmployee);
+      assert.deepEqual((await app.service.view()).employees[0]?.resting, {
+        until: "2026-12-19T04:00:07.000Z",
+      });
+
+      // The plan moves to Pro: the old weekly window is no longer reported
+      // (unavailable or gone), and the window now reported has room left.
+      bridge.windows = [
+        {
+          id: "openai-rate-primary",
+          available: true,
+          value: 94,
+          resetAt: "2026-12-21T12:49:48.000Z",
+          detail: "Codex PROLITE plan remaining",
+        },
+        ...(oldWindow ? [oldWindow] : []),
+      ];
+      app.advance(61_000);
+      assert.equal((await app.service.view()).employees[0]?.resting, undefined);
+      assert.equal(await app.store.restingNote(aoi.id), null);
+    } finally {
+      await app.cleanup();
+    }
+  }
+});
+
+test("an old window gone with no other window reporting room keeps them asleep", async () => {
+  const bridge = new PlanBridge();
+  bridge.windows = plusWindows();
+  const app = await planCompany(bridge, "2026-12-14T09:50:00.000Z");
+  try {
+    await app.service.hire(aiPlanEmployee);
+    // Neither window says how much is left: that is not evidence of room.
+    bridge.windows = [{ id: "openai-rate-primary", available: false }];
+    app.advance(61_000);
+    assert.deepEqual((await app.service.view()).employees[0]?.resting, {
+      until: "2026-12-19T04:00:07.000Z",
+    });
+  } finally {
+    await app.cleanup();
+  }
+});
+
 /**
  * A plan bridge whose run stops on the plan's limit, the window reading empty
  * from then on; and, once told, one whose next run stays open until released.

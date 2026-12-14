@@ -3890,14 +3890,31 @@ export class CompanyService {
 
     // Only evidence that the window is usable again wakes them: a report of
     // room left, or the tool saying it may be used without saying how much.
+    const hasRoom = (one: ProviderMetric | undefined): boolean =>
+      Boolean(
+        one &&
+        one.available &&
+        ((typeof one.value === "number" && one.value > 0) ||
+          one.status === "allowed"),
+      );
     const mine = metrics?.find((one) => one.id === note.window);
-    const usable = Boolean(
-      mine &&
-      mine.available &&
-      ((typeof mine.value === "number" && mine.value > 0) ||
-        mine.status === "allowed"),
-    );
-    if (usable) {
+    if (hasRoom(mine)) {
+      await this.store.clearRestingNote(profile.id);
+      return null;
+    }
+
+    // A plan change (Plus to Pro, 2026-12-14) can stop reporting the window
+    // that put them to bed and report another window with room instead. The
+    // old window gone or unavailable is not a figure that cannot say: when
+    // another window of the same plan reports room, they can work again.
+    const oldWindowGone = mine === undefined || !mine.available;
+    const otherHasRoom =
+      metrics !== null &&
+      ids.some(
+        (id) =>
+          id !== note.window && hasRoom(metrics.find((one) => one.id === id)),
+      );
+    if (oldWindowGone && otherHasRoom) {
       await this.store.clearRestingNote(profile.id);
       return null;
     }

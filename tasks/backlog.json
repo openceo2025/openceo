@@ -11412,6 +11412,63 @@
         "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 3-5). Employees already had every MCP server on the PC; the owner's decision card offered a per-project field with none withheld as the default.",
         "2026-12-14 withdrawn: the owner answered the decision card with 今のまま（欄は作らない） (keep things as they are; no field). It had been built on the card default before the answer came, and was reverted the same day. Employees keep every MCP server and plugin on the PC. ADR 0168 stays as Rejected."
       ]
+    },
+    {
+      "id": "CO-157",
+      "status": "done",
+      "priority": 396,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-157"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0169-wake-from-a-plan-change-with-another-window.md"
+      ],
+      "title": "Wake a resting plan employee when a plan change reports another window with room",
+      "allowed_paths": [
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/service.test.ts",
+        "docs/**",
+        "tasks/backlog.json",
+        "apps/web/next-env.d.ts"
+      ],
+      "depends_on": [],
+      "outcome": "When the window that put a plan employee to bed is gone or unavailable after a plan change, and another window of the same plan reports room left, restingOf wakes them. The seven stale Codex resting notes were removed and the employees are awake; the six truly empty Claude-plan employees stay resting.",
+      "scope": [
+        "restingOf wake rule for a plan change",
+        "Offline tests",
+        "ADR 0169",
+        "Remove the seven stale openai-plan resting notes on this PC"
+      ],
+      "non_goals": [
+        "No change to Claude plan windows",
+        "No change to when a window still at 0% wakes",
+        "No restart of the running OpenCEO",
+        "The existing local change in apps/web/next-env.d.ts is not part of this work and is left untouched"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "An old window unavailable or gone with another window reporting room wakes the employee",
+        "No window reporting room keeps the employee asleep",
+        "The seven openai-plan employees are awake and the Claude-plan employees stay resting",
+        "Offline tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-14 15:04 UTC the owner said they switched ChatGPT from Plus to Pro and asked to wake the ChatGPT employees. Their resting.json pointed at openai-rate-secondary until 2026-12-19T04:00:07Z while the bridge reported openai-rate-primary at 94% and secondary unavailable."
+      ]
     }
   ]
 }
