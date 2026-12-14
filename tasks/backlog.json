@@ -11356,6 +11356,61 @@
       "evidence": [
         "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-6). The Publisher owner confirmed that independently_verified false is by design and asked for the sentence."
       ]
+    },
+    {
+      "id": "CO-156",
+      "status": "done",
+      "priority": 395,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-156"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0168-a-project-can-keep-mcp-servers-out-of-its-work.md"
+      ],
+      "title": "A project can keep MCP servers out of its work",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "The owner names MCP servers a project's work does not get. Claude Code work in that project starts with them denied by whole server; none by default, as before.",
+      "scope": [
+        "Project withheldMcp, store and service setter",
+        "claudeSettings.disallowedTools for work runs",
+        "Office row and text box",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No change for Codex employees yet",
+        "No change to conversations",
+        "Plugin skills are not withheld"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "None withheld by default: every server, as before",
+        "Named servers reach the bridge as mcp__<name> for work in that project",
+        "OpenCEO's own servers and unreadable names are refused",
+        "Clearing the field gives every server again"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 3-5). Employees already had every MCP server on the PC; the owner's decision card offered a per-project field with none withheld as the default."
+      ]
     }
   ]
 }

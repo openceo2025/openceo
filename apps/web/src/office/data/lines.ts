@@ -291,6 +291,14 @@ export const LINES = {
     sharedMembers: "なし（共有の基盤。誰でも使えます）",
     share: "共有の基盤にする（担当なしで誰でも使う）",
     unshare: "共有の基盤をやめる",
+    /** MCP servers a project's work does not get (ADR 0168). */
+    mcp: "渡さない MCP",
+    mcpNone: "なし（この PC の MCP を全部渡す）",
+    mcpAsk:
+      "このプロジェクトの仕事で渡さない MCP の名前を、読点かカンマで区切って書いてください（例: Roblox_Studio, github）。空にすると、また全部渡します。openceo と mind_atlas は外せません。いまは Claude Code の社員だけに効きます。",
+    /** {names} */
+    mcpSet: "次に始まる仕事から、MCP の {names} を渡しません。",
+    mcpCleared: "次に始まる仕事から、この PC の MCP をまた全部渡します。",
     /** One at a time on a foundation (ADR 0096). */
     oneAtATime: "同時に使えるのは",
     oneOn: "1人だけ（順番に使う）",

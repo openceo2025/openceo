@@ -253,6 +253,14 @@ export class CompanyClient {
     });
   }
 
+  /** The MCP servers a project's work does not get; "" for none (ADR 0168). */
+  setProjectMcp(projectId: string, withheldMcp: string): Promise<unknown> {
+    return this.call("/projects/mcp", {
+      method: "POST",
+      body: { projectId, withheldMcp },
+    });
+  }
+
   /** Asks an employee to work in a project. */
   work(employeeId: string, projectId: string, text: string): Promise<TurnView> {
     return this.call<TurnView>(

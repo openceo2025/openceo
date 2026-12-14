@@ -447,6 +447,8 @@ export interface CompanyLink {
     }): Promise<AttentionView>;
     test(): Promise<{ sent: readonly string[]; failed: readonly string[] }>;
   };
+  /** The MCP servers a project's work does not get; "" for none (ADR 0168). */
+  setProjectMcp?(projectId: string, withheldMcp: string): Promise<unknown>;
   /** Sets where new projects are made; "" for where the others are (ADR 0086). */
   setProjectsRoot?(folder: string): Promise<unknown>;
   /** Turns pressing 許可する on every request on or off (ADR 0147). */
@@ -1625,6 +1627,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   let toEverybody = false;
   /** True while the text box takes where new projects go (ADR 0086). */
   let choosingRoot = false;
+  /** The project whose withheld MCP servers the text box takes (ADR 0168). */
+  let mcpFor: string | null = null;
   /** True while the text box takes a new project. */
   let addingProject = false;
   /** Whom and in which project the text box asks for work. */
@@ -2856,6 +2860,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       !toEverybody &&
       !addingProject &&
       !choosingRoot &&
+      !mcpFor &&
       !workFor &&
       compose.hidden
     )
@@ -2867,6 +2872,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     toEverybody = false;
     addingProject = false;
     choosingRoot = false;
+    mcpFor = null;
     workFor = null;
     composing = null;
     enteringCode = false;
@@ -4378,6 +4384,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       sendProjectsRoot();
       return;
     }
+    if (mcpFor) {
+      sendProjectMcp(mcpFor);
+      return;
+    }
     if (workFor) {
       sendWork();
       return;
@@ -4596,6 +4606,61 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     field.placeholder = LINES.work.root;
     send.disabled = false;
     field.focus();
+  }
+
+  /** Which MCP servers a project's work does not get (ADR 0168). */
+  function openProjectMcp(projectId: string): void {
+    const project = (companyView?.projects ?? []).find(
+      (one) => one.id === projectId,
+    );
+    if (!project) return;
+    say(null, LINES.work.mcpAsk, [], project.name);
+    choices.replaceChildren();
+    choiceButtons = [];
+    composing = null;
+    mcpFor = projectId;
+    compose.hidden = false;
+    attachShown();
+    field.value = (project.withheldMcp ?? []).join(", ");
+    field.placeholder = LINES.work.mcp;
+    send.disabled = false;
+    field.focus();
+  }
+
+  function sendProjectMcp(projectId: string): void {
+    const set = company?.setProjectMcp;
+    if (!set) return;
+    const words = field.value.trim();
+    send.disabled = true;
+    set
+      .call(company, projectId, words)
+      .then((saved) => {
+        closeCompose();
+        const names =
+          (saved as { withheldMcp?: readonly string[] } | null)?.withheldMcp ??
+          [];
+        if (companyView) {
+          applyView({
+            ...companyView,
+            // Empty is none withheld, as the row reads it.
+            projects: (companyView.projects ?? []).map((one) =>
+              one.id === projectId ? { ...one, withheldMcp: [...names] } : one,
+            ),
+          });
+        }
+        say(
+          null,
+          names.length > 0
+            ? fill(LINES.work.mcpSet, { names: names.join("、") })
+            : LINES.work.mcpCleared,
+          [CLOSE()],
+          LINES.work.mcp,
+        );
+      })
+      .catch((error: unknown) => {
+        send.disabled = false;
+        line.textContent = fill(LINES.work.failed, { error: messageOf(error) });
+      });
   }
 
   function sendProjectsRoot(): void {
@@ -6676,6 +6741,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (company && at.id === "projectsRoot") {
       closeMenu();
       openProjectsRoot();
+      return;
+    }
+    if (company && at.id === "projectMcp") {
+      closeMenu();
+      openProjectMcp(at.ref ?? "");
       return;
     }
     if (company && at.id === "autoApproveToggle") {

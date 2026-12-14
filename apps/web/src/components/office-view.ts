@@ -249,6 +249,8 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
         client.setProjectShared(projectId, shared),
       setProjectOneAtATime: (projectId, on) =>
         client.setProjectOneAtATime(projectId, on),
+      setProjectMcp: (projectId, withheldMcp) =>
+        client.setProjectMcp(projectId, withheldMcp),
       openPage: (path) => {
         window.open(path, "_blank", "noopener");
       },
