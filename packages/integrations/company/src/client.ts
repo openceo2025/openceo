@@ -1,4 +1,4 @@
-import type { CoordinationView } from "./coordination-view.ts";
+import type { ScheduleRunsView } from "./schedule-runs.ts";
 import type { OrgTable } from "./org-table.ts";
 import type { RequestsView } from "./request-list.ts";
 import type { TeamDraft, TeamsView } from "./teams.ts";
@@ -533,11 +533,12 @@ export class CompanyClient {
     return this.call("/requests");
   }
 
-  /** What each posting employee remembers, and its KPI (ADR 0131). */
-  coordination(): Promise<CoordinationView> {
-    return this.call("/coordination");
+  /** Each schedule's runs and the result it last reported (ADR 0137). */
+  scheduleRuns(): Promise<ScheduleRunsView> {
+    return this.call("/schedule-runs");
   }
 
+  /** What each posting employee remembers, and its KPI (ADR 0131). */
   dreaming(): Promise<DreamingView> {
     return this.call("/dreaming");
   }

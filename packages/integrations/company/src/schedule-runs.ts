@@ -1,4 +1,3 @@
-import type { CoordinationState } from "./coordination.ts";
 import { scheduleResultFrom, type ScheduleResult } from "./answer-inbox.ts";
 import type { TurnView } from "./types.ts";
 export interface ScheduleProgress {
@@ -8,9 +7,8 @@ export interface ScheduleProgress {
   readonly unchanged: number;
   readonly result: ScheduleResult | null;
 }
-export interface CoordinationView {
-  readonly state: CoordinationState;
-  readonly names: Readonly<Record<string, string>>;
+/** Each schedule's runs and the result it last reported (ADR 0137, ADR 0157). */
+export interface ScheduleRunsView {
   readonly schedules: readonly ScheduleProgress[];
   readonly at: string;
 }

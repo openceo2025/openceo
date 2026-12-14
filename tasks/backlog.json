@@ -10737,6 +10737,70 @@
       "evidence": [
         "2026-12-14 the owner asked to fix the record_schedule_result refusal reported by Sui on 2026-11-30 (daily 07:30 occurrence, project openceo-publisher)."
       ]
+    },
+    {
+      "id": "CO-145",
+      "status": "done",
+      "priority": 387,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-145"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0134-checked-work-graphs-and-learning.md",
+        "docs/decisions/0137-work-and-learning-progress.md",
+        "docs/decisions/0157-remove-work-graphs-and-learning-candidates.md"
+      ],
+      "title": "Remove the unused work graph and learning candidate tools",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/app/schedule-runs/**",
+        "apps/web/src/app/work-graphs/**",
+        "apps/web/src/app/api/company/schedule-runs/**",
+        "apps/web/src/app/api/company/coordination/**",
+        "apps/web/src/components/schedule-runs-view.ts",
+        "apps/web/src/components/work-graphs-view.ts",
+        "apps/web/src/components/dreaming-view.ts",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "The nine tools of ADR 0134 (create/read/advance_work_graph, check_work_graph_node, link_work_graph_run, write_learning_candidate, read_learning_batch, promote/retire_learning_candidate) are no longer offered or answered, no run end writes an episode and no brief carries graph or learning context. The read-only schedule section of the ADR 0137 page stays at /schedule-runs. An existing coordination.json is neither read, rewritten nor deleted.",
+      "scope": [
+        "Remove the tools from the MCP list, the company tool endpoint and the service",
+        "Remove the coordination desk, its store methods and the episode written at every run end",
+        "Keep the schedule execution records view as /schedule-runs without the graph and learning sections",
+        "Record the removal in a new ADR and mark ADR 0134 and the graph part of ADR 0137 as withdrawn",
+        "Offline test that the nine tools are refused and an existing coordination.json is left as it was"
+      ],
+      "non_goals": [
+        "No change to posting learning (read_posting_learning_batch, write/retire_posting_principles, posting experience)",
+        "No change to work states (ADR 0124) or practices",
+        "No change to the publication attempt marker",
+        "No deletion of company data; no restart of the running company"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "None of the nine tools is listed by the MCP server or answered by the service",
+        "Ending a project run writes nothing to coordination.json",
+        "The schedule execution records page still builds and reads its records"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to remove the work graph and learning candidate tools (weekly check item 2A). Company records: 2,535 turns, the nine names appear only in the 2026-12-14 request and reply; coordination.json holds 0 graphs, 0 candidates, cursor 0 and 413 automatically written inconclusive episodes."
+      ]
     }
   ]
 }

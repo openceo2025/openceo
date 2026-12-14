@@ -1,0 +1,80 @@
+.work-page {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #f4f5f7;
+  color: #1d2330;
+  font:
+    14px system-ui,
+    "Yu Gothic UI",
+    sans-serif;
+}
+.work-body {
+  overflow: auto;
+  padding: 12px 20px 48px;
+}
+.work-nav {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  margin-left: auto;
+}
+.work-nav a {
+  color: #305b9b;
+}
+.work-nav button {
+  border: 1px solid #c5ccd6;
+  border-radius: 6px;
+  background: white;
+  padding: 6px 12px;
+  color: #1d2330;
+  cursor: pointer;
+}
+.work-card,
+.work-body > p {
+  max-width: 1100px;
+  margin: 12px auto;
+}
+.work-card {
+  padding: 20px;
+  border: 1px solid #d5d9e0;
+  border-radius: 10px;
+  background: white;
+}
+.work-card h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+.work-learning {
+  border-top: 1px solid #e1e5eb;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.work-learning summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.work-muted {
+  font-size: 12px;
+  color: #657086;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.work-warning {
+  font-size: 12px;
+  color: #875d23;
+  line-height: 1.7;
+}
+@media (max-width: 650px) {
+  .work-body {
+    padding: 8px 10px 40px;
+  }
+  .work-nav {
+    gap: 10px;
+    margin-left: 0;
+  }
+  .work-card {
+    padding: 14px;
+  }
+}

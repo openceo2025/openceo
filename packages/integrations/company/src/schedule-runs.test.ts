@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { scheduleProgress } from "./coordination-view.ts";
+import { scheduleProgress } from "./schedule-runs.ts";
 import type { TurnView } from "./types.ts";
 test("scheduler engine endings and unknown business results remain distinct", () => {
   const result = {

@@ -33,15 +33,6 @@ const CHILD_OFF = new Set([
   "read_account_posting_experience",
   "publisher_reconcile_publication",
   "publisher_record_observation",
-  "link_work_graph_run",
-  "retire_learning_candidate",
-  "promote_learning_candidate",
-  "write_learning_candidate",
-  "read_learning_batch",
-  "check_work_graph_node",
-  "advance_work_graph",
-  "read_work_graph",
-  "create_work_graph",
   "publisher_intake_request",
   "publisher_review_request",
   "note_my_duty",
@@ -145,135 +136,6 @@ const TOOLS = [
         observation: { type: "object" },
       },
       required: ["request_id", "destination", "observation"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "link_work_graph_run",
-    description:
-      "Resolve a lost launch acknowledgement by linking an already existing run with the exact graph/node/attempt marker. Never dispatch or resend.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string" },
-        based_on: { type: "integer" },
-        node: { type: "string" },
-        turn_id: { type: "string" },
-      },
-      required: ["id", "based_on", "node", "turn_id"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "retire_learning_candidate",
-    description:
-      "Retire reference knowledge that no longer applies; retain its audit trail and consumed source cursor.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" }, reason: { type: "string" } },
-      required: ["id", "reason"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "promote_learning_candidate",
-    description:
-      "Activate a reviewed candidate from another employee. Retain sources and previous version; never change authority, model, KPI or posting settings.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" }, reason: { type: "string" } },
-      required: ["id", "reason"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "write_learning_candidate",
-    description:
-      "Keep a candidate with all source episode ids from the latest batch. Does not change active principles or read cursor. Another employee must review it.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        based_on: { type: "integer" },
-        project: { type: "string" },
-        sources: { type: "array", items: { type: "string" } },
-        principles: { type: "array", maxItems: 7, items: { type: "string" } },
-      },
-      required: ["based_on", "project", "sources", "principles"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "read_learning_batch",
-    description:
-      "Read the oldest unread bounded evidence batch, including failures and unknowns. Draft a project-scoped reference candidate. Learning is not permission or proof of success.",
-    inputSchema: {
-      type: "object",
-      properties: {},
-      required: [],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "check_work_graph_node",
-    description:
-      "Review a finished worker against every criterion, with evidence references. Use inconclusive when unverifiable; it is not a failed send. A separate coordinator checks the worker.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string" },
-        based_on: { type: "integer" },
-        node: { type: "string" },
-        result: { enum: ["pass", "fail", "inconclusive", "blocked"] },
-        reason: { type: "string" },
-        checked_criteria: { type: "array", items: { type: "string" } },
-        evidence: { type: "array", items: { type: "string" } },
-      },
-      required: [
-        "id",
-        "based_on",
-        "node",
-        "result",
-        "reason",
-        "checked_criteria",
-        "evidence",
-      ],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "advance_work_graph",
-    description:
-      "Start up to four ready nodes through normal authorized assign_work. Requires current version. Failed local nodes alone can retry within limits; unknown/external effects never auto retry.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" }, based_on: { type: "integer" } },
-      required: ["id", "based_on"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "read_work_graph",
-    description:
-      "Inspect persisted graph nodes, actual run references, checks and progress. No run is considered done merely because its model returned.",
-    inputSchema: {
-      type: "object",
-      properties: { id: { type: "string" } },
-      required: [],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "create_work_graph",
-    description:
-      "Create a dependency graph using existing employees/projects. Each node needs task, assignee, project, dependencies, resources, criteria, effect(local/external), max_attempts(1..3). This records a plan, grants no authority.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        id: { type: "string" },
-        title: { type: "string" },
-        nodes: { type: "array", maxItems: 40, items: { type: "object" } },
-      },
-      required: ["id", "title", "nodes"],
       additionalProperties: false,
     },
   },
@@ -1179,15 +1041,6 @@ const COMPANY_TOOLS = new Set([
   "read_account_posting_experience",
   "publisher_reconcile_publication",
   "publisher_record_observation",
-  "link_work_graph_run",
-  "retire_learning_candidate",
-  "promote_learning_candidate",
-  "write_learning_candidate",
-  "read_learning_batch",
-  "check_work_graph_node",
-  "advance_work_graph",
-  "read_work_graph",
-  "create_work_graph",
   "publisher_intake_request",
   "publisher_review_request",
   "note_my_duty",

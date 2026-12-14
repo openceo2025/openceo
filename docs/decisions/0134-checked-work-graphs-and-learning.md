@@ -1,6 +1,8 @@
 # ADR 0134: checked employee work graphs and reference learning
 
-Status: Accepted. 2026-11-10, explicitly requested by the owner.
+Status: Superseded on 2026-12-14 (withdrawn) by [ADR 0157](0157-remove-work-graphs-and-learning-candidates.md) (CO-145). Accepted 2026-11-10, explicitly requested by the owner.
+
+> 2026-12-14 取り下げ: 9個の道具は一度も呼ばれず（2,535 回のやりとり）、仕事グラフ 0 件・学びの候補 0 件でした。社長の決定で道具と仕組みを外しました。`coordination.json` は消さずに残しています。
 
 ## Context
 

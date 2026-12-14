@@ -444,15 +444,11 @@ export function isRestNote(value: unknown): value is RestNote {
   );
 }
 
-import { EMPTY_COORDINATION, type CoordinationState } from "./coordination.ts";
-
 import type { PostingProfileVersion } from "./account-experience.ts";
 export interface CompanyRecords {
   publicationAttempts(): Promise<string[]>;
   notePublicationAttempt(turnId: string): Promise<void>;
   postingProfileVersions(): Promise<PostingProfileVersion[]>;
-  coordination(): Promise<CoordinationState>;
-  saveCoordination(state: CoordinationState): Promise<void>;
   roomOf(id: string): string;
   company(): Promise<CompanyRecord>;
   employees(): Promise<HiredEmployee[]>;
@@ -1073,13 +1069,6 @@ export class MemoryRecords implements CompanyRecords {
   }
   async notePublicationAttempt(turnId: string): Promise<void> {
     this.attemptedPublications.add(turnId);
-  }
-  private coordinationState: CoordinationState = EMPTY_COORDINATION;
-  async coordination(): Promise<CoordinationState> {
-    return structuredClone(this.coordinationState);
-  }
-  async saveCoordination(state: CoordinationState): Promise<void> {
-    this.coordinationState = structuredClone(state);
   }
 
   private states: WorkState[] = [];

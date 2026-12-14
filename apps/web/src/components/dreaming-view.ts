@@ -79,7 +79,11 @@ function TopBar(): ReactElement {
     { className: "org-top" },
     h("a", { className: "org-back", href: "/" }, "← オフィス"),
     h("h1", { className: "org-title" }, "発信の記憶"),
-    h("a", { className: "org-back", href: "/work-graphs" }, "仕事と学習 →"),
+    h(
+      "a",
+      { className: "org-back", href: "/schedule-runs" },
+      "定期実行の記録 →",
+    ),
     h(
       "a",
       { className: "org-back dream-link", href: "/permissions" },

@@ -48,11 +48,6 @@ import {
   type WorkNotice,
 } from "./records.ts";
 import {
-  EMPTY_COORDINATION,
-  parseCoordination,
-  type CoordinationState,
-} from "./coordination.ts";
-import {
   isPostingProfileVersion,
   type PostingProfileVersion,
 } from "./account-experience.ts";
@@ -902,23 +897,6 @@ export class CompanyStore implements CompanyRecords {
       join(this.root, "publication-attempts.jsonl"),
       `${JSON.stringify({ schemaVersion: 1, turnId, at: this.now().toISOString() })}\n`,
       "utf8",
-    );
-  }
-  async coordination(): Promise<CoordinationState> {
-    let text: string;
-    try {
-      text = await readFile(join(this.root, "coordination.json"), "utf8");
-    } catch (error) {
-      if ((error as { code?: string }).code === "ENOENT")
-        return structuredClone(EMPTY_COORDINATION);
-      throw error;
-    }
-    return parseCoordination(JSON.parse(text));
-  }
-  async saveCoordination(state: CoordinationState): Promise<void> {
-    await writeJson(
-      join(this.root, "coordination.json"),
-      parseCoordination(state),
     );
   }
 

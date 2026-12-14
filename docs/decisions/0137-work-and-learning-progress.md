@@ -1,6 +1,6 @@
 # ADR 0137: bounded consolidation and visible work/learning progress
 
-Status: Accepted. 2026-11-10, owner-requested adoption implementation.
+Status: Accepted. 2026-11-10, owner-requested adoption implementation. Partly withdrawn on 2026-12-14 by [ADR 0157](0157-remove-work-graphs-and-learning-candidates.md): the graph and learning sections of the dashboard are gone; the schedule execution records moved to `/schedule-runs`.
 
 ## Decision
 

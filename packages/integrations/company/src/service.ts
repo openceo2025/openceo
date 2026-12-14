@@ -5,14 +5,10 @@ import {
   type TurnSource,
 } from "./answer-inbox.ts";
 import { postingLearningBatch } from "./posting-learning.ts";
-import {
-  scheduleProgress,
-  type CoordinationView,
-} from "./coordination-view.ts";
+import { scheduleProgress, type ScheduleRunsView } from "./schedule-runs.ts";
 import { accountExperience } from "./account-experience.ts";
 import { PublicationProjector, publicationId } from "./publication-events.ts";
 import type { RunTools } from "./scoped-tools.ts";
-import { COORDINATION_TOOLS, CoordinationDesk } from "./coordination.ts";
 import { expiredWaitNotes, waitStaleness } from "./wait-notes.ts";
 import { mkdir, stat } from "node:fs/promises";
 import { teamColour } from "./team-colours.ts";
@@ -3021,7 +3017,7 @@ export class CompanyService {
         (one) => one.assignee === profile.id,
       ),
     );
-    return `${await this.coordination().context(profile.id)}${posting}${lines.length > 0 ? `${lines.join("\n")}\n` : ""}`;
+    return `${posting}${lines.length > 0 ? `${lines.join("\n")}\n` : ""}`;
   }
 
   /**
@@ -3122,23 +3118,6 @@ export class CompanyService {
       });
       this.workStateWrites = write.catch(() => undefined);
       const state = await write;
-      if (turn.projectId && !turn.said.includes("仕事: ")) {
-        await this.coordination().recordEpisode({
-          id: `turn/${turn.id}`,
-          graph: "",
-          node: "",
-          project: turn.projectId,
-          outcome: "inconclusive",
-          reason: outcome.ok
-            ? "実行終了。業務成果は未検査。"
-            : outcome.error.slice(0, 400),
-          evidence: [
-            `turn:${turn.id}`,
-            `work-state:${state.id}@${String(state.version)}`,
-          ],
-          at: now,
-        });
-      }
       this.turnStates.set(turn.id, {
         way:
           state.via === "machine"
@@ -5514,43 +5493,11 @@ export class CompanyService {
     };
   }
 
-  /**
-   * The caller's own posting records, newest first, bounded: at most a dozen
-   * posts with their notes and latest numbers. Older ones with `before`.
-   */
-  async coordinationView(): Promise<CoordinationView> {
+  /** Each schedule's runs and the result it last reported (ADR 0137). */
+  async scheduleRunsView(): Promise<ScheduleRunsView> {
     this.refuseInChildRoom();
-    const [state, people, turns] = await Promise.all([
-      this.store.coordination(),
-      this.store.employees(),
-      this.store.turnsByEmployee(),
-    ]);
-    const byId = new Map(
-      [...turns.values()].flat().map((one) => [one.id, one]),
-    );
-    const projected = {
-      ...state,
-      graphs: state.graphs.map((graph) => ({
-        ...graph,
-        nodes: graph.nodes.map((node) => {
-          const actual = node.turnId ? byId.get(node.turnId) : undefined;
-          return node.status === "running" &&
-            actual &&
-            !["starting", "running"].includes(actual.status)
-            ? {
-                ...node,
-                status: "checking" as const,
-                reason:
-                  actual.error ||
-                  "実行が終わっています。成果を検査してください。",
-              }
-            : node;
-        }),
-      })),
-    };
+    const turns = await this.store.turnsByEmployee();
     return {
-      state: projected,
-      names: Object.fromEntries(people.map((one) => [one.id, one.name])),
       schedules: scheduleProgress([...turns.values()].flat()),
       at: this.now().toISOString(),
     };
@@ -8985,8 +8932,6 @@ export class CompanyService {
     ) {
       this.refuseInChildRoom();
     }
-    if ((COORDINATION_TOOLS as readonly unknown[]).includes(fields["tool"]))
-      return this.coordinateFor(token, String(fields["tool"]), args);
     const publisherActions: Record<string, string> = {
       publisher_list_requests: "list",
       publisher_get_request: "get",
@@ -9149,117 +9094,6 @@ export class CompanyService {
 
   /** Writes one at a time, so a version is checked against the newest. */
   private workStateWrites: Promise<unknown> = Promise.resolve();
-  private coordinationDesk: CoordinationDesk | null = null;
-  private coordination(): CoordinationDesk {
-    this.coordinationDesk ??= new CoordinationDesk(this.store);
-    return this.coordinationDesk;
-  }
-
-  async coordinateFor(
-    token: unknown,
-    tool: string,
-    args: Record<string, unknown>,
-  ): Promise<unknown> {
-    this.refuseInChildRoom();
-    const caller = await this.requireEmployee(await this.requireCaller(token));
-    const attempted = new Set(await this.store.publicationAttempts());
-    const people = await this.store.employees();
-    const projects = await this.store.projects();
-    const asking = await this.ownerAsking(caller.id);
-    let input = args;
-    if (tool === "create_work_graph" && Array.isArray(args["nodes"])) {
-      input = {
-        ...args,
-        nodes: args["nodes"].map((raw: unknown) => {
-          if (!raw || typeof raw !== "object")
-            throw new ServiceRefusal("作業の項目が必要です。");
-          const node = raw as Record<string, unknown>;
-          const employee = people.find(
-            (one) =>
-              one.id === node["assignee"] || one.name === node["assignee"],
-          );
-          const project = projects.find(
-            (one) => one.id === node["project"] || one.name === node["project"],
-          );
-          if (!employee || !project)
-            throw new ServiceRefusal(
-              "既存の担当社員とプロジェクトを指定してください。",
-            );
-          return { ...node, assignee: employee.id, project: project.id };
-        }),
-      };
-    }
-    try {
-      return await this.coordination().use(
-        caller.id,
-        tool,
-        input,
-        {
-          now: () => this.now().toISOString(),
-          turn: async (id) => {
-            const turn = await this.store.turn(id);
-            return turn
-              ? {
-                  status: turn.status,
-                  error: turn.error,
-                  publicationAttempted: attempted.has(turn.id),
-                  employeeId: turn.employeeId,
-                  ...(turn.projectId ? { projectId: turn.projectId } : {}),
-                  said: turn.said,
-                }
-              : null;
-          },
-          assign: async (node, graph) => {
-            const employee = people.find((one) => one.id === node.assignee);
-            const project = projects.find((one) => one.id === node.project);
-            if (!employee || !project || employee.id === caller.id)
-              return {
-                started: false,
-                turnId: null,
-                reason:
-                  "既存の別担当社員に割り当ててください。実行中の自分には重ねて開始しません。",
-              };
-            const answer = await this.assignWork(token, {
-              name: employee.name,
-              project: project.id,
-              request: `${node.task}\n仕事: ${graph.id}/${node.id}、試行 ${String(node.attempts)}。\n完了条件: ${node.criteria.join(" / ")}\n依存先の成果: ${graph.nodes
-                .filter((one) => node.dependencies.includes(one.id))
-                .map((one) => `${one.id}: ${one.evidence.join(", ")}`)
-                .join(
-                  "; ",
-                )}\n終了時は成果・検査結果・未確認点・根拠を返してください。グラフや学習は新しい権限を与えません。`,
-            });
-            const turn =
-              answer.answered && answer.turnId
-                ? await this.store.turn(answer.turnId)
-                : null;
-            if (
-              turn &&
-              (turn.employeeId !== employee.id ||
-                turn.projectId !== project.id ||
-                !turn.said.includes(
-                  `仕事: ${graph.id}/${node.id}、試行 ${String(node.attempts)}。`,
-                ))
-            )
-              return {
-                started: false,
-                turnId: null,
-                reason:
-                  "実行の応答が作業の識別子と一致しません。照合してください。",
-              };
-            return {
-              started: answer.answered,
-              turnId: turn?.id ?? null,
-              reason: answer.reason,
-            };
-          },
-        },
-        asking?.id ?? null,
-      );
-    } catch (error) {
-      throw new ServiceRefusal(describe(error));
-    }
-  }
 
   /**
    * One work state by id, or the open ones: the caller's, or everybody's

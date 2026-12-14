@@ -9661,79 +9661,52 @@ test("every ended turn is measured once, counts and ids only, and set side by si
   }
 });
 
-test("CO-115 graph tools dispatch through existing authorization and persist across restart", async () => {
+test("CO-145 the work graph and learning candidate tools are gone, and the file they kept is left as it was (ADR 0157)", async () => {
   const { bridge, store, service, cleanup } = await talkingCompany();
-  const folder = await mkdtemp(join(tmpdir(), "openceo-graph-"));
   try {
     const leader = await service.hire(hireSora);
-    const worker = await service.hire({
-      ...hireSora,
-      name: "アオイ",
-      look: "look-d",
-    });
-    await service.setSecretary({ employeeId: leader.id });
-    await service.addProject({ text: `Graph project\n${folder}` });
-    const conversation = await service.talk(leader.id, {
-      text: "依存を持つ仕事を実装して",
-    });
+    const conversation = await service.talk(leader.id, { text: "おはよう" });
     await conversation.done;
     const token = tokenOf(bridge.started[0]);
-    await service.useTool(token, {
-      tool: "create_work_graph",
-      args: {
-        id: "integration-graph",
-        title: "Integration",
-        nodes: [
-          {
-            id: "implement",
-            task: "Make artifact",
-            assignee: worker.name,
-            project: "Graph project",
-            criteria: ["artifact exists"],
-            resources: ["fixture"],
-            effect: "local",
-          },
-        ],
-      },
+    const kept = join(store.dataDir, "coordination.json");
+    const before = JSON.stringify({
+      schemaVersion: 1,
+      graphs: [],
+      episodes: [],
+      candidates: [],
+      cursor: 0,
     });
-    await service.useTool(token, {
-      tool: "advance_work_graph",
-      args: { id: "integration-graph", based_on: 1 },
-    });
-    await service.idle();
-    const work = await store.latestTurn(worker.id);
-    assert.ok(work?.projectId);
-    assert.match(work?.said ?? "", /仕事: integration-graph\/implement/u);
-    const restarted = new CompanyStore(store.dataDir);
-    assert.equal(
-      (await restarted.coordination()).graphs[0]?.nodes[0]?.turnId,
-      work?.id,
-    );
-    await service.useTool(token, {
-      tool: "read_work_graph",
-      args: { id: "integration-graph" },
-    });
-    assert.equal(
-      (await store.coordination()).graphs[0]?.nodes[0]?.status,
-      "checking",
-    );
-    await assert.rejects(
-      service.useTool("not-an-employee-token", { tool: "read_work_graph" }),
-    );
-    const child = new CompanyService({
-      store,
-      bridge,
-      constitution: null,
-      child: true,
-    });
-    await assert.rejects(child.useTool(token, { tool: "read_work_graph" }));
-    assert.equal(
-      (await restarted.coordination()).graphs[0]?.nodes[0]?.check,
-      null,
-    );
+    await writeFile(kept, before, "utf8");
+    for (const tool of [
+      "create_work_graph",
+      "read_work_graph",
+      "advance_work_graph",
+      "check_work_graph_node",
+      "link_work_graph_run",
+      "write_learning_candidate",
+      "read_learning_batch",
+      "promote_learning_candidate",
+      "retire_learning_candidate",
+    ])
+      await assert.rejects(
+        service.useTool(token, { tool, args: {} }),
+        /そんな道具はありません/u,
+      );
+    const project = await mkdtemp(join(tmpdir(), "openceo-no-graph-"));
+    try {
+      await service.addProject({ text: `No graph\n${project}` });
+      await service.assignWork(token, {
+        name: leader.name,
+        project: "No graph",
+        request: "片付けて",
+      });
+      await service.idle();
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+    assert.equal(await readFile(kept, "utf8"), before);
   } finally {
     await cleanup();
-    await rm(folder, { recursive: true, force: true });
   }
 });
 
