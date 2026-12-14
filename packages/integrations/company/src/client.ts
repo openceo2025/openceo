@@ -508,6 +508,18 @@ export class CompanyClient {
     return this.call("/org-table");
   }
 
+  linkOrgRows(
+    basedOn: string,
+    formal: string,
+    details: string,
+    review?: string,
+  ): Promise<{ table: OrgTable; review: string }> {
+    return this.call("/org-table", {
+      method: "POST",
+      body: { basedOn, formal, details, review },
+    });
+  }
+
   /** Saves it over the one it was made from, `basedOn` its `updatedAt`. */
   saveOrgTable(
     table: OrgTable,

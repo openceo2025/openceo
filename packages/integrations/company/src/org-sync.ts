@@ -22,6 +22,27 @@ function fields(kind: string, cols: number[]) {
   if (!kind) return cols;
   return [kind === "g" ? 0 : -1, 1, kind === "t" ? 2 : -1, -1];
 }
+// One-based inclusive row ranges entered by the owner.
+export function selectedRows(input: unknown, count: number): number[] {
+  if (typeof input !== "string" || input.length > 2048)
+    conflict("行番号を確認してください。");
+  if (!input.trim()) return [];
+  const rows = new Set<number>();
+  for (const part of input.normalize("NFKC").split(",")) {
+    const match = /^([1-9]\d{0,2})(?:-([1-9]\d{0,2}))?$/u.exec(part.trim());
+    if (!match) conflict("行番号は 3-5,8 のように指定してください。");
+    const start = Number(match[1]),
+      end = Number(match[2] ?? match[1]);
+    if (start > end || end > count)
+      conflict("表の範囲内の行を指定してください。");
+    for (let n = start; n <= end; n++) {
+      if (rows.has(n)) conflict("行番号が重複しています。");
+      rows.add(n);
+    }
+  }
+  return [...rows].map((n) => n - 1);
+}
+
 /** Called by an explicit migration with reviewed row numbers (zero based). */
 export function linkExisting(
   t: OrgTable,
@@ -29,6 +50,12 @@ export function linkExisting(
   formal: number[],
   details: number[],
 ) {
+  if (
+    t.rows.some((row) => row.link) ||
+    formal.some((r) => details.includes(r)) ||
+    [...formal, ...details].includes(t.header)
+  )
+    conflict("同期済みの表、重複行、見出し行は指定できません。");
   const entries = records(d);
   const rows = t.rows.map((row, r) => {
     const group = formal.includes(r);
@@ -40,7 +67,12 @@ export function linkExisting(
         (!group || e.values[0] === t.cells[key(t, r, 0)]?.text),
     );
     const first = candidates[0];
-    if (!first || candidates.some(([, entry]) => entry.id !== first[1].id))
+    if (
+      !name ||
+      !first ||
+      (group && (!first[1].team || candidates.length !== 1)) ||
+      candidates.some(([, entry]) => entry.id !== first[1].id)
+    )
       conflict(r + 1 + "行目の社員または所属が一致しません。");
     const kind = group
       ? "g"

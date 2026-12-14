@@ -5328,6 +5328,7 @@ test("the child's room has no organization table to read or write (ADR 0091, 010
   const { service, cleanup } = await childCompany(new ScriptedBridge());
   try {
     await assert.rejects(service.orgTable(), /この部屋では/u);
+    await assert.rejects(service.linkOrgRows({}), /この部屋では/u);
     await assert.rejects(
       service.saveOrgTable({ table: {}, basedOn: "" }),
       /この部屋では/u,
@@ -10730,6 +10731,86 @@ test("linked directory survives owner saves and management renames", async () =>
     await assert.rejects(
       service.saveOrgTable({ table, basedOn: changed.table.updatedAt }),
       ServiceRefusal,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("owner reviews existing rows before linking and stale reviews never save", async () => {
+  const { service, cleanup } = await company(new ScriptedBridge());
+  try {
+    const person = await service.hire(hireSora);
+    const initial = (await service.orgTable()).table;
+    const r = initial.rows.length;
+    const k = r + ",1";
+    const { table } = await service.saveOrgTable({
+      basedOn: "",
+      table: {
+        ...initial,
+        rows: [...initial.rows, {}],
+        cells: { ...initial.cells, [k]: { text: "ソラ", bold: true } },
+      },
+    });
+    const request = {
+      basedOn: table.updatedAt,
+      details: String(r + 1),
+      formal: "",
+    };
+    for (const details of [
+      "",
+      "0",
+      "1-999",
+      "a",
+      request.details + "," + request.details,
+    ])
+      await assert.rejects(
+        service.linkOrgRows({ ...request, details }),
+        ServiceRefusal,
+      );
+    await assert.rejects(
+      service.linkOrgRows({ ...request, formal: request.details }),
+      ServiceRefusal,
+    );
+    const { review } = await service.linkOrgRows(request);
+    assert.deepEqual((await service.orgTable()).table, table);
+    await service.rename(person.id, { name: "Cedar" });
+    await assert.rejects(
+      service.linkOrgRows({ ...request, review }),
+      ServiceRefusal,
+    );
+    await service.rename(person.id, { name: "ソラ" });
+    await service.hire({ ...hireSora, name: "Birch" });
+    await assert.rejects(
+      service.linkOrgRows({ ...request, review }),
+      ServiceRefusal,
+    );
+    assert.deepEqual((await service.orgTable()).table, table);
+    const fresh = await service.linkOrgRows(request);
+    const result = await service.linkOrgRows({
+      ...request,
+      review: fresh.review,
+    });
+    assert.deepEqual(result.table.cells, fresh.table.cells);
+    assert.deepEqual(result.table.cells[k], table.cells[k]);
+    await assert.rejects(
+      service.linkOrgRows({ ...request, review: fresh.review }),
+      ServiceRefusal,
+    );
+    await service.rename(person.id, { name: "Cedar" });
+    const reloaded = (await service.orgTable()).table;
+    assert.equal(reloaded.cells[k]?.text, "Cedar");
+    assert.ok(reloaded.rows[r]?.link?.includes(person.id));
+    await service.saveOrgTable({
+      basedOn: reloaded.updatedAt,
+      table: {
+        ...reloaded,
+        cells: { ...reloaded.cells, [k]: { text: "Ash" } },
+      },
+    });
+    assert.equal(
+      (await service.teams()).employees.find((p) => p.id === person.id)?.name,
+      "Ash",
     );
   } finally {
     await cleanup();

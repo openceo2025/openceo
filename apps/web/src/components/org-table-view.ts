@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type {
+  SyntheticEvent,
   ClipboardEvent as ReactClipboardEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
@@ -112,6 +113,16 @@ export function OrgTableView(): ReactElement {
   const [filters, setFilters] = useState<Filters>({});
   const [menu, setMenu] = useState<Menu | null>(null);
   const [extending, setExtending] = useState(false);
+  const [preview, setPreview] = useState<{
+    table: OrgTable;
+    review: string;
+    formal: string;
+    details: string;
+  } | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (preview) dialog.current?.showModal();
+  }, [preview]);
   const [busy, setBusy] = useState(false);
   // The teams' panel over the sheet (ADR 0111), and whether it has changes.
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -154,7 +165,7 @@ export function OrgTableView(): ReactElement {
   }, []);
 
   useEffect(() => {
-    if (!table || dirty || busy || editing || teamsOpen) return;
+    if (!table || dirty || busy || editing || teamsOpen || preview) return;
     let stopped = false;
     const poll = async () => {
       try {
@@ -176,7 +187,7 @@ export function OrgTableView(): ReactElement {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [table, dirty, busy, editing, teamsOpen]);
+  }, [table, dirty, busy, editing, teamsOpen, preview]);
   const loaded = table !== null;
   useEffect(() => {
     // A PC's keys go to the sheet at once; a phone's keyboard stays down.
@@ -353,6 +364,49 @@ export function OrgTableView(): ReactElement {
       change(setText(table, active.r, active.c, editing.value));
     }
     setEditing(null);
+  };
+
+  const linkRows = async () => {
+    const formal =
+      preview?.formal ??
+      window.prompt(
+        "編成行（A所属・B社員名）の行番号。例 10-12,15。対象なしは空欄",
+      );
+    if (formal === null) return;
+    const details =
+      preview?.details ??
+      window.prompt(
+        "詳細行（B社員名・Cは役職一致時のみ）の行番号。例 3-6,8。対象なしは空欄",
+      );
+    if (details === null) return;
+    setBusy(true);
+    try {
+      const result = await client.linkOrgRows(
+        basedOn,
+        formal,
+        details,
+        preview?.review,
+      );
+      if (!preview) {
+        setPreview({ ...result, formal, details });
+        return;
+      }
+      setPreview(null);
+      baseline.current = result.table;
+      setTable(result.table);
+      setBasedOn(result.table.updatedAt);
+      setPast([]);
+      setFuture([]);
+      setMessage({
+        bad: false,
+        text: "既存行を同期し、同期欄を追加しました。",
+      });
+    } catch (error) {
+      setPreview(null);
+      setMessage({ bad: true, text: (error as Error).message });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const save = async (syncDirectory = false) => {
@@ -742,7 +796,61 @@ export function OrgTableView(): ReactElement {
 
   return h(
     "main",
-    { className: "org-page" },
+    { className: "org-page", inert: busy && !preview },
+    preview
+      ? h(
+          "dialog",
+          {
+            ref: dialog,
+            style: { maxWidth: "90vw", maxHeight: "80vh" },
+            onCancel: (event: SyntheticEvent<HTMLDialogElement>) => {
+              event.preventDefault();
+              if (!busy) setPreview(null);
+            },
+          },
+          h("h2", null, "既存行の同期を確認"),
+          h(
+            "p",
+            null,
+            "表示した列を社員管理・編成と双方向に同期します。既存の文字と書式はそのままです。",
+          ),
+          h(
+            "div",
+            { style: { overflow: "auto", maxHeight: "45vh" } },
+            ...preview.table.rows.map(({ link }, r) => {
+              if (!link) return null;
+              const added = r >= table.rows.length;
+              const cols = added
+                ? [0, 1, 2, 3]
+                : link.includes("g|")
+                  ? [0, 1]
+                  : link.includes("t|")
+                    ? [1, 2]
+                    : [1];
+              return h(
+                "p",
+                { key: r },
+                String(r + 1) +
+                  "行 " +
+                  (added ? "追加 " : "同期 ") +
+                  cols
+                    .map(
+                      (c) =>
+                        columnName(c) +
+                        " " +
+                        (preview.table.cells[cellKey(r, c)]?.text ?? ""),
+                    )
+                    .join(" ／ "),
+              );
+            }),
+          ),
+          btn("戻る", () => setPreview(null), { disabled: busy }),
+          btn("紐付けて同期欄を追加", () => void linkRows(), {
+            disabled: busy,
+            primary: true,
+          }),
+        )
+      : null,
     h(TopBar, { status, onTeams: () => setTeamsOpen(true) }),
     seeded
       ? h(
@@ -767,9 +875,27 @@ export function OrgTableView(): ReactElement {
           ? btn("最新と照合", () => void reconcile(), { disabled: busy })
           : null,
         !table.rows.some((row) => row.link === "directory")
-          ? btn("社員・所属の同期欄を追加", () => void save(true), {
-              disabled: busy || dirty,
-            })
+          ? h(
+              "div",
+              null,
+              btn("既存行を同期", () => void linkRows(), {
+                disabled: busy || dirty || seeded || !asIs || Boolean(editing),
+              }),
+              btn(
+                "同期欄だけ追加",
+                () => {
+                  if (
+                    window.confirm(
+                      "既存行を紐付けずに同期欄だけ追加します。追加後は既存行を指定できません。",
+                    )
+                  )
+                    void save(true);
+                },
+                {
+                  disabled: busy || dirty,
+                },
+              ),
+            )
           : h(
               "span",
               null,

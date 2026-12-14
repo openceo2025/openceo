@@ -19,3 +19,10 @@ export async function PUT(request: Request): Promise<Response> {
     ),
   );
 }
+
+/** Only the owner can preview and confirm links on a saved sheet. */
+export async function POST(request: Request): Promise<Response> {
+  return respond(request, async () =>
+    companyService().linkOrgRows(await bodyOf(request)),
+  );
+}

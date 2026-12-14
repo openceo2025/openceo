@@ -11472,7 +11472,7 @@
     },
     {
       "id": "CO-158",
-      "status": "blocked",
+      "status": "done",
       "priority": 397,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -11490,7 +11490,7 @@
           "command": "corepack pnpm run task:verify CO-158"
         }
       ],
-      "blocked_reason": "Waiting for a designated leader to apply the directory migration",
+
       "docs_to_read": [
         "docs/decisions/0108-the-organization-table.md",
         "docs/decisions/0111-teams-and-team-leaders.md"
@@ -11513,7 +11513,10 @@
         "Reject ambiguous edits",
         "Round trip edits from both views"
       ],
-      "evidence": []
+      "evidence": [
+        "packages/integrations/company/src/org-sync.test.ts",
+        "packages/integrations/company/src/service.test.ts"
+      ]
     }
   ]
 }

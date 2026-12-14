@@ -37,7 +37,13 @@ import {
 } from "./publisher.ts";
 import { dirname, isAbsolute, join } from "node:path";
 import { kindOf } from "./reading.ts";
-import { projectDirectory, directoryChanges } from "./org-sync.ts";
+import { createHash } from "node:crypto";
+import {
+  linkExisting,
+  selectedRows,
+  projectDirectory,
+  directoryChanges,
+} from "./org-sync.ts";
 import { ServiceRefusal } from "./refusal.ts";
 import type { RestartPort } from "./restart.ts";
 import {
@@ -6999,6 +7005,46 @@ export class CompanyService {
       }),
       seeded: true,
     };
+  }
+
+  /** Preview or confirm a migration of the saved sheet on the owner route only. */
+  async linkOrgRows(body: unknown) {
+    this.refuseInChildRoom();
+    const input = (body ?? {}) as Record<string, unknown>;
+    const t = await this.store.orgTable();
+    if (!t || t.updatedAt !== input["basedOn"])
+      throw new ServiceRefusal("組織表を読み直してください。", 409);
+    const formal = selectedRows(input["formal"], t.rows.length),
+      details = selectedRows(input["details"], t.rows.length);
+    if (!formal.length && !details.length)
+      throw new ServiceRefusal("同期する行を指定してください。");
+    const snapshot = async () => {
+      const { people, organization, teams } = await this.directorySnapshot();
+      return {
+        people: people.map(({ id, name }) => ({ id, name })),
+        organization,
+        teams,
+      };
+    };
+    const d = await snapshot();
+    const linked = linkExisting(t, d, formal, details);
+    const table = projectDirectory(linked, d, this.now().toISOString(), true);
+    const fingerprint = (source: typeof t | null, directory: typeof d) =>
+      createHash("sha256")
+        .update(JSON.stringify([source, directory, formal, details]))
+        .digest("hex");
+    const review = fingerprint(t, d);
+    if (input["review"] === undefined) return { table, review };
+    if (
+      input["review"] !== review ||
+      fingerprint(await this.store.orgTable(), await snapshot()) !== review
+    )
+      throw new ServiceRefusal(
+        "表または社員・編成が変わりました。差分を確認し直してください。",
+        409,
+      );
+    await this.store.saveOrgTable(table);
+    return { table, review };
   }
 
   /**
