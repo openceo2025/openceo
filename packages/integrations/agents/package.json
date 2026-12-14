@@ -25,6 +25,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "0.120.0",
     "@openceo/agent-runtime": "workspace:*",
-    "@openceo/contracts": "workspace:*"
+    "@openceo/contracts": "workspace:*",
+    "@openceo/domain": "workspace:*"
   }
 }

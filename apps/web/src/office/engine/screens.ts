@@ -1,5 +1,16 @@
+import {
+  RATES_CHECKED,
+  RATES_SOURCE,
+  agencyOf as agencyKindOf,
+  isAgencyKind,
+  ratesFor,
+} from "@openceo/domain";
 import { OWNER } from "@openceo/integration-company";
-import type { CompanyView, EmployeeView } from "@openceo/integration-company";
+import type {
+  CompanyView,
+  EmployeeView,
+  ModelChoices,
+} from "@openceo/integration-company";
 
 import {
   CATALOGUE,
@@ -12,11 +23,17 @@ import {
 import {
   CATALOGUE_ORDER,
   CREATURE,
+  MODELS,
   agencyOf,
   catalogueEntry,
   contractFor,
   creatureAt,
+  modelAt,
+  modelOrder,
+  modelReference,
+  modelsOf,
   scalesFor,
+  type ModelShelf,
 } from "./catalogue.ts";
 import { activityLabel, type Person } from "./world.ts";
 
@@ -84,6 +101,12 @@ export interface OfficeFacts {
   readonly load: Readonly<Record<string, number>>;
   readonly staff: readonly Person[];
   /**
+   * The 図鑑's AIモデル as last read from the bridge (ADR 0158). Absent where
+   * there is no company to ask, which the 図鑑 says rather than inventing
+   * names.
+   */
+  readonly models?: ModelShelf | undefined;
+  /**
    * The owner's company, when the office is running one.
    *
    * Absent in the fixture office and the Mind Atlas overlay. `view` is null
@@ -117,6 +140,167 @@ export function fill(
 }
 
 export { CATALOGUE_ORDER, CREATURE, catalogueEntry, creatureAt };
+
+const MODEL_TEXT = TEXT.models;
+
+/** Whole cents as dollars, without a float: 800 → 8, 20 → 0.20. */
+const dollars = (cents: number): string =>
+  cents % 100 === 0
+    ? String(cents / 100)
+    : `${String(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`;
+
+/** Why the AIモデル cannot be listed now, or null when they can. */
+function shelfTrouble(shelf: ModelShelf | undefined): string | null {
+  if (!shelf) return MODEL_TEXT.offline;
+  if (shelf.state === "loading") return MODEL_TEXT.loading;
+  if (shelf.state === "failed")
+    return fill(MODEL_TEXT.why, { detail: shelf.detail });
+  return shelf.agencies.some((one) => modelsOf(one).length > 0)
+    ? null
+    : MODEL_TEXT.unavailable;
+}
+
+/** An agency's name, from the domain's list of agencies. */
+const agencyLabel = (agency: string): string =>
+  isAgencyKind(agency) ? agencyKindOf(agency).label : agency;
+
+/**
+ * What a model costs through an agency, said only as far as it is known.
+ *
+ * A plan's models cost nothing per token, and neither does a model on this PC.
+ * Through an Anthropic API contract the rate card gives the price when it has
+ * that exact model; anything else is 「料金未登録」, never an older model's
+ * price (ADR 0158).
+ */
+function priceRows(agency: ModelChoices["agency"], model: string): Row[] {
+  const definition = agencyKindOf(agency);
+  if (definition.billing === "monthly") {
+    return [{ label: MODEL_TEXT.price, value: MODEL_TEXT.priceMonthly }];
+  }
+  if (definition.billing === "none") {
+    return [{ label: MODEL_TEXT.price, value: MODEL_TEXT.priceNone }];
+  }
+  const rates = definition.vendor === "anthropic" ? ratesFor(model) : null;
+  if (!rates) {
+    return [
+      { label: MODEL_TEXT.price, value: MODEL_TEXT.priceUnknown, soft: true },
+    ];
+  }
+  return [
+    {
+      label: MODEL_TEXT.price,
+      value: fill(MODEL_TEXT.priceMetered, {
+        input: dollars(rates.inputCentsPerMillion),
+        output: dollars(rates.outputCentsPerMillion),
+        read: dollars(rates.cacheReadCentsPerMillion),
+        write: dollars(rates.cacheWriteCentsPerMillion),
+      }),
+    },
+    {
+      label: MODEL_TEXT.priceFrom,
+      value: fill(MODEL_TEXT.priceSource, {
+        source: RATES_SOURCE,
+        checked: RATES_CHECKED,
+      }),
+    },
+  ];
+}
+
+/** The 図鑑's AIモデル screens, all built from the shelf (ADR 0158). */
+function modelScreen(at: Where, shelf: ModelShelf | undefined): Screen {
+  const trouble = shelfTrouble(shelf);
+  const agencies = shelf?.state === "ready" ? shelf.agencies : [];
+  if (at.id === "category") {
+    return {
+      title: MODEL_TEXT.name,
+      rows: [
+        ...agencies.map((agency) => {
+          const count = modelsOf(agency).length;
+          return {
+            label: agencyLabel(agency.agency),
+            value: count ? fill(TEXT.count, { n: count }) : MODEL_TEXT.none,
+            soft: count === 0,
+            into: { id: "provider", category: MODELS, provider: agency.agency },
+          };
+        }),
+        { text: trouble ?? MODEL_TEXT.note },
+      ],
+    };
+  }
+  if (at.id === "provider") {
+    const agency = agencies.find((one) => one.agency === at.provider);
+    const listed = agency ? modelsOf(agency) : [];
+    return {
+      title: agencyLabel(at.provider ?? ""),
+      rows: [
+        ...listed.map((one) => ({
+          label: one.label,
+          into: {
+            id: "entry",
+            ref: modelReference(agency?.agency ?? "", one.model),
+          },
+        })),
+        {
+          text:
+            listed.length > 0
+              ? MODEL_TEXT.note
+              : agency?.detail
+                ? fill(MODEL_TEXT.why, { detail: agency.detail })
+                : (trouble ?? MODEL_TEXT.unavailable),
+        },
+      ],
+    };
+  }
+  const reference = at.ref ?? "";
+  const found = modelAt(shelf, reference);
+  if (!found) {
+    return {
+      title: MODEL_TEXT.name,
+      rows: [{ text: trouble ?? MODEL_TEXT.unavailable }],
+    };
+  }
+  const { agency, option } = found;
+  const order = modelOrder(shelf);
+  const efforts = option.efforts ?? [];
+  return {
+    title: `${agencyLabel(agency.agency)}／${option.label}`,
+    subtitle: MODEL_TEXT.kind,
+    counter: fill(TEXT.page, {
+      n: order.indexOf(reference) + 1,
+      total: order.length,
+    }),
+    hint: TEXT.hintEntry,
+    rows: [
+      { heading: TEXT.sections.facts },
+      { label: ROW.category, value: MODEL_TEXT.kind },
+      { label: ROW.agency, value: agencyLabel(agency.agency) },
+      { label: MODEL_TEXT.modelId, value: option.model },
+      {
+        label: MODEL_TEXT.efforts,
+        value: efforts.length
+          ? efforts.map(effortLabel).join("・")
+          : MODEL_TEXT.noEfforts,
+        soft: efforts.length === 0,
+      },
+      ...priceRows(agency.agency, option.model),
+      ...(agency.defaultModel === option.model
+        ? [{ text: MODEL_TEXT.isDefault }]
+        : []),
+      ...(option.needsUpdate
+        ? [
+            {
+              text: fill(MODEL_TEXT.needsUpdate, {
+                version: option.needsUpdate,
+              }),
+            },
+          ]
+        : []),
+      { label: ROW.source, value: MODEL_TEXT.source },
+      { heading: TEXT.sections.about },
+      { text: MODEL_TEXT.about },
+    ],
+  };
+}
 
 /** How a plan is paid for, in words. */
 const billingLabel = (billing: string): string =>
@@ -500,14 +684,19 @@ export function screenOf(at: Where, facts: OfficeFacts): Screen {
     case "person": {
       const who = at.who ?? "";
       const person = facts.staff.find((one) => one.id === who);
-      const model = person?.persona ? catalogueEntry(person.persona) : null;
+      // The model sheet opens when the bridge's list has this model under
+      // this one's agency; otherwise the model is named as its tool names it.
+      const modelRef =
+        person?.model && person.agency
+          ? modelReference(person.agency, person.model)
+          : null;
+      const listed = modelRef ? modelAt(facts.models, modelRef) : null;
       const agency = person?.agency ? agencyOf(person.agency) : null;
       const from = agency ? catalogueEntry(agency.ref) : null;
       return {
         // The persona is the model, so that is the heading. Who pays for it is
         // a row, because the same model can be here twice (ADR 0038).
         title: person ? person.name : who,
-        icon: person?.persona ?? undefined,
         subtitle: person?.role ?? undefined,
         rows: [
           { label: ROW.role, value: person?.role ?? "" },
@@ -523,12 +712,12 @@ export function screenOf(at: Where, facts: OfficeFacts): Screen {
           },
           {
             label: ROW.model,
-            value: model ? model.entry.name : TEXT.unassigned,
-            soft: !model,
+            value: listed
+              ? listed.option.label
+              : (person?.model ?? TEXT.unassigned),
+            soft: !person?.model,
             into:
-              model && person?.persona
-                ? { id: "entry", ref: person.persona }
-                : undefined,
+              listed && modelRef ? { id: "entry", ref: modelRef } : undefined,
           },
           {
             label: ROW.agency,
@@ -548,7 +737,6 @@ export function screenOf(at: Where, facts: OfficeFacts): Screen {
               : TEXT.unassigned,
             soft: !person?.effort,
           },
-          { text: model?.entry.note ?? "" },
         ],
       };
     }
@@ -606,17 +794,42 @@ export function screenOf(at: Where, facts: OfficeFacts): Screen {
       };
     }
 
-    case "catalogue":
+    case "catalogue": {
+      const row = (category: (typeof CATALOGUE.categories)[number]): Row => ({
+        label: category.name,
+        value: fill(TEXT.count, { n: category.providers.length }),
+        into: { id: "category", category: category.id },
+      });
+      const [agencies, ...services] = CATALOGUE.categories;
+      const shelf = facts.models;
+      // The AIモデル sit where they always did, after the agencies that pay
+      // for them, but come from the bridge rather than from this file.
+      const models: Row = {
+        label: MODEL_TEXT.name,
+        value:
+          shelf?.state === "ready"
+            ? fill(TEXT.count, {
+                n: shelf.agencies.filter((one) => modelsOf(one).length > 0)
+                  .length,
+              })
+            : shelf?.state === "loading"
+              ? MODEL_TEXT.loading
+              : MODEL_TEXT.none,
+        soft: shelf?.state !== "ready",
+        into: { id: "category", category: MODELS },
+      };
       return {
         title: TEXT.screens.catalogue,
-        rows: CATALOGUE.categories.map((category) => ({
-          label: category.name,
-          value: fill(TEXT.count, { n: category.providers.length }),
-          into: { id: "category", category: category.id },
-        })),
+        rows: [
+          ...(agencies ? [row(agencies)] : []),
+          models,
+          ...services.map(row),
+        ],
       };
+    }
 
     case "category": {
+      if (at.category === MODELS) return modelScreen(at, facts.models);
       const category = CATALOGUE.categories.find(
         (one) => one.id === at.category,
       );
@@ -638,6 +851,7 @@ export function screenOf(at: Where, facts: OfficeFacts): Screen {
     }
 
     case "provider": {
+      if (at.category === MODELS) return modelScreen(at, facts.models);
       const category = CATALOGUE.categories.find(
         (one) => one.id === at.category,
       );
@@ -663,6 +877,9 @@ export function screenOf(at: Where, facts: OfficeFacts): Screen {
 
     case "entry": {
       const reference = at.ref ?? "";
+      if (reference.startsWith(`${MODELS}/`)) {
+        return modelScreen(at, facts.models);
+      }
       const found = catalogueEntry(reference);
       if (!found) return { title: reference, rows: [{ text: reference }] };
       const { category, provider, entry } = found;

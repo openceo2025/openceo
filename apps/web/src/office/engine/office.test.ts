@@ -242,7 +242,7 @@ test("the same model hired twice stands up twice, with one face", () => {
   const office = app.office;
   const floor = office.currentMap();
   const sonnets = floor.people.filter(
-    (person) => person.name === "Claude Sonnet 5",
+    (person) => person.name === "claude-sonnet-5-5",
   );
 
   assert.equal(sonnets.length, 2, "two employments, two figures");

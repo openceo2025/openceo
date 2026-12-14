@@ -7,7 +7,7 @@ import { CAST, CATALOGUE, LINES, MENU, WORLD } from "./index.ts";
  * The editable content.
  *
  * These files are meant to be changed often and by hand: a new map, a moved
- * character, a rewritten line, a model added to the catalogue. What is checked
+ * character, a rewritten line, a service added to the catalogue. What is checked
  * here is the joins between them, which is where a hand edit goes wrong — a
  * character placed who does not exist, a line written for nobody, a reference
  * to a catalogue entry that was renamed.
@@ -215,6 +215,15 @@ test("every catalogue entry has a picture to draw", () => {
   }
 });
 
+test("the catalogue names no AI model: those come from the bridge (ADR 0158)", () => {
+  assert.equal(
+    CATALOGUE.categories.some((category) => category.id === "ai"),
+    false,
+    "a hand-written list of models went stale every time a model shipped",
+  );
+  assert.equal("ai" in CATALOGUE.scales, false);
+});
+
 test("every contract the company holds resolves in the catalogue", () => {
   for (const contract of [
     ...WORLD.company.agencies,
@@ -240,10 +249,7 @@ test("an employment names a model, an agency and a face that exist", () => {
       `two employments share the id ${employment.id}`,
     );
     ids.add(employment.id);
-    assert.ok(
-      resolve(employment.persona),
-      `${employment.id} works as ${employment.persona}, which is not in the catalogue`,
-    );
+    assert.ok(employment.model, `${employment.id} works as no model`);
     assert.ok(
       agencies.has(employment.agency),
       `${employment.id} is paid by ${employment.agency}, which the company does not hold`,

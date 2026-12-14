@@ -1195,8 +1195,6 @@ export const LINES = {
     note: "（Mind Atlas での実際の作業を読み取って表示しています。指示・承認・回答は Mind Atlas から行ってください。）",
     /** The credits row, which the ledger does not fill for observed work. */
     credits: "—（台帳は未接続）",
-    /** {model} — a model the catalogue does not have yet. */
-    unlisted: "{model}（図鑑に未登録）",
     /**
      * How somebody is paid for, by provider and the auth mode Mind Atlas
      * records. The plan is not named because Mind Atlas does not record it.
@@ -1364,6 +1362,42 @@ export const LINES = {
         CLOSED_BY_SERVER: "サーバーが接続を閉じました",
         RETRIES_EXHAUSTED: "再接続をあきらめました",
       },
+    },
+    /**
+     * The 図鑑's AIモデル, built from the bridge's lists (ADR 0158). Nothing
+     * here names a model: the names come from the bridge.
+     */
+    models: {
+      name: "AIモデル",
+      note: "社員のモデルを選ぶ画面と同じ、Mind Atlas のブリッジの一覧です。図鑑を開くたびに読み直します。",
+      loading: "一覧を読んでいます…",
+      unavailable: "いまは一覧を取れません。",
+      /** {detail} — why, as the server said it. */
+      why: "いまは一覧を取れません（{detail}）",
+      /** The office has no company server to ask (the fixture, the overlay). */
+      offline: "いまは一覧を取れません（会社のサーバーにつながっていません）。",
+      /** Beside an agency whose list is empty. */
+      none: "一覧なし",
+      kind: "AIモデル",
+      modelId: "モデルID",
+      efforts: "力の入れ方の段階",
+      noEfforts: "段階なし",
+      price: "料金",
+      priceUnknown: "料金未登録",
+      /** Dollars per million tokens. {input} {output} {read} {write} */
+      priceMetered:
+        "入力 ${input}・出力 ${output}（100万トークンあたり。キャッシュ読み ${read}・書き込み ${write}）",
+      priceMonthly: "月額プランの枠で使う（トークンごとの請求なし）",
+      priceNone: "このPCで動く（料金なし）",
+      /** {source} {checked} */
+      priceSource: "{source}（{checked} 確認）",
+      isDefault: "この派遣元の既定のモデル",
+      /** {version} */
+      needsUpdate: "Claude Code {version} 以上が必要",
+      source: "Mind Atlas のブリッジ（モデルを選ぶ画面と同じ一覧）",
+      priceFrom: "料金の出典",
+      about:
+        "モデル名と力の入れ方はブリッジが返したままです。料金は料金表に同じモデルIDがあるときだけ出し、ないときは「料金未登録」と出します。",
     },
     /** Said at the foot of anything showing outside services. */
     caveat:

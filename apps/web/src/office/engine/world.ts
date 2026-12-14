@@ -6,7 +6,6 @@ import {
 
 import { CAST, LINES, WORLD } from "../data/index.ts";
 import type { EyeStyle, HairStyle } from "../data/looks.ts";
-import { catalogueEntry } from "./catalogue.ts";
 
 /**
  * The world the office is drawn in: maps, who stands on them, and where the
@@ -50,8 +49,11 @@ export interface Person {
   readonly lines: readonly string[] | null;
   /** Which line they said last. */
   said: number;
-  /** The model this one works as, as a catalogue reference. */
-  readonly persona: string | null;
+  /**
+   * The model this one works as, as its tool names it (`claude-opus-5-5`).
+   * The 図鑑 finds it in the bridge's list when it can (ADR 0158).
+   */
+  readonly model: string | null;
   /** The agency that pays for them. Null for anybody who is not employed. */
   readonly agency: string | null;
   /** How hard this one is trying. A dial on a person, never a second person. */
@@ -137,7 +139,7 @@ function place(placed: {
     row: rowOf(placed.id),
     lines: LINES.people[placed.id as keyof typeof LINES.people] ?? null,
     said: -1,
-    persona: null,
+    model: null,
     agency: null,
     effort: null,
     x: placed.x,
@@ -149,13 +151,14 @@ function place(placed: {
 /**
  * One employment, as somebody standing in the office.
  *
- * The name comes from the model in the catalogue, because that is the persona
- * the player remembers. The face comes from the cast, so two employments of the
- * same model look alike; the agency is what tells them apart (ADR 0038).
+ * The name is the model, because that is the persona the player remembers,
+ * written as its tool names it rather than as a name kept by hand (ADR 0158).
+ * The face comes from the cast, so two employments of the same model look
+ * alike; the agency is what tells them apart (ADR 0038).
  */
 function employ(employment: {
   id: string;
-  persona: string;
+  model: string;
   agency: string;
   role: string;
   effort: string;
@@ -170,21 +173,18 @@ function employ(employment: {
       `an employment wears a face that is not in the cast: ${employment.face}`,
     );
   }
-  const found = catalogueEntry(employment.persona);
-  if (!found) {
-    throw new Error(
-      `an employment works as a model the catalogue does not have: ${employment.persona}`,
-    );
+  if (employment.model === "") {
+    throw new Error(`an employment works as no model: ${employment.id}`);
   }
   return {
     id: employment.id,
-    name: found.entry.name,
+    name: employment.model,
     role: employment.role,
     palette: face.palette,
     row: rowOf(employment.face),
     lines: null,
     said: -1,
-    persona: employment.persona,
+    model: employment.model,
     agency: employment.agency,
     effort: employment.effort,
     x: employment.x,
@@ -217,26 +217,6 @@ const OBSERVED_FACES = [
 ] as const;
 
 /**
- * The catalogue entry a Mind Atlas model is, or null.
- *
- * Mind Atlas names models the way their providers do (`gpt-5.6-sol`); the
- * catalogue spells them as identifiers (`gpt-5-6-sol`). Only the two providers
- * Mind Atlas runs are mapped, and a model the catalogue lacks stays unlisted
- * rather than being matched to whichever entry looks closest.
- */
-export function personaFor(provider: string, model: string): string | null {
-  const house =
-    provider === "claude"
-      ? "anthropic"
-      : provider === "codex"
-        ? "openai"
-        : null;
-  if (house === null || model === "") return null;
-  const reference = `ai/${house}/${model.replace(/\./g, "-")}`;
-  return catalogueEntry(reference) ? reference : null;
-}
-
-/**
  * The figure for somebody observed.
  *
  * The face follows the model, so the same model paid for two ways wears one
@@ -248,8 +228,6 @@ export function observedPerson(
   employment: ObservedStaff,
   index: number,
 ): Person {
-  const persona = personaFor(employment.provider, employment.model);
-  const found = persona ? catalogueEntry(persona) : null;
   const faceId =
     OBSERVED_FACES[hashOf(employment.model) % OBSERVED_FACES.length] ?? "haru";
   const face = castById.get(faceId);
@@ -263,12 +241,12 @@ export function observedPerson(
     id: employment.employmentId,
     // A run that recorded no model ran the provider's default, and which model
     // that was is not recorded either. Saying so beats naming it "default".
+    // Otherwise the model as Mind Atlas names it: the 図鑑 keeps no model
+    // names to translate it into (ADR 0158).
     name:
       employment.model === ""
         ? LINES.overlay.defaultModel.replace("{provider}", employment.provider)
-        : found
-          ? found.entry.name
-          : LINES.overlay.unlisted.replace("{model}", employment.model),
+        : employment.model,
     role:
       agencies[paidBy] ??
       (employment.authMode === ""
@@ -280,7 +258,7 @@ export function observedPerson(
     row: rowOf(faceId),
     lines: null,
     said: -1,
-    persona,
+    model: employment.model === "" ? null : employment.model,
     // Not an agency the company holds. Mind Atlas records how a run was paid
     // for, not which contract, so the role says it in words instead.
     agency: null,
@@ -590,7 +568,7 @@ export function companyPerson(
     row: rowOf(look.id),
     lines: null,
     said: -1,
-    persona: null,
+    model: null,
     agency: employee.agencyLabel,
     effort: employee.effort === "" ? null : employee.effort,
     x: spot.x,
@@ -615,7 +593,7 @@ export function candidatePerson(
     row: rowOf(look.id),
     lines: null,
     said: -1,
-    persona: null,
+    model: null,
     agency: null,
     effort: null,
     x: at?.x ?? 9.5,

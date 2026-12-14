@@ -23,6 +23,7 @@ import type {
   EmployeeView,
   HireRequest,
   MemoryView,
+  ModelCatalogue,
   ModelChoices,
   TurnView,
   PublicationBinding,
@@ -48,6 +49,7 @@ import { emptyFloor, onTheFloor, reduceFloor, type Floor } from "../floor.ts";
 import { createStream, opening, type WrittenEvent } from "./stream.ts";
 import { Painter, newSheets, type Sheets } from "./draw.ts";
 import { PORTRAIT_SIZE, paintPortrait, styleFor } from "./portrait.ts";
+import { MODELS, modelOrder, type ModelShelf } from "./catalogue.ts";
 import {
   CATALOGUE_ORDER,
   CREATURE,
@@ -367,6 +369,8 @@ export interface CompanyLink {
   acceptAtlas?(): Promise<unknown>;
   /** The models somebody from an agency may run on (ADR 0079). */
   modelChoices?(agency: string): Promise<ModelChoices>;
+  /** Every agency's models at once, for the 図鑑 (ADR 0158). */
+  modelCatalogue?(): Promise<ModelCatalogue>;
   /** How hard an employee thinks; "" is the default (ADR 0080). */
   setEffort?(employeeId: string, effort: string): Promise<unknown>;
   /** Puts somebody on a project, or takes them off (ADR 0080). */
@@ -1433,6 +1437,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
 
   /** What the company server last said. Null until it first answers. */
   let companyView: CompanyView | null = null;
+  /**
+   * The 図鑑's AIモデル as last read (ADR 0158). Undefined while the office
+   * has no company that can list them; read again each time the 図鑑 opens.
+   */
+  let modelShelf: ModelShelf | undefined;
+  /** Which read of the shelf is the latest, so a slow one cannot win. */
+  let shelfRead = 0;
   // Acknowledged IDs stay hidden even if a poll brings back an older view.
   const hiddenApprovals = new Set<string>();
   const approvalErrors = new Map<string, string>();
@@ -1958,6 +1969,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       staff.map((person) => [person.id, loadOf(person.id)]),
     ),
     staff,
+    models: modelShelf,
     ...(company
       ? {
           companyRoom: {
@@ -6563,7 +6575,36 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     menuEl.hidden = true;
   }
 
+  /**
+   * Reads every agency's models for the 図鑑 (ADR 0158), and shows them when
+   * they arrive. The names are never kept between openings: a model that
+   * left the bridge's list leaves the 図鑑 too.
+   */
+  function readModelShelf(): void {
+    const read = company?.modelCatalogue;
+    if (!company || !read) return;
+    const mine = ++shelfRead;
+    modelShelf = { state: "loading" };
+    read
+      .call(company)
+      .then((catalogue) => {
+        if (mine !== shelfRead) return;
+        modelShelf = { state: "ready", agencies: catalogue.agencies };
+      })
+      .catch((error: unknown) => {
+        if (mine !== shelfRead) return;
+        modelShelf = {
+          state: "failed",
+          detail: error instanceof Error ? error.message : String(error),
+        };
+      })
+      .finally(() => {
+        if (mine === shelfRead && menu.open) renderMenu();
+      });
+  }
+
   function enterScreen(at: Where): void {
+    if (at.id === "catalogue") readModelShelf();
     // Calling candidates happens in the room, not in the frame: the frame
     // closes and they walk in by the door.
     if (company && at.id === "hire") {
@@ -7088,10 +7129,15 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   function menuFlip(step: number): void {
     const at = here();
     if (at === null || at.at.id !== "entry" || !at.at.ref) return;
-    const index = creatureAt.get(at.at.ref);
-    if (index === undefined) return;
-    const total = CATALOGUE_ORDER.length;
-    const next = CATALOGUE_ORDER[(index + step + total) % total];
+    // A model's sheet pages through the bridge's models; anything else
+    // through the written catalogue (ADR 0158).
+    const order = at.at.ref.startsWith(`${MODELS}/`)
+      ? modelOrder(modelShelf)
+      : CATALOGUE_ORDER;
+    const index = order.indexOf(at.at.ref);
+    if (index < 0) return;
+    const total = order.length;
+    const next = order[(index + step + total) % total];
     if (next === undefined) return;
     menu.trail[menu.trail.length - 1] = {
       at: { id: "entry", ref: next },

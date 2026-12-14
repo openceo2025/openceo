@@ -58,6 +58,7 @@ import {
 } from "./attention-channels.ts";
 import { MAX_IMAGES, checkImage, imageNamesOf, withImages } from "./images.ts";
 import {
+  AGENCY_KINDS,
   TOOL_LABELS,
   agencyOf,
   cleanName,
@@ -319,6 +320,7 @@ import type {
   ImprovementsView,
   HireRequest,
   MemoryView,
+  ModelCatalogue,
   ModelChoices,
   PendingView,
   TalkRequest,
@@ -454,6 +456,15 @@ interface Reach {
 }
 
 const FALLBACK_WARNING = "route_fallback";
+
+/** Which models need a newer Claude Code, and the one installed (ADR 0081). */
+interface ModelNeeds {
+  readonly needs: Readonly<Record<string, string>>;
+  readonly installed: string;
+}
+
+/** For an agency that does not run Claude Code. */
+const NO_MODEL_NEEDS: ModelNeeds = { needs: {}, installed: "" };
 /** Who a note came from, as the history names it (CO-066). */
 const OPENCEO_NOTE = "OpenCEO";
 const PUBLISHER_NOTE = "Publisher";
@@ -2219,19 +2230,84 @@ export class CompanyService {
     if (!isAgencyKind(raw))
       throw new ServiceRefusal("派遣元を選んでください。");
     if (isLocalAgency(raw)) return await this.localModelChoices(raw);
-    const agency = agencyOf(raw);
-    let found: BridgeModelOptions | null = null;
-    let detail = "";
+    return this.choicesFrom(
+      raw,
+      await this.bridgeModels(),
+      await this.modelNeedsNow(raw),
+    );
+  }
+
+  /**
+   * Every agency's models at once, for the 図鑑 (ADR 0158): the same lists
+   * the model pickers offer, read from the bridge once. An agency whose list
+   * cannot be read says why, as its picker would.
+   */
+  async modelCatalogue(): Promise<ModelCatalogue> {
+    const read = await this.bridgeModels();
+    const needs = await this.modelNeedsNow("anthropic-plan");
+    const agencies: ModelChoices[] = [];
+    for (const kind of AGENCY_KINDS) {
+      agencies.push(
+        isLocalAgency(kind)
+          ? await this.localModelChoices(kind)
+          : this.choicesFrom(
+              kind,
+              read,
+              agencyOf(kind).tools.includes("claude-code")
+                ? needs
+                : NO_MODEL_NEEDS,
+            ),
+      );
+    }
+    return { agencies };
+  }
+
+  /** What Mind Atlas found, or why it could not be read. */
+  private async bridgeModels(): Promise<{
+    readonly found: BridgeModelOptions | null;
+    readonly detail: string;
+  }> {
     try {
-      found = this.bridge.modelOptions
+      const found = this.bridge.modelOptions
         ? await this.bridge.modelOptions()
         : null;
-      if (!found)
-        detail =
-          "モデルの一覧を読めるのは、Mind Atlas のブリッジが動いているときだけです。";
+      return {
+        found,
+        detail: found
+          ? ""
+          : "モデルの一覧を読めるのは、Mind Atlas のブリッジが動いているときだけです。",
+      };
     } catch (error) {
-      detail = `モデルの一覧を読めませんでした（${describe(error).slice(0, 120)}）。`;
+      return {
+        found: null,
+        detail: `モデルの一覧を読めませんでした（${describe(error).slice(0, 120)}）。`,
+      };
     }
+  }
+
+  /**
+   * Which models Claude Code was found too old for (ADR 0081), and the
+   * installed version, when the agency runs Claude Code.
+   */
+  private async modelNeedsNow(agency: AgencyKind): Promise<ModelNeeds> {
+    if (!agencyOf(agency).tools.includes("claude-code")) return NO_MODEL_NEEDS;
+    return {
+      needs: await this.store.modelNeeds(),
+      installed: await this.claudeCodeVersion(),
+    };
+  }
+
+  /** One agency's choices out of what the bridge found. */
+  private choicesFrom(
+    raw: AgencyKind,
+    read: {
+      readonly found: BridgeModelOptions | null;
+      readonly detail: string;
+    },
+    { needs, installed }: ModelNeeds,
+  ): ModelChoices {
+    const agency = agencyOf(raw);
+    const { found, detail } = read;
     const listed: BridgeModel[] = !found
       ? []
       : agency.tools.includes("codex")
@@ -2239,16 +2315,13 @@ export class CompanyService {
         : raw === "anthropic-plan"
           ? found.claudePlan.filter((one) => one.model !== "")
           : found.claudeApi.filter((one) => one.vendor === agency.vendor);
-    const defaultLabel =
-      found && agency.tools.includes("codex") && found.codexDefault
-        ? `既定（${found.codexDefault}）`
-        : "既定のモデル";
+    const codexDefault =
+      found && agency.tools.includes("codex") ? found.codexDefault : "";
+    const defaultLabel = codexDefault
+      ? `既定（${codexDefault}）`
+      : "既定のモデル";
     // A model Claude Code was found too old for is marked (ADR 0081), until
     // the installed version is new enough.
-    const needs = agency.tools.includes("claude-code")
-      ? await this.store.modelNeeds()
-      : {};
-    const installed = await this.claudeCodeVersion();
     const tooOld = (model: string): string | undefined => {
       const need = needs[model];
       return need && (!installed || olderVersion(installed, need))
@@ -2272,6 +2345,7 @@ export class CompanyService {
         }),
       ],
       detail,
+      ...(codexDefault ? { defaultModel: codexDefault } : {}),
     };
   }
 

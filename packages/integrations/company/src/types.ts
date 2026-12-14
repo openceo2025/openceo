@@ -625,6 +625,16 @@ export interface ModelChoices {
   }[];
   /** Why only the default is offered, when the list could not be read. */
   readonly detail: string;
+  /** Which listed model the default is, when the tool said (Codex). */
+  readonly defaultModel?: string;
+}
+
+/**
+ * Every agency's models at once, for the 図鑑 (ADR 0158): one entry per agency,
+ * each exactly what that agency's model picker offers.
+ */
+export interface ModelCatalogue {
+  readonly agencies: readonly ModelChoices[];
 }
 
 export interface TalkRequest {

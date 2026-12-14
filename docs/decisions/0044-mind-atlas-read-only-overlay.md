@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-09-13
 - Relates to: [0038](0038-personas-agencies-and-employments.md)、[0039](0039-browser-stream-transport.md)、[0041](0041-web-composes-the-transport.md)、[0042](0042-first-agent-provider.md)
+- 一部の更新: model を図鑑の ID に変換する部分は [0158](0158-catalogue-models-from-the-bridge.md) でなくなりました。Mind Atlas が記録したモデル名をそのまま出します。
 
 ## Context
 

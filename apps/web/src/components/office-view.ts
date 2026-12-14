@@ -211,6 +211,7 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
       acceptAtlas: () => client.acceptAtlas(),
       moveFurniture: (key, x, y) => client.moveFurniture(key, x, y),
       modelChoices: (agency) => client.modelChoices(agency),
+      modelCatalogue: () => client.modelCatalogue(),
       showPath: (path) => client.showPath(path),
       enableNotifications: () => enableNotifications(),
       notifyUnasked: () =>

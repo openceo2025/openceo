@@ -1,3 +1,5 @@
+import type { ModelChoices } from "@openceo/integration-company";
+
 import { CATALOGUE, WORLD } from "../data/index.ts";
 
 /**
@@ -69,3 +71,65 @@ export const contractFor = (
   WORLD.company.equipment.find((one) => one.ref === reference) ??
   WORLD.company.agencies.find((one) => one.ref === reference) ??
   null;
+
+// ------------------------------------------------------------ AIモデル
+
+/**
+ * The 図鑑's AIモデル, as the office last read them (ADR 0158).
+ *
+ * Not written in `data/catalogue.ts`: it is every agency's list exactly as its
+ * model picker offers it, read from the bridge each time the 図鑑 is opened.
+ * Absent where the office has no company to ask (the fixture, the overlay).
+ */
+export type ModelShelf =
+  | { readonly state: "loading" }
+  | { readonly state: "ready"; readonly agencies: readonly ModelChoices[] }
+  | { readonly state: "failed"; readonly detail: string };
+
+/** The category id the AIモデル are shown under. */
+export const MODELS = "models";
+
+/** A model's sheet: `models/<agency>/<model>`. A model id may hold a slash. */
+export const modelReference = (agency: string, model: string): string =>
+  `${MODELS}/${agency}/${model}`;
+
+export interface ModelFound {
+  readonly agency: ModelChoices;
+  readonly option: ModelChoices["options"][number];
+}
+
+/** The model a sheet reference names, if the shelf lists it. */
+export function modelAt(
+  shelf: ModelShelf | undefined,
+  reference: string,
+): ModelFound | null {
+  if (shelf?.state !== "ready" || !reference.startsWith(`${MODELS}/`)) {
+    return null;
+  }
+  const rest = reference.slice(MODELS.length + 1);
+  const cut = rest.indexOf("/");
+  if (cut <= 0) return null;
+  const agency = shelf.agencies.find(
+    (one) => one.agency === rest.slice(0, cut),
+  );
+  const model = rest.slice(cut + 1);
+  const option =
+    model === ""
+      ? undefined
+      : agency?.options.find((one) => one.model === model);
+  return agency && option ? { agency, option } : null;
+}
+
+/** The models an agency lists, without the "use the default" choice. */
+export const modelsOf = (
+  agency: ModelChoices,
+): ModelChoices["options"][number][] =>
+  agency.options.filter((one) => one.model !== "");
+
+/** Every model sheet, in the order the agencies and their lists give them. */
+export function modelOrder(shelf: ModelShelf | undefined): readonly string[] {
+  if (shelf?.state !== "ready") return [];
+  return shelf.agencies.flatMap((agency) =>
+    modelsOf(agency).map((one) => modelReference(agency.agency, one.model)),
+  );
+}

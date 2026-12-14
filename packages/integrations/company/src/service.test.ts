@@ -5507,6 +5507,64 @@ test("without the bridge only the default is offered, and why", async () => {
   }
 });
 
+test("the 図鑑 gets every agency's list at once, read from the bridge once (ADR 0158)", async () => {
+  class CountingBridge extends ModelBridge {
+    reads = 0;
+    override async modelOptions() {
+      this.reads += 1;
+      return await super.modelOptions();
+    }
+  }
+  const bridge = new CountingBridge();
+  const { service, cleanup } = await company(bridge);
+  try {
+    const catalogue = await service.modelCatalogue();
+    assert.equal(bridge.reads, 1, "one bridge read for all agencies");
+    const of = (agency: string) =>
+      catalogue.agencies.find((one) => one.agency === agency);
+    for (const agency of [
+      "anthropic-plan",
+      "anthropic-api",
+      "openai-plan",
+      "deepseek-api",
+    ]) {
+      // Each one is exactly what that agency's model picker offers.
+      assert.deepEqual(
+        of(agency),
+        await service.modelChoices({ agency }),
+        `${agency} differs from its picker`,
+      );
+    }
+    assert.deepEqual(
+      of("anthropic-api")?.options.map((one) => one.model),
+      ["", "claude-haiku-5-5"],
+    );
+    // A model on this PC with no server set says so, and has no models.
+    assert.equal(of("local-lmstudio")?.options.length, 0);
+    assert.ok(of("local-lmstudio")?.detail);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("without the bridge the 図鑑 gets no model names, and why", async () => {
+  const { service, cleanup } = await company(new ScriptedBridge());
+  try {
+    const catalogue = await service.modelCatalogue();
+    assert.ok(catalogue.agencies.length > 0);
+    for (const one of catalogue.agencies) {
+      assert.deepEqual(
+        one.options.filter((option) => option.model !== ""),
+        [],
+        `${one.agency} named a model without the bridge`,
+      );
+      assert.ok(one.detail, `${one.agency} does not say why`);
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
 test("the model and the access level are chosen when hiring", async () => {
   const bridge = new ModelBridge();
   const { service, store, cleanup } = await company(bridge);

@@ -10801,6 +10801,72 @@
       "evidence": [
         "2026-12-14 the owner asked to remove the work graph and learning candidate tools (weekly check item 2A). Company records: 2,535 turns, the nine names appear only in the 2026-12-14 request and reply; coordination.json holds 0 graphs, 0 candidates, cursor 0 and 413 automatically written inconclusive episodes."
       ]
+    },
+    {
+      "id": "CO-146",
+      "status": "done",
+      "priority": 388,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-146"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0038-personas-agencies-and-employments.md",
+        "docs/decisions/0079-models-access-and-erasing.md",
+        "docs/decisions/0158-catalogue-models-from-the-bridge.md"
+      ],
+      "title": "Build the catalogue's AI models from the bridge's model lists",
+      "allowed_paths": [
+        "apps/web/src/office/**",
+        "apps/web/src/components/office-view.ts",
+        "apps/web/src/app/api/company/models/**",
+        "apps/web/public/office/catalogue.png",
+        "packages/domain/src/**",
+        "packages/integrations/agents/**",
+        "packages/integrations/company/src/**",
+        "pnpm-lock.yaml",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "The 図鑑's AIモデル are every agency's list exactly as its model picker offers it, read from the Mind Atlas bridge each time the 図鑑 opens. No model name is written in the repository's catalogue. A model's price is shown only when the domain rate card has that exact model id, otherwise 料金未登録; when the list cannot be read the 図鑑 says so and names no model.",
+      "scope": [
+        "Remove the hand-written AI model category and its rating axes from catalogue.ts",
+        "Add modelCatalogue() and GET /api/company/models/catalogue returning every agency's model choices from one bridge read",
+        "Build the AIモデル category, agency, model sheets and paging from that list in the office",
+        "Move the rate card to packages/domain, verify current Claude prices at the official page and add the ones that are whole cents",
+        "Name fixture and observed staff by model id instead of catalogue entries",
+        "Offline tests for the list, the empty and failed cases, and priced and unpriced models"
+      ],
+      "non_goals": [
+        "No OpenAI, DeepSeek or GLM rate card",
+        "No change to how the company records actual costs (costUsd from the bridge)",
+        "No change to the model pickers",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-011", "INV-017"],
+      "acceptance_criteria": [
+        "catalogue.ts has no AI model category",
+        "The AIモデル show the same models as the pickers for every agency",
+        "A listed model without an exact rate card entry shows 料金未登録",
+        "With the bridge down or no company the 図鑑 shows いまは一覧を取れません and no model name"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked (weekly check item 2C) to build the catalogue's model column from the bridge's list. The running office's pickers listed claude-fable-5-2 on anthropic-plan before the restart; prices checked at https://platform.claude.com/docs/en/about-claude/pricing on 2026-12-14."
+      ]
     }
   ]
 }

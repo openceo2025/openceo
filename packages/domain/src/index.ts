@@ -312,3 +312,12 @@ export type {
   ToolKind,
   Vendor,
 } from "./company.ts";
+export {
+  MODEL_RATES,
+  RATES_CHECKED,
+  RATES_SOURCE,
+  SUPPORTED_MODELS,
+  costInCents,
+  ratesFor,
+} from "./model-rates.ts";
+export type { ModelRates } from "./model-rates.ts";

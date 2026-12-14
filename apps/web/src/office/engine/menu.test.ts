@@ -151,10 +151,11 @@ test("the AI従業員 screen shows the state the event list produced", () => {
   assert.ok(person.rows.some((row) => row.label === "派遣元"));
   assert.ok(person.rows.some((row) => row.label === "力の入れ方"));
 
-  const model = choices(person).findIndex((row) => row.label === "使用モデル");
-  assert.notEqual(model, -1, "an assigned model must open its catalogue entry");
-  office.menuPick(model);
-  assert.match(shown(office).title, /Claude/);
+  // The model is named as its tool names it. Without a bridge to list it,
+  // there is no sheet to open, rather than one kept by hand (ADR 0158).
+  const model = person.rows.find((row) => row.label === "使用モデル");
+  assert.equal(model?.value, waiting.name);
+  assert.equal(model?.into, undefined);
 });
 
 test("会社情報 shows the running numbers, and A backs out of it", () => {
@@ -195,12 +196,13 @@ test("契約サービス lists what the company contracted, and opens each one",
 test("図鑑 goes category, provider, entry, parameters", () => {
   const office = opened();
   choose(office, "図鑑");
-  assert.equal(choices(shown(office)).length, CATALOGUE.categories.length);
+  // The written categories, and the AIモデル read from the bridge.
+  assert.equal(choices(shown(office)).length, CATALOGUE.categories.length + 1);
 
-  choose(office, "AIモデル");
-  assert.ok(choices(shown(office)).some((row) => row.label === "Anthropic"));
+  choose(office, "サンドボックス・実行環境");
+  assert.ok(choices(shown(office)).some((row) => row.label === "Daytona"));
 
-  choose(office, "Anthropic");
+  choose(office, "Daytona");
   assert.ok(choices(shown(office)).length > 0);
 
   office.menuPick(0);
@@ -210,19 +212,31 @@ test("図鑑 goes category, provider, entry, parameters", () => {
   assert.ok(sheet.rows.some((row) => row.label === "確認日"));
 });
 
+test("AIモデル with no company to ask names no model, and says why", () => {
+  const office = opened();
+  choose(office, "図鑑");
+  const row = shown(office).rows.find((one) => one.label === "AIモデル");
+  assert.equal(row?.soft, true);
+  choose(office, "AIモデル");
+  const screen = shown(office);
+  assert.equal(choices(screen).length, 0, "no agency, no model, no guess");
+  assert.ok(
+    screen.rows.some((one) => /いまは一覧を取れません/u.test(String(one.text))),
+  );
+});
+
 test("a confirmed value is shown as written, with where it came from", () => {
   const office = opened();
   choose(office, "図鑑");
-  choose(office, "AIモデル");
+  choose(office, "派遣元（契約の枠）");
   choose(office, "Anthropic");
-  choose(office, "Claude Opus 5");
+  choose(office, "Claude Pro");
 
   const sheet = shown(office);
   const value = (label: string) =>
     sheet.rows.find((row) => row.label === label)?.value;
 
-  assert.equal(value("モデルID"), "claude-opus-5");
-  assert.match(String(value("料金")), /\$5/);
+  assert.match(String(value("料金")), /\$20/);
   assert.match(String(value("確認日")), /^\d{4}-\d{2}-\d{2}$/);
   assert.match(String(value("出典")), /^https:\/\//);
 });
@@ -259,7 +273,7 @@ test("left and right leaf through the catalogue, across every wall", () => {
   const order = office.catalogueOrder;
 
   choose(office, "図鑑");
-  choose(office, "AIモデル");
+  choose(office, "派遣元（契約の枠）");
   choose(office, "Anthropic");
   office.menuPick(choices(shown(office)).length - 1);
 
@@ -283,7 +297,7 @@ test("left and right leaf through the catalogue, across every wall", () => {
 test("turning the page replaces the sheet instead of stacking one", () => {
   const office = opened();
   choose(office, "図鑑");
-  choose(office, "AIモデル");
+  choose(office, "派遣元（契約の枠）");
   choose(office, "Anthropic");
   office.menuPick(0);
 

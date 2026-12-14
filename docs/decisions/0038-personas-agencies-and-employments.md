@@ -4,6 +4,7 @@
 - Date: 2026-08-23
 - Supersedes: [0037](0037-office-cast-from-contracts.md)
 - Relates to: [0006](0006-foundation-lifecycle-states.md)、[0036](0036-office-renderer.md)
+- 一部の更新: モデル（人格）は図鑑の手書きの項目を持たなくなりました。図鑑の AIモデルはブリッジの一覧から作ります（[0158](0158-catalogue-models-from-the-bridge.md)）。
 
 ## Context
 

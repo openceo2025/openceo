@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-08-25
 - Relates to: [0003](0003-adapters-approval-and-ledger.md)、[0038](0038-personas-agencies-and-employments.md)
+- 一部の更新: 料金表の場所は [0158](0158-catalogue-models-from-the-bridge.md) で `packages/domain/src/model-rates.ts` に移りました（`pricing.ts` はそこからの再エクスポートです）。
 
 ## Context
 

@@ -14,6 +14,7 @@ import type {
   EmployeeView,
   HireRequest,
   MemoryView,
+  ModelCatalogue,
   ModelChoices,
   PairingView,
   TurnView,
@@ -406,6 +407,11 @@ export class CompanyClient {
     return this.call<ModelChoices>(
       `/models?agency=${encodeURIComponent(agency)}`,
     );
+  }
+
+  /** Every agency's models at once, for the 図鑑 (ADR 0158). */
+  modelCatalogue(): Promise<ModelCatalogue> {
+    return this.call<ModelCatalogue>("/models/catalogue");
   }
 
   /** Changes the model an employee runs on (ADR 0079). */

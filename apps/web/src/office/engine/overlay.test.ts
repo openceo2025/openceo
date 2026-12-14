@@ -162,11 +162,13 @@ test("an observing office is staffed by whoever the source reports, and nobody e
 
   app.report([OPUS, SOL, UNLISTED]);
   const people = app.office.currentMap().people;
+  // Named as Mind Atlas names them: the 図鑑 keeps no model names to
+  // translate them into, so none is ever matched to a near one (ADR 0158).
   assert.deepEqual(
     people.map((one) => one.name),
-    ["Claude Opus 5", "GPT-5.6 Sol", "claude-sonnet-4-6（図鑑に未登録）"],
+    ["claude-opus-5", "gpt-5.6-sol", "claude-sonnet-4-6"],
   );
-  assert.equal(people[2]?.persona, null, "an unlisted model gets no entry");
+  assert.equal(people[2]?.model, "claude-sonnet-4-6");
   assert.equal(people[0]?.role, "Claude サブスクリプション（プラン不明）");
   assert.equal(people[1]?.role, "Codex（支払い方の記録なし）");
   app.office.destroy();
@@ -284,7 +286,7 @@ test("the panel says it is reading Mind Atlas, and shows no fixture credits", ()
   assert.ok(text.includes(LINES.menu.link.observing));
   assert.ok(text.includes(LINES.overlay.credits));
   assert.ok(!text.includes("12,000"), "the fixture's credits are not shown");
-  assert.ok(text.includes("Claude Opus 5"), "waiting is listed by name");
+  assert.ok(text.includes("claude-opus-5"), "waiting is listed by name");
   app.office.destroy();
 });
 
@@ -314,6 +316,6 @@ test("a way of paying Mind Atlas recorded is named, and a missing model is said 
   const [paid, unnamed] = app.office.currentMap().people;
   assert.equal(paid?.role, "Codex サブスクリプション（プラン不明）");
   assert.equal(unnamed?.name, "codex の既定モデル（モデル名の記録なし）");
-  assert.equal(unnamed?.persona, null);
+  assert.equal(unnamed?.model, null);
   app.office.destroy();
 });

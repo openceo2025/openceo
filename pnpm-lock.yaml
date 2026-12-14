@@ -215,6 +215,9 @@ importers:
       '@openceo/contracts':
         specifier: workspace:*
         version: link:../../contracts
+      '@openceo/domain':
+        specifier: workspace:*
+        version: link:../../domain
 
   packages/integrations/company:
     dependencies:

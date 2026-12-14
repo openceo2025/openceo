@@ -39,15 +39,16 @@ export const WORLD = {
    *               whether anybody works or not; an API contract is paid for
    *               what was used. An agency is never a person in the office.
    *   employments  who stands in the office. One employment is one model
-   *               persona, working through one agency. `persona` points at the
-   *               model in the catalogue, which is where the name and the
-   *               parameters come from; `face` picks a sprite row from the
-   *               cast. Hiring the same model through two agencies gives two
-   *               figures with one face, told apart by who pays them.
+   *               persona, working through one agency. `model` is the model's
+   *               identifier as its tool names it, and is also the name shown:
+   *               the 図鑑 no longer keeps model names by hand (ADR 0158);
+   *               `face` picks a sprite row from the cast. Hiring the same
+   *               model through two agencies gives two figures with one face,
+   *               told apart by who pays them.
    *   equipment   contracts that are furniture: a machine, a shelf, a pipe.
    *
    * `credits` is this game's own currency in every case, not anybody's real
-   * price. Real prices live in the catalogue with the date they were checked.
+   * price. Real prices live in the rate card with the date they were checked.
    */
   company: {
     name: "OpenCEO 株式会社",
@@ -100,7 +101,7 @@ export const WORLD = {
     employments: [
       {
         id: "opus-api",
-        persona: "ai/anthropic/claude-opus-5",
+        model: "claude-opus-5-5",
         agency: "anthropic-api",
         role: "エンジニア",
         effort: "high",
@@ -111,7 +112,7 @@ export const WORLD = {
       },
       {
         id: "sonnet-pro",
-        persona: "ai/anthropic/claude-sonnet-5",
+        model: "claude-sonnet-5-5",
         agency: "claude-pro",
         role: "リサーチ",
         effort: "medium",
@@ -122,7 +123,7 @@ export const WORLD = {
       },
       {
         id: "sonnet-api",
-        persona: "ai/anthropic/claude-sonnet-5",
+        model: "claude-sonnet-5-5",
         agency: "anthropic-api",
         role: "オペレーション",
         effort: "medium",
@@ -133,7 +134,7 @@ export const WORLD = {
       },
       {
         id: "haiku-api",
-        persona: "ai/anthropic/claude-haiku-4-5",
+        model: "claude-haiku-5-5",
         agency: "anthropic-api",
         role: "ビルド",
         effort: "low",
@@ -144,7 +145,7 @@ export const WORLD = {
       },
       {
         id: "terra-plus",
-        persona: "ai/openai/gpt-5-6-terra",
+        model: "gpt-6.1-terra",
         agency: "chatgpt-plus",
         role: "パブリッシュ",
         effort: "medium",

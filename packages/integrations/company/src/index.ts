@@ -83,6 +83,7 @@ export type {
   AttentionView,
   BridgeStatus,
   CompanyHealth,
+  ModelCatalogue,
   ModelChoices,
   CompanyView,
   DeviceSummary,
