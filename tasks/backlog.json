@@ -11517,6 +11517,64 @@
         "packages/integrations/company/src/org-sync.test.ts",
         "packages/integrations/company/src/service.test.ts"
       ]
+    },
+    {
+      "id": "CO-159",
+      "status": "done",
+      "priority": 398,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-159"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0156-record-schedule-result-from-the-owners-reply.md",
+        "docs/decisions/0170-record-schedule-result-from-continuation-work-turn.md",
+        "docs/decisions/0100-conversation-publisher-authority.md"
+      ],
+      "title": "A scheduled occurrence's result can be recorded from a work turn that continues the owner's reply",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-144"],
+      "outcome": "record_schedule_result records the final observation on the occurrence waiting for the owner when the caller is the owner's reply turn or a self-assigned work turn (or a plan-limit resume) granted from that same employee's recent owner turn. A granted turn from another employee or a non-owner turn, and a settled, old or ambiguous occurrence, are refused with the next step; existing safety conditions, P43 validation and the display-only source are unchanged.",
+      "scope": [
+        "The owner's own reply turn and the continuation work turn it starts may record on the employee's one scheduled occurrence whose latest observation says ownerAction=true",
+        "The granted turn must be the same employee's recent owner's own turn; colleague, schedule, system and other employees' grants are refused",
+        "The occurrence must be the only one waiting, within 24 hours and before its schedule comes round again",
+        "Refusals say the next step (record_post_result, Mind Atlas)",
+        "Offline tests for the passing case and the non-owner, other-employee, settled, old and stale-grant refusals"
+      ],
+      "non_goals": [
+        "No change to approvals, publishing, retries or schedule limits",
+        "No change to the answer inbox digest grouping or the schedule source semantics (ADR 0117)",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "A self-assigned work turn started from the owner's reply turn records the final result on the one occurrence waiting for the owner",
+        "A work turn carried on from the owner's turn after a plan limit records the final result",
+        "A grant from a colleague, schedule, system or another employee's turn, and a settled or old occurrence, are refused and left unchanged",
+        "Existing record_schedule_result tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-15 the owner reported the 07:30 scheduled occurrence's continuation work turn was refused after the owner's comment (turn 5d721417-41ca-4d16-b648-ba82c8e38e7f, granted.turnId 48b59882-023d-4615-8c37-83d798b8f989).",
+        "packages/integrations/company/src/service.test.ts CO-159 tests"
+      ]
     }
   ]
 }

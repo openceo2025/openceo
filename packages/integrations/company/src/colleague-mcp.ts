@@ -607,7 +607,7 @@ const TOOLS = [
   {
     name: "record_schedule_result",
     description:
-      "Before ending a scheduled occurrence, record observed current and daily counts separately, with date, timezone, observation time and evidence. The owner's reply turn that carries on an occurrence waiting for the owner (ownerAction=true) records on that occurrence; a settled, old, another employee's or ambiguous occurrence is refused with the next step. outcome=none only with no new accomplishment. Use stable reason/state codes. This records your observation, never publishes, retries, changes a schedule or grants authority. Only identical structured zero results without new pages or owner action are grouped; history remains.",
+      "Before ending a scheduled occurrence, record observed current and daily counts separately, with date, timezone, observation time and evidence. The owner's reply turn that carries on an occurrence waiting for the owner (ownerAction=true), and the self-assigned work turn it starts, record on that occurrence; a settled, old, another employee's or ambiguous occurrence is refused with the next step. outcome=none only with no new accomplishment. Use stable reason/state codes. This records your observation, never publishes, retries, changes a schedule or grants authority. Only identical structured zero results without new pages or owner action are grouped; history remains.",
     inputSchema: {
       type: "object",
       properties: {

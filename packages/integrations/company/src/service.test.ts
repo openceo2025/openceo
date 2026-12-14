@@ -9731,6 +9731,504 @@ test("CO-144 an occurrence is old once its schedule has come round again", async
   }
 });
 
+// -------------------- a work turn continuing the owner's reply (CO-159)
+
+/** The owner's own conversation turn, as the record keeps it. */
+function ownerReplyTurn(
+  employeeId: string,
+  id: string,
+  startedAt: string,
+  said = "候補のとおり公開して",
+): TurnView {
+  return {
+    id,
+    employeeId,
+    status: "completed",
+    said,
+    reply: "了解です。",
+    error: "",
+    startedAt,
+    finishedAt: new Date(Date.parse(startedAt) + 60_000).toISOString(),
+    runId: null,
+  };
+}
+
+/** A running work turn continued from another turn. */
+function continuedWorkTurn(
+  employeeId: string,
+  id: string,
+  startedAt: string,
+  changes: {
+    projectId: string;
+    grantedTurnId?: string;
+    grantedSaid?: string;
+    resumeOf?: string;
+  },
+): TurnView {
+  return {
+    id,
+    employeeId,
+    status: "running",
+    said: "候補のとおり公開して、結果を記録する",
+    reply: "",
+    error: "",
+    startedAt,
+    finishedAt: null,
+    runId: null,
+    projectId: changes.projectId,
+    ...(changes.grantedTurnId
+      ? {
+          granted: {
+            said: changes.grantedSaid ?? "候補のとおり公開して",
+            at: startedAt,
+            turnId: changes.grantedTurnId,
+          },
+        }
+      : {}),
+    ...(changes.resumeOf ? { resumeOf: changes.resumeOf } : {}),
+    ...(changes.grantedTurnId
+      ? {
+          source: {
+            origin: "owner",
+            parentTurnId: changes.grantedTurnId,
+          },
+        }
+      : {}),
+  };
+}
+
+test("CO-159 the work turn that starts from the owner's reply records the result on the waiting occurrence", async () => {
+  let now = new Date("2026-10-30T00:05:00Z");
+  const { bridge, dir, store, service } = await heldCompany({}, () => now);
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "fixture",
+      folder: dir,
+      atlasCard: "fixture",
+    });
+    const waiting = waitingTurn(
+      sora.id,
+      "schedule-waiting",
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+    );
+    await store.saveTurn(waiting);
+    const asked = await service.talk(sora.id, {
+      text: "候補のとおり公開して",
+    });
+    assert.equal(ownersOwnTurn(asked.turn), true);
+    const assigned = await service.useTool(tokenOf(bridge.started.at(-1)), {
+      tool: "assign_work",
+      args: {
+        name: sora.name,
+        project: "fixture",
+        request: "公開して結果を記録",
+      },
+    });
+    assert.ok(assigned);
+    now = new Date(now.getTime() + 1000);
+    bridge.release();
+    await asked.done;
+    let work: TurnView | null = null;
+    for (let i = 0; i < 200 && !work; i += 1) {
+      const latest = await store.latestTurn(sora.id);
+      if (
+        latest &&
+        latest.status === "running" &&
+        latest.projectId === project.id
+      )
+        work = latest;
+      else await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(work);
+    assert.notEqual(work.id, asked.turn.id);
+    assert.equal(work.granted?.turnId, asked.turn.id);
+    assert.equal(work.source?.origin, "owner");
+    assert.equal(work.source?.parentTurnId, asked.turn.id);
+    assert.equal(ownersOwnTurn(work), false);
+    const recorded = (await service.useTool(tokenOf(bridge.started.at(-1)), {
+      tool: "record_schedule_result",
+      args: scheduleArgs({
+        reason: "published_morning",
+        state: "done",
+        ownerAction: false,
+        outcome: "published",
+        current: { posts: 1 },
+        daily: { posts: 1 },
+      }),
+    })) as { recorded: boolean; occurrenceId?: string };
+    assert.deepEqual(recorded, {
+      recorded: true,
+      occurrenceId: waiting.source?.occurrenceId,
+    });
+    const kept = await store.turn(waiting.id);
+    assert.equal(kept?.scheduleResult?.reason, "published_morning");
+    assert.equal(kept?.scheduleResult?.daily["posts"], 1);
+    // Only the occurrence is recorded; the work turn stays as it was.
+    assert.equal((await store.turn(work.id))?.scheduleResult, undefined);
+    // Now settled: a second final record from the same work turn is refused.
+    await assert.rejects(
+      service.useTool(tokenOf(bridge.started.at(-1)), {
+        tool: "record_schedule_result",
+        args: scheduleArgs({
+          reason: "published_again",
+          state: "done",
+          ownerAction: false,
+          outcome: "published",
+          current: { posts: 1 },
+          daily: { posts: 1 },
+        }),
+      }),
+      /記録できるのは/u,
+    );
+    assert.equal(
+      (await store.turn(waiting.id))?.scheduleResult?.reason,
+      "published_morning",
+    );
+    bridge.release();
+    await service.idle();
+  } finally {
+    bridge.release();
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CO-159 a continuation work turn is refused when its granted turn is not the owner's own", async () => {
+  const now = new Date("2026-10-30T00:05:00Z");
+  const { dir, store, service } = await heldCompany({}, () => now);
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "fixture",
+      folder: dir,
+      atlasCard: "fixture",
+    });
+    const waiting = waitingTurn(
+      sora.id,
+      "schedule-waiting",
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+    );
+    await store.saveTurn(waiting);
+    const token = await store.toolToken(sora.id);
+    const sources: TurnView[] = [
+      {
+        id: "ask-colleague",
+        employeeId: sora.id,
+        status: "completed",
+        said: "公開して",
+        reply: "",
+        error: "",
+        startedAt: new Date(now.getTime() - 4 * 60_000).toISOString(),
+        finishedAt: new Date(now.getTime() - 3.5 * 60_000).toISOString(),
+        runId: null,
+        from: "colleague-id",
+      },
+      {
+        id: "ask-system",
+        employeeId: sora.id,
+        status: "completed",
+        said: "OpenCEO の連絡",
+        reply: "",
+        error: "",
+        startedAt: new Date(now.getTime() - 3 * 60_000).toISOString(),
+        finishedAt: new Date(now.getTime() - 2.5 * 60_000).toISOString(),
+        runId: null,
+        system: true,
+      },
+      {
+        id: "ask-schedule-words",
+        employeeId: sora.id,
+        status: "completed",
+        said: "（予約していたこと）発信の候補を出す",
+        reply: "",
+        error: "",
+        startedAt: new Date(now.getTime() - 2 * 60_000).toISOString(),
+        finishedAt: new Date(now.getTime() - 1.5 * 60_000).toISOString(),
+        runId: null,
+      },
+    ];
+    for (let i = 0; i < sources.length; i += 1) {
+      const source = sources[i]!;
+      await store.saveTurn(source);
+      const current = continuedWorkTurn(
+        sora.id,
+        `work-not-own-${String(i)}`,
+        new Date(now.getTime() - 60_000 + i * 10_000).toISOString(),
+        { projectId: project.id, grantedTurnId: source.id },
+      );
+      await store.saveTurn(current);
+      await assert.rejects(
+        service.useTool(token, {
+          tool: "record_schedule_result",
+          args: scheduleArgs({
+            reason: "published_morning",
+            state: "done",
+            ownerAction: false,
+            outcome: "published",
+            current: { posts: 1 },
+            daily: { posts: 1 },
+          }),
+        }),
+        /記録できるのは/u,
+      );
+      assert.equal(
+        (await store.turn(waiting.id))?.scheduleResult?.reason,
+        "candidates_waiting",
+      );
+      assert.equal((await store.turn(current.id))?.scheduleResult, undefined);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CO-159 a continuation work turn granted from another employee's owner turn is refused", async () => {
+  const now = new Date("2026-10-30T00:05:00Z");
+  const { dir, store, service } = await heldCompany({}, () => now);
+  try {
+    const sora = await service.hire(hireSora);
+    const nao = await service.hire({ ...hireSora, name: "ナオ" });
+    const project = await store.addProject({
+      name: "fixture",
+      folder: dir,
+      atlasCard: "fixture",
+    });
+    const waiting = waitingTurn(
+      sora.id,
+      "schedule-waiting",
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+    );
+    const theirs = ownerReplyTurn(
+      nao.id,
+      "nao-owner",
+      new Date(now.getTime() - 3 * 60_000).toISOString(),
+    );
+    const current = continuedWorkTurn(
+      sora.id,
+      "work-other-grant",
+      new Date(now.getTime() - 60_000).toISOString(),
+      { projectId: project.id, grantedTurnId: theirs.id },
+    );
+    await store.saveTurn(waiting);
+    await store.saveTurn(theirs);
+    await store.saveTurn(current);
+    await assert.rejects(
+      service.useTool(await store.toolToken(sora.id), {
+        tool: "record_schedule_result",
+        args: scheduleArgs({
+          reason: "published_morning",
+          state: "done",
+          ownerAction: false,
+          outcome: "published",
+          current: { posts: 1 },
+          daily: { posts: 1 },
+        }),
+      }),
+      /記録できるのは/u,
+    );
+    assert.equal(
+      (await store.turn(waiting.id))?.scheduleResult?.reason,
+      "candidates_waiting",
+    );
+    assert.equal((await store.turn(current.id))?.scheduleResult, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CO-159 a continuation work turn does not record on a settled or old occurrence", async () => {
+  const now = new Date("2026-10-30T00:05:00Z");
+  const { dir, store, service } = await heldCompany({}, () => now);
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "fixture",
+      folder: dir,
+      atlasCard: "fixture",
+    });
+    const owner = ownerReplyTurn(
+      sora.id,
+      "owner-reply",
+      new Date(now.getTime() - 30_000).toISOString(),
+    );
+    const settled = waitingTurn(
+      sora.id,
+      "schedule-settled",
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+      {
+        result: scheduleArgs({
+          reason: "already_reported",
+          state: "done",
+          ownerAction: false,
+          outcome: "published",
+        }),
+      },
+    );
+    const old = waitingTurn(
+      sora.id,
+      "schedule-old",
+      new Date(now.getTime() - 25 * 60 * 60_000).toISOString(),
+    );
+    await store.saveTurn(owner);
+    await store.saveTurn(settled);
+    await store.saveTurn(old);
+    const token = await store.toolToken(sora.id);
+    const args = scheduleArgs({
+      reason: "published_morning",
+      state: "done",
+      ownerAction: false,
+      outcome: "published",
+      current: { posts: 1 },
+      daily: { posts: 1 },
+    });
+    for (const [index, occurrence] of [settled, old].entries()) {
+      const current = continuedWorkTurn(
+        sora.id,
+        `work-${occurrence.id}`,
+        new Date(now.getTime() - 10_000 + index * 1000).toISOString(),
+        { projectId: project.id, grantedTurnId: owner.id },
+      );
+      await store.saveTurn(current);
+      await assert.rejects(
+        service.useTool(token, { tool: "record_schedule_result", args }),
+        /記録できるのは/u,
+      );
+      assert.equal(
+        (await store.turn(occurrence.id))?.scheduleResult?.reason,
+        occurrence === settled ? "already_reported" : "candidates_waiting",
+      );
+      assert.equal((await store.turn(current.id))?.scheduleResult, undefined);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CO-159 a continuation work turn whose owner turn is older than a day is refused", async () => {
+  const now = new Date("2026-10-30T00:05:00Z");
+  const { dir, store, service } = await heldCompany({}, () => now);
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "fixture",
+      folder: dir,
+      atlasCard: "fixture",
+    });
+    const waiting = waitingTurn(
+      sora.id,
+      "schedule-waiting",
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+    );
+    const oldOwner = ownerReplyTurn(
+      sora.id,
+      "owner-old",
+      new Date(now.getTime() - 25 * 60 * 60_000).toISOString(),
+    );
+    const current = continuedWorkTurn(
+      sora.id,
+      "work-old-grant",
+      new Date(now.getTime() - 10_000).toISOString(),
+      { projectId: project.id, grantedTurnId: oldOwner.id },
+    );
+    await store.saveTurn(waiting);
+    await store.saveTurn(oldOwner);
+    await store.saveTurn(current);
+    await assert.rejects(
+      service.useTool(await store.toolToken(sora.id), {
+        tool: "record_schedule_result",
+        args: scheduleArgs({
+          reason: "published_morning",
+          state: "done",
+          ownerAction: false,
+          outcome: "published",
+          current: { posts: 1 },
+          daily: { posts: 1 },
+        }),
+      }),
+      /記録できるのは/u,
+    );
+    assert.equal(
+      (await store.turn(waiting.id))?.scheduleResult?.reason,
+      "candidates_waiting",
+    );
+    assert.equal((await store.turn(current.id))?.scheduleResult, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CO-159 a work turn carried on after a plan limit from the owner's turn records the result", async () => {
+  const now = new Date("2026-10-30T00:05:00Z");
+  const { dir, store, service } = await heldCompany({}, () => now);
+  try {
+    const sora = await service.hire(hireSora);
+    const project = await store.addProject({
+      name: "fixture",
+      folder: dir,
+      atlasCard: "fixture",
+    });
+    const waiting = waitingTurn(
+      sora.id,
+      "schedule-waiting",
+      new Date(now.getTime() - 5 * 60_000).toISOString(),
+    );
+    const ownerWork: TurnView = {
+      id: "owner-work",
+      employeeId: sora.id,
+      status: "failed",
+      said: "公開して結果を記録",
+      reply: "",
+      error: "利用枠の上限で止まりました。",
+      startedAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+      finishedAt: new Date(now.getTime() - 9 * 60_000).toISOString(),
+      runId: null,
+      projectId: project.id,
+      granted: {
+        said: "公開して結果を記録",
+        at: new Date(now.getTime() - 10 * 60_000).toISOString(),
+      },
+    };
+    assert.equal(ownersOwnTurn(ownerWork), true);
+    const current = continuedWorkTurn(
+      sora.id,
+      "work-resumed",
+      new Date(now.getTime() - 10_000).toISOString(),
+      {
+        projectId: project.id,
+        grantedTurnId: ownerWork.id,
+        resumeOf: ownerWork.id,
+      },
+    );
+    assert.equal(ownersOwnTurn(current), false);
+    await store.saveTurn(waiting);
+    await store.saveTurn(ownerWork);
+    await store.saveTurn(current);
+    const recorded = (await service.useTool(await store.toolToken(sora.id), {
+      tool: "record_schedule_result",
+      args: scheduleArgs({
+        reason: "published_morning",
+        state: "done",
+        ownerAction: false,
+        outcome: "published",
+        current: { posts: 1 },
+        daily: { posts: 1 },
+      }),
+    })) as { recorded: boolean; occurrenceId?: string };
+    assert.deepEqual(recorded, {
+      recorded: true,
+      occurrenceId: waiting.source?.occurrenceId,
+    });
+    assert.equal(
+      (await store.turn(waiting.id))?.scheduleResult?.reason,
+      "published_morning",
+    );
+    assert.equal((await store.turn(current.id))?.scheduleResult, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // ------------------------------------------------- the state of a turn (0129)
 
 const STATE_REPLY = [

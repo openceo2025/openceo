@@ -29,6 +29,7 @@
 - 記録は、その回の最新の終わったターンに置きます。定期予定のターンでも、`source` を受け継いだ自分への仕事のターンでもかまいません。回答の一覧と定期のまとめは、その回の最新ターンの実績を読むためです（ADR 0117）。
 - 0個または2個以上のときは拒否し、拒否文に次の一手（`record_post_result`、Mind Atlas の仕事カード）を書きます。
 - 引数の検証（`current` と `daily` の同じキー、`date`、`timeZone`、`observedAt`、`evidence`）は変えません。`source` は表示の由来のままで、承認を作りません（ADR 0117）。
+- 社長の返事から続く仕事のターン（自分に回した仕事、プラン上限のあとの続き）も同じ扱いに加えました（CO-159、[0170](0170-record-schedule-result-from-continuation-work-turn.md)）。
 
 ## Consequences
 

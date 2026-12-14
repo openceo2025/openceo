@@ -9681,13 +9681,44 @@ export class CompanyService {
   }
 
   /**
-   * The occurrence a schedule result belongs to (CO-144). A scheduled turn
-   * records on itself. The owner's reply turn that carries on an occurrence
-   * waiting for the owner (`scheduleResult.ownerAction`) records on that
-   * occurrence's newest turn: only the employee's own occurrence, only while
-   * it waits, only within a day, and only when exactly one is waiting. A
-   * result written to a guessed occurrence would be worse than a refusal;
-   * the source is display provenance, never authority (ADR 0117).
+   * The owner's own reply turn behind this turn (CO-144, CO-159): the turn
+   * itself when the owner started it, the turn it carries on after a plan
+   * limit (ADR 0110), or the owner turn a self-assigned continuation work
+   * turn was granted from (ADR 0098, ADR 0100). Never a colleague's, a
+   * schedule's or OpenCEO's turn, and never another employee's turn.
+   */
+  private async ownerReplyTurn(current: TurnView): Promise<TurnView | null> {
+    if (ownersOwnTurn(current)) return current;
+    const acting = await this.actingFor(current);
+    if (acting !== current && ownersOwnTurn(acting)) return acting;
+    if (
+      !current.projectId ||
+      current.from ||
+      current.system ||
+      current.retrospective ||
+      current.noticeId
+    )
+      return null;
+    const source = current.granted?.turnId
+      ? await this.store.turn(current.granted.turnId)
+      : null;
+    return source &&
+      source.employeeId === current.employeeId &&
+      ownersOwnTurn(source) &&
+      this.recentOwnerTurn(source)
+      ? source
+      : null;
+  }
+
+  /**
+   * The occurrence a schedule result belongs to (CO-144, CO-159). A
+   * scheduled turn records on itself. The owner's reply turn that carries on
+   * an occurrence waiting for the owner (`scheduleResult.ownerAction`), and
+   * the self-assigned work turn it starts, record on that occurrence's
+   * newest turn: only the employee's own occurrence, only while it waits,
+   * only within a day, and only when exactly one is waiting. A result
+   * written to a guessed occurrence would be worse than a refusal; the
+   * source is display provenance, never authority (ADR 0117).
    */
   private async scheduleResultTurn(
     employeeId: string,
@@ -9695,7 +9726,7 @@ export class CompanyService {
   ): Promise<TurnView | null> {
     if (current.source?.origin === "schedule" && current.source.scheduleId)
       return current;
-    if (!ownersOwnTurn(current)) return null;
+    if (!(await this.ownerReplyTurn(current))) return null;
     const occurrences = new Map<
       string,
       { newest: TurnView; reported: TurnView | null }
@@ -9850,7 +9881,7 @@ export class CompanyService {
         const occurrence = await this.scheduleResultTurn(caller, turn);
         if (!occurrence)
           throw new ServiceRefusal(
-            "記録できるのは、いま動いている定期予定の回か、社長の操作を待っている直前の定期予定の回を、社長の返事で続けているターンだけです。確定済み・古い回・別の社員の回・どれを指すか決められないときは記録しません。今回は記録していません。投稿や発信の結果は record_post_result に、仕事の続きは Mind Atlas の仕事カードに残してください。",
+            "記録できるのは、いま動いている定期予定の回か、社長の操作を待っている直前の定期予定の回を、社長の返事で続けているターン（そのターンから続く仕事のターンを含む）だけです。確定済み・古い回・別の社員の回・どれを指すか決められないときは記録しません。今回は記録していません。投稿や発信の結果は record_post_result に、仕事の続きは Mind Atlas の仕事カードに残してください。",
           );
         await this.store.saveTurn({ ...occurrence, scheduleResult: result });
         return {

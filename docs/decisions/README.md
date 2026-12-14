@@ -31,6 +31,7 @@ Codex・Claude Code の版ごとの手動の確認ループは [0118](0118-manua
 オーナーの確認を待つアカウントの止め（道具の1行による自動の検出、`hold_account`、投稿の関所、オーナーが外す）は [0154](0154-accounts-waiting-for-the-owners-check.md) を参照。
 止まった仕事が自分で始まること（自分に回した仕事、空いた基盤の知らせを全員へ、起動より前の再起動の予約、予約の数）は [0155](0155-stalled-work-starts-again.md) を参照。
 定期予定の実績を、社長の返事で続けるターンから記録すること（社長の操作待ちの回、確定済み・古い回・別の社員・曖昧なときの拒否）は [0156](0156-record-schedule-result-from-the-owners-reply.md) を参照。
+定期予定の実績を、社長の返事から続く仕事のターン（自分に回した仕事、プラン上限のあとの続き）からも記録することは [0170](0170-record-schedule-result-from-continuation-work-turn.md) を参照。
 仕事グラフと学びの候補の道具を消したこと（使われていなかった根拠、残したデータ、定期実行の記録の画面）は [0157](0157-remove-work-graphs-and-learning-candidates.md) を参照。
 
 | ADR                                                             | Status     | Decision                                                                                                   |
