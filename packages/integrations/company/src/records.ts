@@ -43,7 +43,13 @@ import {
   type PostingRecord,
   type PostingRecordDraft,
 } from "./posting-memory.ts";
-import { isRepeat, isTimeZone, type Repeat } from "./schedule-repeat.ts";
+import {
+  isIfLate,
+  isRepeat,
+  isTimeZone,
+  type IfLate,
+  type Repeat,
+} from "./schedule-repeat.ts";
 
 /**
  * Where the company keeps its records, as the service needs them.
@@ -270,6 +276,11 @@ export interface Schedule {
   readonly pausedBy?: string;
   /** When it last came round. */
   readonly lastAt?: string;
+  /**
+   * What a repeat does when its time passed while it could not run
+   * (ADR 0164); absent for the way before.
+   */
+  readonly ifLate?: IfLate;
 }
 
 export function isSchedule(value: unknown): value is Schedule {
@@ -284,7 +295,8 @@ export function isSchedule(value: unknown): value is Schedule {
       (key) => one[key] === undefined || typeof one[key] === "string",
     ) &&
     (one["granted"] === undefined || grantOf(one["granted"]) !== undefined) &&
-    (one["resume"] === undefined || resumeOf(one["resume"]) !== undefined)
+    (one["resume"] === undefined || resumeOf(one["resume"]) !== undefined) &&
+    (one["ifLate"] === undefined || isIfLate(one["ifLate"]))
   );
 }
 

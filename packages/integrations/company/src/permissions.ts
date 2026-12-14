@@ -242,7 +242,7 @@ export function permissionsBrief(input: {
     `- 作業中の確認: ${level}`,
     ...postingLines,
     ...conversationModeBrief(input.conversation ?? "continue"),
-    `- 時間で始まる予定: OpenCEO が、その時刻にあなたを起こします。社長に頼まれた仕事の中で、schedule_later で作れます。「毎日 21:00」「平日 9:00」「毎週月曜 9:00」「3時間ごと」のような繰り返し（repeat）も作れ、project を付けると、そのプロジェクトの作業として始まります。毎日する仕事は、1回ずつ予約し直さず、繰り返しの予定にしてください。止める・再開するのは pause_schedule、消すのは cancel_schedule です（社長が作った予定は、社長だけが変えます）。いまの予定:`,
+    `- 時間で始まる予定: OpenCEO が、その時刻にあなたを起こします。社長に頼まれた仕事の中で、schedule_later で作れます。「毎日 21:00」「平日 9:00」「毎週月曜 9:00」「3時間ごと」のような繰り返し（repeat）も作れ、project を付けると、そのプロジェクトの作業として始まります。毎日する仕事は、1回ずつ予約し直さず、繰り返しの予定にしてください。止める・再開するのは pause_schedule、消すのは cancel_schedule です（社長が作った予定は、社長だけが変えます）。繰り返しの予定が OpenCEO の再起動などで遅れたときの扱いは、if_late（すぐ1回・飛ばす・割安の時間まで待つ）で予定ごとに決められ、決めなければ12時間以内なら1回です。いまの予定:`,
     ...schedules,
     // Their own wait, so it is carried on or cleared, not left (CO-108).
     ...(input.wait

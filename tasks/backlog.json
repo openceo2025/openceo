@@ -11146,6 +11146,61 @@
       "evidence": [
         "2026-12-14 the owner asked (weekly check item 3-6). The bridge's /api/agent-capabilities listed version, supports, 70 tools and permission modes for Claude Code 2.1.341; claude --help listed 68 long options including --allow-account-switch; the 2.1.341 build carries the print-mode words for another sign-in's session."
       ]
+    },
+    {
+      "id": "CO-152",
+      "status": "done",
+      "priority": 391,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-152"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0164-a-restart-waits-thirty-minutes-and-late-repeats-choose.md"
+      ],
+      "title": "A booked restart waits thirty minutes, and each late repeat chooses now, skip or its cheaper hours",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "Thirty minutes after the owner books a restart, work still going is set aside and carried on two minutes after the restart, except a post, a retrospective and a run holding a shared foundation, which are waited for. Each repeat may say what it does when its time passed while it could not run: once at once, skipped, or once inside a window of the day its maker names; without it, the way before.",
+      "scope": [
+        "restartDeadlineMs and set-aside of working turns past it",
+        "IfLate on schedules: schedule_later, pause_schedule and the owner's panel",
+        "Put-off one-off copy in the cheaper hours",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No agency price windows kept by OpenCEO",
+        "No setting for the thirty minutes",
+        "No change to record_schedule_result"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "Within thirty minutes a booked restart waits for everybody's work",
+        "Past thirty minutes, working runs are set aside with words to carry on, and a run holding a shared foundation is still waited for",
+        "A repeat with now runs once however late, with skip waits for its next time, with cheap runs once in its window unless its next time comes first",
+        "Without a rule a late repeat behaves as before; an unreadable rule or one on a one-off is refused"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-1, the rest). On 12/13-12/14 a booked restart waited about fifteen hours; the 21:00 selection was passed over and the 03:00 and 07:30 runs started nine hours late."
+      ]
     }
   ]
 }

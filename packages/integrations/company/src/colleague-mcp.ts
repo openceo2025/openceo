@@ -358,6 +358,21 @@ const TOOLS = [
           description:
             "A project's name from list_projects, to start as work there.",
         },
+        if_late: {
+          type: "string",
+          enum: ["default", "now", "skip", "cheap"],
+          description:
+            "A repeat's only: what it does when its time passed while it could not run (OpenCEO restarting, the PC off). default: once if no older than 12 hours, else the next time. now: once at once. skip: wait for the next time. cheap: once inside cheap_from–cheap_to on the owner's clock (your agency's cheaper hours, as you know them), unless the next time comes first.",
+        },
+        cheap_from: {
+          type: "string",
+          description: "For cheap: where the window begins, 「01:30」.",
+        },
+        cheap_to: {
+          type: "string",
+          description:
+            "For cheap: where it ends, 「09:30」; it may run past midnight.",
+        },
       },
       required: ["text"],
     },
@@ -371,12 +386,27 @@ const TOOLS = [
   {
     name: "pause_schedule",
     description:
-      "Stop one of your schedules without losing it (paused: true), or start it again (paused: false). One the owner made or stopped is the owner's to change.",
+      "Stop one of your schedules without losing it (paused: true), or start it again (paused: false); or set what a repeat does when it comes round late (if_late), leaving it stopped or going as it is. One the owner made or stopped is the owner's to change.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string" },
         paused: { type: "boolean" },
+        if_late: {
+          type: "string",
+          enum: ["default", "now", "skip", "cheap"],
+          description:
+            "A repeat's only: what it does when its time passed while it could not run (OpenCEO restarting, the PC off). default: once if no older than 12 hours, else the next time. now: once at once. skip: wait for the next time. cheap: once inside cheap_from–cheap_to on the owner's clock (your agency's cheaper hours, as you know them), unless the next time comes first.",
+        },
+        cheap_from: {
+          type: "string",
+          description: "For cheap: where the window begins, 「01:30」.",
+        },
+        cheap_to: {
+          type: "string",
+          description:
+            "For cheap: where it ends, 「09:30」; it may run past midnight.",
+        },
       },
       required: ["id"],
     },

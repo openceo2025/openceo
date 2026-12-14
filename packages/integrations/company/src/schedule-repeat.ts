@@ -312,3 +312,92 @@ function zonedTime(
   const first = guess - offsetAt(guess, timeZone);
   return new Date(guess - offsetAt(first, timeZone));
 }
+
+/**
+ * What a repeat does when its time passed while it could not run, such as
+ * while OpenCEO restarted (ADR 0164). Absent is the way before: done once
+ * if no older than `catchUpMs`, otherwise passed over.
+ *
+ * - `now`: done once at once, however late.
+ * - `skip`: passed over; it waits for its next time.
+ * - `cheap`: done once inside a window of the day on the owner's clock
+ *   (an agency's cheaper hours, which whoever sets it names: OpenCEO does
+ *   not guess prices), unless its next time comes first.
+ */
+export type IfLate =
+  | { readonly do: "now" }
+  | { readonly do: "skip" }
+  | { readonly do: "cheap"; readonly from: string; readonly to: string };
+
+/**
+ * How late a repeat must be to count as missed (ADR 0164): later than the
+ * schedules are looked at, every minute, with room to spare.
+ */
+export const LATE_AFTER_MS = 10 * 60_000;
+
+export function isIfLate(value: unknown): value is IfLate {
+  const one = (value ?? {}) as Record<string, unknown>;
+  if (one["do"] === "now" || one["do"] === "skip") return true;
+  return (
+    one["do"] === "cheap" &&
+    typeof one["from"] === "string" &&
+    TIME.test(one["from"]) &&
+    typeof one["to"] === "string" &&
+    TIME.test(one["to"]) &&
+    one["from"] !== one["to"]
+  );
+}
+
+/** "1:30" or "01:30" as "01:30"; null when it is not a time of day. */
+function timeOfDay(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const found = /^(\d{1,2}):(\d{2})$/u.exec(value.trim());
+  if (!found) return null;
+  const time = `${found[1]!.padStart(2, "0")}:${found[2]!}`;
+  return TIME.test(time) ? time : null;
+}
+
+/**
+ * The rule from what was sent: undefined for none (the way before), null
+ * when it cannot be read. `default` takes a rule back to the way before.
+ */
+export function readIfLate(
+  mode: unknown,
+  from: unknown,
+  to: unknown,
+): IfLate | "default" | undefined | null {
+  if (mode === undefined || mode === null || mode === "") return undefined;
+  if (mode === "default") return "default";
+  if (mode === "now" || mode === "skip") return { do: mode };
+  if (mode !== "cheap") return null;
+  const start = timeOfDay(from);
+  const end = timeOfDay(to);
+  if (!start || !end || start === end) return null;
+  return { do: "cheap", from: start, to: end };
+}
+
+/** 「遅れたらすぐ」, as the owner reads it. */
+export function ifLateText(rule: IfLate | undefined): string {
+  if (!rule) return "遅れたら12時間以内なら1回（いつもどおり）";
+  if (rule.do === "now") return "遅れたらすぐ1回";
+  if (rule.do === "skip") return "遅れたら飛ばして次の回";
+  return `遅れたら ${rule.from}〜${rule.to} まで待って1回`;
+}
+
+/** Whether a moment is inside a window of the day on a clock, which may run past midnight. */
+export function inDailyWindow(
+  at: Date,
+  from: string,
+  to: string,
+  timeZone: string,
+): boolean {
+  const parts = partsIn(at, timeZone);
+  const minute = parts.hour * 60 + parts.minute;
+  const [fh, fm] = from.split(":").map(Number);
+  const [th, tm] = to.split(":").map(Number);
+  const start = (fh ?? 0) * 60 + (fm ?? 0);
+  const end = (th ?? 0) * 60 + (tm ?? 0);
+  return start < end
+    ? minute >= start && minute < end
+    : minute >= start || minute < end;
+}

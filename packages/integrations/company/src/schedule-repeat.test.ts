@@ -4,6 +4,10 @@ import {
   catchUpMs,
   clockIn,
   dayIn,
+  ifLateText,
+  inDailyWindow,
+  isIfLate,
+  readIfLate,
   isRepeat,
   nextAt,
   readRepeat,
@@ -142,4 +146,55 @@ test("days and clocks are read in the owner's zone", () => {
   assert.equal(dayIn(late, "Asia/Tokyo"), "2026-11-06");
   assert.equal(dayIn(late, "UTC"), "2026-11-05");
   assert.equal(clockIn(late, "Asia/Tokyo"), "11/06 01:30");
+});
+
+test("what a repeat does when late is read, kept and shown (ADR 0164)", () => {
+  assert.equal(readIfLate(undefined, undefined, undefined), undefined);
+  assert.equal(readIfLate("default", undefined, undefined), "default");
+  assert.deepEqual(readIfLate("now", "x", "y"), { do: "now" });
+  assert.deepEqual(readIfLate("skip", undefined, undefined), { do: "skip" });
+  assert.deepEqual(readIfLate("cheap", "1:30", "09:30"), {
+    do: "cheap",
+    from: "01:30",
+    to: "09:30",
+  });
+  assert.equal(readIfLate("cheap", "1:30", undefined), null);
+  assert.equal(readIfLate("cheap", "25:00", "09:30"), null);
+  assert.equal(readIfLate("cheap", "09:30", "9:30"), null);
+  assert.equal(readIfLate("later", undefined, undefined), null);
+  assert.ok(isIfLate({ do: "cheap", from: "01:30", to: "09:30" }));
+  assert.ok(!isIfLate({ do: "cheap", from: "01:30" }));
+  assert.ok(!isIfLate({ do: "soon" }));
+  assert.equal(
+    ifLateText(undefined),
+    "遅れたら12時間以内なら1回（いつもどおり）",
+  );
+  assert.equal(ifLateText({ do: "skip" }), "遅れたら飛ばして次の回");
+});
+
+test("a window of the day may run past midnight, on the owner's clock (ADR 0164)", () => {
+  const zone = "Asia/Tokyo";
+  // 01:30–09:30 JST is 16:30–00:30 UTC.
+  assert.ok(
+    inDailyWindow(new Date("2026-12-14T16:30:00Z"), "01:30", "09:30", zone),
+  );
+  assert.ok(
+    inDailyWindow(new Date("2026-12-15T00:29:00Z"), "01:30", "09:30", zone),
+  );
+  assert.ok(
+    !inDailyWindow(new Date("2026-12-15T00:30:00Z"), "01:30", "09:30", zone),
+  );
+  assert.ok(
+    !inDailyWindow(new Date("2026-12-14T05:30:00Z"), "01:30", "09:30", zone),
+  );
+  // 22:00–06:00 JST crosses midnight.
+  assert.ok(
+    inDailyWindow(new Date("2026-12-14T14:00:00Z"), "22:00", "06:00", zone),
+  );
+  assert.ok(
+    inDailyWindow(new Date("2026-12-14T20:59:00Z"), "22:00", "06:00", zone),
+  );
+  assert.ok(
+    !inDailyWindow(new Date("2026-12-14T21:00:00Z"), "22:00", "06:00", zone),
+  );
 });

@@ -296,7 +296,7 @@ export function PermissionsPanel(): ReactElement {
         h(
           "p",
           { className: "perm-lead" },
-          `その時刻に、OpenCEO が社員を起こします（${view.timeZone} の時刻）。プロジェクトが付いた予定は、その作業として始まります。止まっていたあいだに過ぎた回は、12時間以内なら1回だけ追いかけ、それより前なら次の回を待ちます。`,
+          `その時刻に、OpenCEO が社員を起こします（${view.timeZone} の時刻）。プロジェクトが付いた予定は、その作業として始まります。止まっていたあいだ（再起動など）に過ぎた回は、いつもどおりなら12時間以内に1回だけ追いかけ、それより前なら次の回を待ちます。繰り返しの予定ごとに「すぐ1回」「飛ばす」「割安の時間まで待つ」にも変えられます。`,
         ),
         view.schedules.length === 0
           ? h("p", { className: "perm-empty" }, "予定はまだありません。")
@@ -336,6 +336,33 @@ export function PermissionsPanel(): ReactElement {
                             ? "予定を止めました。"
                             : "予定を再開しました。",
                         ),
+                      ifLate: (wanted) => {
+                        let late: Parameters<
+                          typeof client.setScheduleIfLate
+                        >[1] = { do: wanted };
+                        if (wanted === "cheap") {
+                          const window_ = window.prompt(
+                            "割安の時間を「01:30-09:30」の形で（社員の派遣元の割安の時間帯。日をまたいでかまいません）",
+                            one.ifLate?.from && one.ifLate.to
+                              ? `${one.ifLate.from}-${one.ifLate.to}`
+                              : "",
+                          );
+                          const found =
+                            /^\s*(\d{1,2}:\d{2})\s*[-〜~]\s*(\d{1,2}:\d{2})\s*$/u.exec(
+                              window_ ?? "",
+                            );
+                          if (!found) return;
+                          late = {
+                            do: "cheap",
+                            from: found[1]!,
+                            to: found[2]!,
+                          };
+                        }
+                        void run(
+                          () => client.setScheduleIfLate(one.id, late),
+                          "遅れたときの扱いを変えました。",
+                        );
+                      },
                       cancel: () => {
                         if (
                           !window.confirm(
@@ -596,6 +623,7 @@ function scheduleRow(
   busy: boolean,
   actions: {
     readonly pause: (paused: boolean) => void;
+    readonly ifLate: (wanted: "default" | "now" | "skip" | "cheap") => void;
     readonly cancel: () => void;
   },
 ): ReactElement {
@@ -618,6 +646,40 @@ function scheduleRow(
             one.paused === "owner"
               ? "社長が止めています"
               : "本人が止めています",
+          )
+        : null,
+      // What a repeat does when it comes round late (ADR 0164).
+      one.ifLate
+        ? h(
+            "label",
+            { className: "perm-late" },
+            h("span", null, "遅れたら"),
+            h(
+              "select",
+              {
+                value: one.ifLate.do,
+                disabled: busy,
+                title: one.ifLate.text,
+                onChange: (event: { target: { value: string } }) =>
+                  actions.ifLate(
+                    event.target.value as "default" | "now" | "skip" | "cheap",
+                  ),
+              },
+              h(
+                "option",
+                { value: "default" },
+                "いつもどおり（12時間以内なら1回）",
+              ),
+              h("option", { value: "now" }, "すぐ1回"),
+              h("option", { value: "skip" }, "飛ばす"),
+              h(
+                "option",
+                { value: "cheap" },
+                one.ifLate.do === "cheap"
+                  ? `割安の時間まで待つ（${one.ifLate.from ?? ""}〜${one.ifLate.to ?? ""}）`
+                  : "割安の時間まで待つ…",
+              ),
+            ),
           )
         : null,
     ),

@@ -419,3 +419,72 @@ test("a restart booked before OpenCEO started again is taken as done, not done t
     await cleanup();
   }
 });
+
+test("past the restart's deadline, work still going is set aside and carried on after it; a run on a shared foundation is waited for (ADR 0164)", async () => {
+  const restart = fakeRestart();
+  const clock = { now: new Date("2026-12-14T03:00:00.000Z") };
+  const { bridge, service, store, cleanup } = await restartCompany({
+    restarter: restart,
+    now: () => clock.now,
+  });
+  try {
+    const sora = await service.hire(hireSora);
+    const mina = await service.hire(hireMina);
+    const work = await service.talk(sora.id, { text: "長い仕事をして" });
+    await until(running(service, work.turn.id));
+    const pc = await service.talk(mina.id, {
+      text: "長い仕事でマウスを動かして",
+    });
+    await until(running(service, pc.turn.id));
+    // ミナ holds the PC's mouse: stopping her midway is not safe.
+    await store.saveFoundations({
+      holds: [
+        {
+          projectId: "r10",
+          employeeId: mina.id,
+          turnId: pc.turn.id,
+          at: "2026-12-14T03:00:00.000Z",
+        },
+      ],
+      waits: [],
+    });
+    await service.reserveRestart({ on: true });
+    assert.match(
+      (await service.conversation()).at(-1)?.text ?? "",
+      /30分たっても終わらない作業は/u,
+    );
+    // Within the deadline, everybody's work is waited for.
+    clock.now = new Date("2026-12-14T03:29:00.000Z");
+    assert.equal(await service.checkRestart(), "waiting");
+    assert.deepEqual(bridge.interrupted, []);
+    // Past it, still waiting for ミナ, and nobody is cut meanwhile.
+    clock.now = new Date("2026-12-14T03:31:00.000Z");
+    assert.equal(await service.checkRestart(), "waiting");
+    assert.deepEqual(bridge.interrupted, []);
+    // ミナ lets the mouse go and finishes; ソラ's work is set aside.
+    await store.saveFoundations({ holds: [], waits: [] });
+    bridge.finish("run-0002");
+    await pc.done;
+    assert.equal(await service.checkRestart(), "restarting");
+    await work.done;
+    assert.equal(restart.count, 1);
+    assert.deepEqual(bridge.interrupted, ["run-0001"]);
+    const parked = await service.turn(work.turn.id);
+    assert.equal(parked.status, "failed");
+    assert.match(parked.error, /作業の途中でいったん止めました/u);
+    const [resume] = await store.schedules();
+    assert.ok(resume);
+    assert.equal(resume.resume?.turnId, work.turn.id);
+    assert.match(resume.text, /作業の途中/u);
+    assert.match(resume.text, /長い仕事をして/u);
+    assert.doesNotMatch(resume.text, /許可を待っていた操作/u);
+    const log = (await service.conversation()).map((one) => one.text);
+    assert.ok(
+      log.some((text) =>
+        text.includes("時間内に終わらなかった作業1件は、再起動のあと"),
+      ),
+    );
+  } finally {
+    await cleanup();
+  }
+});

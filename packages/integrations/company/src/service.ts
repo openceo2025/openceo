@@ -293,14 +293,20 @@ import {
 } from "./digest.ts";
 import {
   DEFAULT_TIME_ZONE,
+  LATE_AFTER_MS,
   catchUpMs,
   clockIn,
   dayIn,
+  ifLateText,
+  inDailyWindow,
+  isIfLate,
   isRepeat,
   isTimeZone,
   nextAt,
+  readIfLate,
   readRepeat,
   repeatText,
+  type IfLate,
 } from "./schedule-repeat.ts";
 import {
   DEFAULT_POSTING_LEVEL,
@@ -425,6 +431,11 @@ export interface ServiceOptions {
    */
   readonly restarter?: RestartPort | null;
   /**
+   * How long a booked restart waits for everybody's hands to stop before it
+   * sets aside the work still going (ADR 0164). 30 minutes by default.
+   */
+  readonly restartDeadlineMs?: number;
+  /**
    * The child's room (ADR 0091): one employee on a fixed model and agency,
    * Roblox work only, and nothing the child may change about the company.
    * The service refuses hires, roles, models, settings and new projects, and
@@ -522,6 +533,14 @@ const RESTART_CHECK_MS = 5_000;
  * never came.
  */
 const RESTART_RESUME_MS = 2 * 60_000;
+/**
+ * How long a booked restart waits for everybody's hands to stop (ADR 0164).
+ * Past it, work still going is set aside at a safe point and carried on
+ * after the restart, as a run waiting for the owner's approval is; a post,
+ * a retrospective and a run holding a shared foundation are still waited
+ * for, since stopping them midway is not safe.
+ */
+const RESTART_DEADLINE_MS = 30 * 60_000;
 
 /** How long someone asleep waits before the window is looked at again when
  * the reset time has come and nothing confirms it (ADR 0090). */
@@ -752,6 +771,13 @@ export class CompanyService {
   private readonly parking = new Set<string>();
   /** Set-aside turns already ended, not to be recorded twice (ADR 0150). */
   private readonly parkEnded = new Set<string>();
+  /**
+   * Turns set aside while still working, past the restart's deadline, not
+   * waiting for the owner's approval (ADR 0164).
+   */
+  private readonly parkedWorking = new Set<string>();
+  /** How long a booked restart waits before it sets work aside (ADR 0164). */
+  private readonly restartDeadlineMs: number;
   /** Turns kept, whose run is being started, by turn id (ADR 0150). */
   private readonly launching = new Set<string>();
 
@@ -777,6 +803,7 @@ export class CompanyService {
     this.cliOptions = options.child ? null : (options.cliOptions ?? null);
     this.stopGraceMs = options.stopGraceMs ?? 8000;
     this.restarter = options.child ? null : (options.restarter ?? null);
+    this.restartDeadlineMs = options.restartDeadlineMs ?? RESTART_DEADLINE_MS;
     this.child = options.child === true;
     this.previews = options.previews ?? null;
     this.localModels = options.localModels ?? null;
@@ -6304,7 +6331,7 @@ export class CompanyService {
       await this.store.appendLog({
         from: OWNER_SPEAKER,
         to: EVERYBODY,
-        text: "（OpenCEO の再起動を予約しました。全員の作業が止まったら再起動します。それまで、予定や伝言で新しい仕事は始まりません）",
+        text: `（OpenCEO の再起動を予約しました。全員の作業が止まったら再起動します。それまで、予定や伝言で新しい仕事は始まりません。${String(Math.round(this.restartDeadlineMs / 60_000))}分たっても終わらない作業は、区切りのよいところで止めて、再起動のあとに続きを始めます）`,
       });
     } else if (!on && was) {
       const { restartReservedAt: _gone, ...rest } = settings;
@@ -6336,26 +6363,45 @@ export class CompanyService {
    * for Publisher or a retrospective, whose way back is their own: those
    * wait for the owner's answer.
    */
-  private async restartBlockers(): Promise<{
+  private async restartBlockers(overdue = false): Promise<{
     busy: boolean;
     waiting: string[];
+    working: string[];
   }> {
     const asking = new Set([...this.pending.values()].map((one) => one.turnId));
+    const holding = new Set(
+      overdue
+        ? (await this.store.foundations()).holds.map((one) => one.turnId)
+        : [],
+    );
     const waiting: string[] = [];
+    const working: string[] = [];
+    const settingAside = new Set<string>();
     let busy =
       this.starting.size > 0 ||
       this.launching.size > 0 ||
       this.schedulesRunning ||
       this.publisherPolling ||
-      this.selfWork.size > 0 ||
       this.stopping.size > 0 ||
       this.parking.size > 0;
     for (const id of this.following.keys()) {
-      const turn = asking.has(id) ? await this.store.turn(id) : null;
-      if (turn && !turn.publisher && !turn.retrospective) waiting.push(id);
+      const turn = await this.store.turn(id);
+      const safe = turn !== null && !turn.publisher && !turn.retrospective;
+      if (safe && asking.has(id)) waiting.push(id);
+      // Past the deadline, work goes on after the restart: not a post or a
+      // retrospective, whose way back is their own, nor a run holding a
+      // shared foundation such as the PC's mouse (ADR 0164).
+      else if (safe && overdue && !holding.has(id)) working.push(id);
       else busy = true;
+      if (turn && (waiting.includes(id) || working.includes(id)))
+        settingAside.add(turn.employeeId);
     }
-    return { busy, waiting };
+    // Work somebody gave themselves starts when their turn ends; one being
+    // set aside is kept as words for after the restart instead (ADR 0155).
+    for (const employeeId of this.selfWork.keys()) {
+      if (!overdue || !settingAside.has(employeeId)) busy = true;
+    }
+    return { busy, waiting, working };
   }
 
   /**
@@ -6385,14 +6431,19 @@ export class CompanyService {
       });
       return "none";
     }
-    const first = await this.restartBlockers();
+    // Past the deadline, work still going is set aside too (ADR 0164).
+    const overdue =
+      this.now().getTime() - Date.parse(booked.restartReservedAt) >=
+      this.restartDeadlineMs;
+    const first = await this.restartBlockers(overdue);
     if (first.busy) return "waiting";
     this.restartFiring = true;
     try {
       await this.parkForRestart(first.waiting);
+      await this.parkForRestart(first.working, true);
       // Anything that slipped in meanwhile is waited for; what was set aside
       // carries on after the restart all the same.
-      if ((await this.restartBlockers()).busy) {
+      if ((await this.restartBlockers(overdue)).busy) {
         this.restartFiring = false;
         return "waiting";
       }
@@ -6403,10 +6454,7 @@ export class CompanyService {
       await this.store.appendLog({
         from: OPENCEO_SPEAKER,
         to: EVERYBODY,
-        text:
-          first.waiting.length > 0
-            ? `（全員の作業が止まったので、予約どおり OpenCEO を再起動します。許可を待っていた${String(first.waiting.length)}件は、再起動のあと自動で続きを始めます）`
-            : "（全員の作業が止まったので、予約どおり OpenCEO を再起動します）",
+        text: restartingText(first.waiting.length, first.working.length),
       });
       await this.restarter.restart();
       return "restarting";
@@ -6431,7 +6479,10 @@ export class CompanyService {
    * after the restart (ADR 0150). A run that does not say it ended in time
    * is ended here, as the owner's stop does (ADR 0114).
    */
-  private async parkForRestart(turnIds: readonly string[]): Promise<void> {
+  private async parkForRestart(
+    turnIds: readonly string[],
+    working = false,
+  ): Promise<void> {
     for (const id of turnIds) {
       const turn = await this.store.turn(id);
       if (!turn || (turn.status !== "running" && turn.status !== "starting"))
@@ -6439,6 +6490,7 @@ export class CompanyService {
       const profile = await this.store.employee(turn.employeeId);
       if (!profile) continue;
       this.parking.add(id);
+      if (working) this.parkedWorking.add(id);
       if (turn.runId) await this.endRun(profile, turn.runId);
       const following = this.following.get(id);
       if (following) {
@@ -6470,6 +6522,9 @@ export class CompanyService {
     reply: string,
   ): Promise<void> {
     this.parking.delete(turn.id);
+    // Set aside while working, past the deadline, or waiting for approval.
+    const working = this.parkedWorking.delete(turn.id);
+    const where = working ? "作業の途中" : "許可を待っていたところ";
     const at = new Date(this.now().getTime() + RESTART_RESUME_MS);
     const carried = turn.resumeOf !== undefined;
     const tell = turn.projectId && turn.from ? turn.from : turn.reportTo;
@@ -6478,7 +6533,7 @@ export class CompanyService {
       id: globalThis.crypto.randomUUID(),
       employeeId: profile.id,
       at: at.toISOString(),
-      text: carried ? turn.said : await this.restartText(turn),
+      text: carried ? turn.said : await this.restartText(turn, working),
       by: COMPANY_SPEAKER,
       createdAt: this.now().toISOString(),
       ...(turn.projectId ? { projectId: turn.projectId } : {}),
@@ -6503,7 +6558,9 @@ export class CompanyService {
     await this.finish(turn, {
       status: "failed",
       reply,
-      error: `OpenCEO の再起動のため、許可を待っていたところでいったん止めました。${this.whenText(resume)}ごろ、自動で続きを始めます（許可はそのときにもう一度求められます）。`,
+      error: working
+        ? `OpenCEO の再起動の予約から${String(Math.round(this.restartDeadlineMs / 60_000))}分たったので、作業の途中でいったん止めました。${this.whenText(resume)}ごろ、自動で続きを始めます。`
+        : `OpenCEO の再起動のため、許可を待っていたところでいったん止めました。${this.whenText(resume)}ごろ、自動で続きを始めます（許可はそのときにもう一度求められます）。`,
       resuming: true,
     });
     await this.editSchedules((all) => [...all, resume]);
@@ -6514,23 +6571,29 @@ export class CompanyService {
     await this.store.appendLog({
       from: OPENCEO_SPEAKER,
       to: profile.id,
-      text: `（OpenCEO の再起動のため、許可待ちのところでいったん止めました。${this.whenText(resume)}ごろ、自動で続きを始めます）`,
+      text: `（OpenCEO の再起動のため、${where}でいったん止めました。${this.whenText(resume)}ごろ、自動で続きを始めます）`,
     });
   }
 
   /** What carrying on after a restart says: that it is OpenCEO, and what was asked. */
-  private async restartText(turn: TurnView): Promise<string> {
+  private async restartText(turn: TurnView, working = false): Promise<string> {
     const asker = turn.from
       ? ((await this.store.employee(turn.from))?.name ?? "同僚")
       : turn.system
         ? "OpenCEO"
         : "社長";
     return [
-      "（OpenCEO から）OpenCEO を再起動するため、社長の許可を待っていたところで、いったん止めました。続きをしてください。",
+      working
+        ? "（OpenCEO から）OpenCEO を再起動するため、作業の途中で、いったん止めました（再起動の予約から時間がたったため）。続きをしてください。"
+        : "（OpenCEO から）OpenCEO を再起動するため、社長の許可を待っていたところで、いったん止めました。続きをしてください。",
       `止まる前に${asker}から頼まれていたこと:`,
       turn.said,
       "",
-      "許可を待っていた操作は、まだ許可されていません。必要なら、もう一度許可を求めてください。",
+      ...(working
+        ? []
+        : [
+            "許可を待っていた操作は、まだ許可されていません。必要なら、もう一度許可を求めてください。",
+          ]),
       "途中まで進んでいるかもしれません。会話の流れ、作業フォルダ（git status）、Mind Atlas の記録で、どこまで済んだかを確かめてから続けてください。",
       "共有の基盤（R10 など）の順番は返してあります。使うときは取り直してください。公開・投稿・送信は、済んだかどうかを先に確かめ、出たか分からないものは出し直さないでください。",
     ].join("\n");
@@ -7614,6 +7677,12 @@ export class CompanyService {
         reason:
           "繰り返しを読めませんでした。「毎日 21:00」「平日 9:00」「毎週月曜 9:00」「3時間ごと」のように書いてください。",
       };
+    // What it does when it comes round late (ADR 0164): a repeat's only.
+    const late = lateRuleOf(fields);
+    if (late === null) return { reason: IF_LATE_REASON };
+    if (late !== undefined && late !== "default" && !repeat)
+      return { reason: IF_LATE_REPEAT_ONLY };
+    const ifLate = late === "default" ? undefined : late;
     const wanted =
       typeof fields["project"] === "string" ? fields["project"].trim() : "";
     const project = wanted
@@ -7657,12 +7726,13 @@ export class CompanyService {
       ...(repeat ? { repeat, timeZone: this.timeZone } : {}),
       ...(project ? { projectId: project.id } : {}),
       ...(grant ? { granted: grant } : {}),
+      ...(ifLate ? { ifLate } : {}),
     };
     await this.editSchedules((all) => [...all, schedule]);
     await this.store.appendLog({
       from: by === OWNER ? OWNER_SPEAKER : profile.id,
       to: profile.id,
-      text: `（${this.whenText(schedule)} に予約${project ? `（${project.name} で作業）` : ""}: ${text.slice(0, 80)}）`,
+      text: `（${this.whenText(schedule)} に予約${project ? `（${project.name} で作業）` : ""}${ifLate ? `、${ifLateText(ifLate)}` : ""}: ${text.slice(0, 80)}）`,
     });
     return schedule;
   }
@@ -7696,6 +7766,17 @@ export class CompanyService {
         ? { paused: schedule.pausedBy === OWNER ? "owner" : "employee" }
         : {}),
       ...(schedule.lastAt ? { lastAt: schedule.lastAt } : {}),
+      ...(schedule.repeat
+        ? {
+            ifLate: {
+              do: schedule.ifLate?.do ?? "default",
+              ...(schedule.ifLate?.do === "cheap"
+                ? { from: schedule.ifLate.from, to: schedule.ifLate.to }
+                : {}),
+              text: ifLateText(schedule.ifLate),
+            },
+          }
+        : {}),
     };
   }
 
@@ -7752,18 +7833,32 @@ export class CompanyService {
   async pauseScheduleFor(
     token: unknown,
     args: Record<string, unknown>,
-  ): Promise<{ paused: boolean; reason?: string }> {
+  ): Promise<{ paused: boolean; reason?: string; if_late?: string }> {
     const caller = await this.requireEmployee(await this.requireCaller(token));
     const found = await this.ownSchedule(caller.id, String(args["id"] ?? ""));
     if ("reason" in found) return { paused: false, reason: found.reason };
-    const stop = args["paused"] !== false;
-    if (!stop && found.pausedBy === OWNER)
+    const was = found.pausedBy !== undefined;
+    // What it does when late (ADR 0164); then stopped or started, as asked.
+    const late = lateRuleOf(args);
+    if (late === null) return { paused: was, reason: IF_LATE_REASON };
+    if (late !== undefined && !found.repeat)
+      return { paused: was, reason: IF_LATE_REPEAT_ONLY };
+    const pausing = args["paused"] !== undefined || late === undefined;
+    const stop = pausing ? args["paused"] !== false : was;
+    if (pausing && !stop && found.pausedBy === OWNER)
       return {
         paused: true,
         reason: "社長が止めた予定は、社長だけが再開できます。",
       };
-    await this.replaceSchedule(this.paused(found, stop ? caller.id : null));
-    return { paused: stop };
+    const paused = pausing
+      ? this.paused(found, stop ? caller.id : null)
+      : found;
+    const next = late === undefined ? paused : withIfLate(paused, late);
+    await this.replaceSchedule(next);
+    return {
+      paused: stop,
+      ...(late !== undefined ? { if_late: ifLateText(next.ifLate) } : {}),
+    };
   }
 
   /** The owner stops a schedule, or starts it again (ADR 0109). */
@@ -7774,7 +7869,16 @@ export class CompanyService {
       (one) => one.id === fields["id"],
     );
     if (!found) throw new ServiceRefusal("その予約は見つかりません。", 404);
-    const next = this.paused(found, fields["paused"] !== false ? OWNER : null);
+    // What it does when late (ADR 0164), for any repeat: the owner's to set.
+    const late = lateRuleOf(fields);
+    if (late === null) throw new ServiceRefusal(IF_LATE_REASON);
+    if (late !== undefined && !found.repeat)
+      throw new ServiceRefusal(IF_LATE_REPEAT_ONLY);
+    const paused =
+      fields["paused"] !== undefined || late === undefined
+        ? this.paused(found, fields["paused"] !== false ? OWNER : null)
+        : found;
+    const next = late === undefined ? paused : withIfLate(paused, late);
     await this.replaceSchedule(next);
     return await this.scheduleView(next);
   }
@@ -7884,6 +7988,8 @@ export class CompanyService {
     if (due.length === 0) return 0;
     // What becomes of each due one: its next time, or nothing.
     const after = new Map<string, Schedule | null>();
+    // Late ones put off to their cheaper hours, said once then (ADR 0164).
+    const putOff: Schedule[] = [];
     let said = 0;
     for (const one of due) {
       const profile = await this.store.employee(one.employeeId);
@@ -7900,30 +8006,70 @@ export class CompanyService {
         ? { ...one, at: missed.next.toISOString(), lastAt: now.toISOString() }
         : null;
       after.set(one.id, next);
-      if (
-        one.repeat &&
-        missed &&
-        next &&
-        now.getTime() - missed.latest.getTime() > catchUpMs(one.repeat)
-      ) {
-        await this.store.appendLog({
-          from: OPENCEO_SPEAKER,
-          to: profile.id,
-          text: `（止まっていたあいだに過ぎた予定は、遅れて始めずに次の回を待ちます: ${repeatText(one.repeat)}「${one.text.slice(0, 60)}」。次は ${this.whenText(next)}）`,
-        });
-        continue;
+      if (one.repeat && missed && next) {
+        const late = now.getTime() - missed.latest.getTime();
+        const rule = one.ifLate;
+        const zone = one.timeZone ?? this.timeZone;
+        const named = `${repeatText(one.repeat)}「${one.text.slice(0, 60)}」`;
+        // Put off to the cheaper hours its maker named, unless the next
+        // time comes first (ADR 0164).
+        if (
+          rule?.do === "cheap" &&
+          late > LATE_AFTER_MS &&
+          !inDailyWindow(now, rule.from, rule.to, zone)
+        ) {
+          const start = nextAt({ every: "day", time: rule.from }, now, zone);
+          if (start.getTime() < Date.parse(next.at)) {
+            const once: Schedule = {
+              id: globalThis.crypto.randomUUID(),
+              employeeId: one.employeeId,
+              at: start.toISOString(),
+              text: one.text,
+              by: one.by,
+              createdAt: now.toISOString(),
+              timeZone: zone,
+              ...(one.projectId ? { projectId: one.projectId } : {}),
+              ...(one.granted ? { granted: one.granted } : {}),
+            };
+            putOff.push(once);
+            await this.store.appendLog({
+              from: OPENCEO_SPEAKER,
+              to: profile.id,
+              text: `（止まっていたあいだに過ぎた予定は、割安の時間（${rule.from}〜${rule.to}）の ${clockIn(start, zone)} に1回します: ${named}。そのあとは ${this.whenText(next)}）`,
+            });
+          } else {
+            await this.store.appendLog({
+              from: OPENCEO_SPEAKER,
+              to: profile.id,
+              text: `（止まっていたあいだに過ぎた予定は、割安の時間（${rule.from}〜${rule.to}）より次の回が先なので、次の回を待ちます: ${named}。次は ${this.whenText(next)}）`,
+            });
+          }
+          continue;
+        }
+        const pass = rule
+          ? rule.do === "skip" && late > LATE_AFTER_MS
+          : late > catchUpMs(one.repeat);
+        if (pass) {
+          await this.store.appendLog({
+            from: OPENCEO_SPEAKER,
+            to: profile.id,
+            text: `（止まっていたあいだに過ぎた予定は、遅れて始めずに次の回を待ちます: ${named}。次は ${this.whenText(next)}）`,
+          });
+          continue;
+        }
       }
       await this.sayScheduled(profile, one);
       said += 1;
     }
     // Read again: what was set, stopped or taken back meanwhile stays so.
-    await this.editSchedules((all) =>
-      all.flatMap((one) => {
+    await this.editSchedules((all) => [
+      ...all.flatMap((one) => {
         if (!after.has(one.id)) return [one];
         const next = after.get(one.id);
         return next && !one.pausedBy ? [next] : next ? [one] : [];
       }),
-    );
+      ...putOff,
+    ]);
     return said;
   }
 
@@ -10229,6 +10375,50 @@ function wakeView(login: ClaudeLogin): WakeView {
  * many repeats, and this many once (ADR 0155).
  */
 const SCHEDULES_PER_EMPLOYEE = 5;
+
+const IF_LATE_REASON =
+  "遅れたときの扱いを読めませんでした。if_late は now（すぐ1回）・skip（飛ばす）・cheap（割安の時間まで待つ。cheap_from と cheap_to に「01:30」のような時刻）・default（いつもどおり）のどれかです。";
+const IF_LATE_REPEAT_ONLY =
+  "遅れたときの扱いを決められるのは、繰り返しの予定だけです。";
+
+/**
+ * What a repeat should do when late, from what was sent (ADR 0164): the
+ * tool's `if_late`, `cheap_from`, `cheap_to`, or the owner's `ifLate`.
+ */
+function lateRuleOf(
+  fields: Record<string, unknown>,
+): IfLate | "default" | undefined | null {
+  const owner = fields["ifLate"];
+  if (owner !== undefined && owner !== null) {
+    const one = owner as Record<string, unknown>;
+    return readIfLate(one["do"], one["from"], one["to"]);
+  }
+  return readIfLate(
+    fields["if_late"],
+    fields["cheap_from"],
+    fields["cheap_to"],
+  );
+}
+
+/** A schedule with its rule for being late, or back to the way before. */
+function withIfLate(schedule: Schedule, rule: IfLate | "default"): Schedule {
+  const { ifLate: _was, ...rest } = schedule;
+  void _was;
+  return rule === "default" || !isIfLate(rule)
+    ? rest
+    : { ...rest, ifLate: rule };
+}
+
+/** What the company is told as the booked restart is handed over. */
+function restartingText(waiting: number, working: number): string {
+  const parts = [
+    ...(waiting > 0 ? [`許可を待っていた${String(waiting)}件`] : []),
+    ...(working > 0 ? [`時間内に終わらなかった作業${String(working)}件`] : []),
+  ];
+  return parts.length > 0
+    ? `（${working > 0 ? "再起動の予約から時間がたったので" : "全員の作業が止まったので"}、予約どおり OpenCEO を再起動します。${parts.join("と")}は、再起動のあと自動で続きを始めます）`
+    : "（全員の作業が止まったので、予約どおり OpenCEO を再起動します）";
+}
 
 /** A post the employee's posting level does not let out (ADR 0130). */
 class PostingLevelRefusal extends ServiceRefusal {

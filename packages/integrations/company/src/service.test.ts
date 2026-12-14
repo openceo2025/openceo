@@ -7138,6 +7138,135 @@ test("times missed while OpenCEO was off are done once, or passed over when too 
   }
 });
 
+test("each repeat says what it does when late: at once, skipped, or in its cheaper hours (ADR 0164)", async () => {
+  let clock = new Date("2026-12-13T01:00:00.000Z").getTime();
+  const { bridge, dir, store, service } = await heldCompany(
+    { timeZone: "Asia/Tokyo" },
+    () => new Date(clock),
+  );
+  try {
+    const riku = await service.hire({ ...hireSora, name: "リク" });
+    const asked = await service.talk(riku.id, { text: "毎日の枠を作って" });
+    const token = tokenOf(bridge.started[0]);
+    const book = async (args: Record<string, unknown>) =>
+      (await service.useTool(token, { tool: "schedule_later", args })) as {
+        scheduled: boolean;
+        id?: string;
+        reason?: string;
+      };
+    // 03:00 JST at once; 21:00 JST skipped; 07:30 JST in 01:30–09:30 JST.
+    const now = await book({
+      text: "朝3時",
+      repeat: "毎日 3:00",
+      if_late: "now",
+    });
+    const skip = await book({
+      text: "夜9時",
+      repeat: "毎日 21:00",
+      if_late: "skip",
+    });
+    const cheap = await book({
+      text: "昼1時",
+      repeat: "毎日 13:00",
+      if_late: "cheap",
+      cheap_from: "1:30",
+      cheap_to: "09:30",
+    });
+    assert.ok(now.scheduled && skip.scheduled && cheap.scheduled);
+    // Unreadable, or on a one-off, it is refused and nothing is kept.
+    assert.match(
+      (await book({ text: "x", repeat: "毎日 4:00", if_late: "cheap" }))
+        .reason ?? "",
+      /cheap_from/u,
+    );
+    assert.match(
+      (await book({ text: "x", after_minutes: 30, if_late: "now" })).reason ??
+        "",
+      /繰り返しの予定だけ/u,
+    );
+    const views = (await service.view()).schedules ?? [];
+    assert.equal(views.length, 3);
+    assert.equal(
+      views.find((one) => one.id === cheap.id)?.ifLate?.text,
+      "遅れたら 01:30〜09:30 まで待って1回",
+    );
+    // Changed afterwards with pause_schedule, still going: back to the way
+    // before, and to skipping again.
+    assert.deepEqual(
+      await service.useTool(token, {
+        tool: "pause_schedule",
+        args: { id: skip.id, if_late: "default" },
+      }),
+      { paused: false, if_late: "遅れたら12時間以内なら1回（いつもどおり）" },
+    );
+    assert.equal(
+      (await store.schedules()).find((one) => one.id === skip.id)?.ifLate,
+      undefined,
+    );
+    assert.deepEqual(
+      await service.useTool(token, {
+        tool: "pause_schedule",
+        args: { id: skip.id, if_late: "skip" },
+      }),
+      { paused: false, if_late: "遅れたら飛ばして次の回" },
+    );
+    bridge.release();
+    await asked.done;
+    const started = bridge.started.length;
+
+    // OpenCEO was off from 12/13 evening to 12/14 14:30 JST (05:30 UTC):
+    // 21:00 and 03:00 passed, and 13:00 an hour and a half ago.
+    clock = new Date("2026-12-14T05:30:00.000Z").getTime();
+    assert.equal(await service.runDueSchedules(), 1, "only 03:00, at once");
+    assert.equal(bridge.started.length, started + 1);
+    assert.match(bridge.started.at(-1)?.prompt ?? "", /朝3時/u);
+    bridge.release();
+    await service.idle();
+    const log = (await store.companyLog()).map((one) => one.text);
+    assert.ok(
+      log.some((text) =>
+        /遅れて始めずに次の回を待ちます: 毎日 21:00/u.test(text),
+      ),
+    );
+    assert.ok(
+      log.some((text) =>
+        /割安の時間（01:30〜09:30）の 12\/15 01:30 に1回します/u.test(text),
+      ),
+    );
+    const after = await store.schedules();
+    const once = after.find((one) => !one.repeat);
+    assert.ok(once, "the 13:00 one is put off to the cheaper hours");
+    assert.equal(once.at, "2026-12-14T16:30:00.000Z");
+    assert.equal(once.text, "昼1時");
+    assert.equal(
+      after.find((one) => one.id === cheap.id)?.at,
+      "2026-12-15T04:00:00.000Z",
+    );
+
+    // It comes due in the cheaper hours, and is said then.
+    clock = new Date("2026-12-14T16:31:00.000Z").getTime();
+    assert.equal(await service.runDueSchedules(), 1);
+    assert.match(bridge.started.at(-1)?.prompt ?? "", /昼1時/u);
+    bridge.release();
+    await service.idle();
+
+    // The owner sets it from the panel on anybody's repeat.
+    const view = await service.pauseSchedule({
+      id: now.id,
+      ifLate: { do: "skip" },
+    });
+    assert.equal(view.ifLate?.do, "skip");
+    assert.equal(view.paused, undefined);
+    await assert.rejects(
+      service.pauseSchedule({ id: now.id, ifLate: { do: "later" } }),
+      /遅れたときの扱い/u,
+    );
+  } finally {
+    bridge.release();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("an employee stops and restarts their schedules; the owner's are the owner's to change (ADR 0109)", async () => {
   let clock = new Date("2026-11-05T01:00:00.000Z").getTime();
   const { bridge, dir, store, service } = await heldCompany(

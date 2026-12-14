@@ -584,6 +584,24 @@ export class CompanyClient {
     });
   }
 
+  /**
+   * Sets what a repeat does when it comes round late (ADR 0164): the way
+   * before, at once, skipped, or inside a window of the day.
+   */
+  setScheduleIfLate(
+    id: string,
+    ifLate: {
+      do: "default" | "now" | "skip" | "cheap";
+      from?: string;
+      to?: string;
+    },
+  ): Promise<ScheduleView> {
+    return this.call("/schedules/pause", {
+      method: "POST",
+      body: { id, ifLate },
+    });
+  }
+
   moveFurniture(
     key: string,
     x: number | null,

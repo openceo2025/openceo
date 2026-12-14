@@ -261,6 +261,17 @@ export interface ScheduleView {
   /** Stopped, by the owner or by the employee. */
   readonly paused?: "owner" | "employee";
   readonly lastAt?: string;
+  /**
+   * For a repeat, what it does when its time passed while it could not run
+   * (ADR 0164): `default`, `now`, `skip` or `cheap`, with the window.
+   */
+  readonly ifLate?: {
+    readonly do: "default" | "now" | "skip" | "cheap";
+    readonly from?: string;
+    readonly to?: string;
+    /** In words: 「遅れたら 01:30〜09:30 まで待って1回」. */
+    readonly text: string;
+  };
 }
 
 /** One employee's permissions on the owner's panel (ADR 0109, ADR 0130). */
