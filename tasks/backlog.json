@@ -10680,6 +10680,62 @@
       "evidence": [
         "2026-12-14 the owner asked to take the weekly check's item 1-1 (stalled work does not resume) from investigation to implementation."
       ]
+    },
+    {
+      "id": "CO-144",
+      "status": "done",
+      "priority": 366,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-144"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0156-record-schedule-result-from-the-owners-reply.md",
+        "docs/decisions/0117-answer-inbox-and-schedule-digests.md",
+        "docs/decisions/0100-conversation-publisher-authority.md"
+      ],
+      "title": "A scheduled occurrence's result can be recorded from the owner's reply turn",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "When the owner's reply turn carries on a scheduled occurrence that asked the owner to act, record_schedule_result writes the final observation on that occurrence's newest turn (possibly a self-assigned work turn carrying its source). A settled, another employee's, older than a day, past its next time or ambiguous occurrence is refused with the next step; the scheduled turn's own record, P43 validation and the display-only source are unchanged.",
+      "scope": [
+        "The owner's own reply turn may record on the employee's one scheduled occurrence whose latest observation says ownerAction=true",
+        "The occurrence must be the only one waiting, within 24 hours and before its schedule comes round again",
+        "The result is saved on the occurrence's newest ended turn; the owner turn's source stays owner",
+        "Refusals say the next step (record_post_result, Mind Atlas)",
+        "Offline tests for the passing case and the settled, other-employee, old, past-time and ambiguous refusals"
+      ],
+      "non_goals": [
+        "No change to approvals, publishing, retries or schedule limits",
+        "No change to the answer inbox digest grouping or the schedule source semantics (ADR 0117)",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "An owner reply turn records the final result on the one occurrence waiting for the owner",
+        "A settled occurrence, another employee's occurrence, an occurrence older than a day or past its next time, and two waiting occurrences are refused and left unchanged",
+        "The scheduled occurrence's own record and the P43 argument validation still work"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to fix the record_schedule_result refusal reported by Sui on 2026-11-30 (daily 07:30 occurrence, project openceo-publisher)."
+      ]
     }
   ]
 }

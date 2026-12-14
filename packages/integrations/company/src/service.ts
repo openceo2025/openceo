@@ -476,6 +476,8 @@ const NOTICE_RETRY_MINUTES = 15;
 const NOTICE_CHECK_MS = 5 * 60_000;
 /** How often schedules are looked at (ADR 0109). */
 const SCHEDULE_CHECK_MS = 60_000;
+/** How long a scheduled occurrence waits for the owner's reply that finishes it (CO-144). */
+const OWNER_REPLY_WINDOW_MS = 24 * 3600_000;
 /** How many one-line progress reports are kept (ADR 0153). */
 const PROGRESS_KEPT = 200;
 /** How many morning and evening reports are kept: a month of them. */
@@ -8762,6 +8764,89 @@ export class CompanyService {
   }
 
   /**
+   * The occurrence a schedule result belongs to (CO-144). A scheduled turn
+   * records on itself. The owner's reply turn that carries on an occurrence
+   * waiting for the owner (`scheduleResult.ownerAction`) records on that
+   * occurrence's newest turn: only the employee's own occurrence, only while
+   * it waits, only within a day, and only when exactly one is waiting. A
+   * result written to a guessed occurrence would be worse than a refusal;
+   * the source is display provenance, never authority (ADR 0117).
+   */
+  private async scheduleResultTurn(
+    employeeId: string,
+    current: TurnView,
+  ): Promise<TurnView | null> {
+    if (current.source?.origin === "schedule" && current.source.scheduleId)
+      return current;
+    if (!ownersOwnTurn(current)) return null;
+    const occurrences = new Map<
+      string,
+      { newest: TurnView; reported: TurnView | null }
+    >();
+    for (const one of await this.store.turnsOf(employeeId)) {
+      if (
+        one.id === current.id ||
+        one.source?.origin !== "schedule" ||
+        !one.source.scheduleId ||
+        !one.source.occurrenceId ||
+        (one.status !== "completed" && one.status !== "failed") ||
+        !(one.startedAt < current.startedAt)
+      )
+        continue;
+      const key = `${one.source.scheduleId}\u0000${one.source.occurrenceId}`;
+      const found = occurrences.get(key) ?? { newest: one, reported: null };
+      if (one.startedAt > found.newest.startedAt) found.newest = one;
+      if (
+        one.scheduleResult !== undefined &&
+        (found.reported === null || one.startedAt > found.reported.startedAt)
+      )
+        found.reported = one;
+      occurrences.set(key, found);
+    }
+    const waiting = [...occurrences.values()].filter(
+      (one) =>
+        scheduleResultFrom(one.reported?.scheduleResult)?.ownerAction === true,
+    );
+    const currentWaiting: typeof waiting = [];
+    for (const one of waiting) {
+      if (!(await this.occurrenceMovedOn(one.newest, current)))
+        currentWaiting.push(one);
+    }
+    if (currentWaiting.length !== 1) return null;
+    return currentWaiting[0]!.newest;
+  }
+
+  /**
+   * Whether a scheduled occurrence is too old to be what the owner's reply
+   * is about (CO-144): more than a day since it asked, or its schedule has
+   * come round again. A result is never written to a superseded occurrence.
+   */
+  private async occurrenceMovedOn(
+    occurrence: TurnView,
+    current: TurnView,
+  ): Promise<boolean> {
+    const asked = Date.parse(occurrence.startedAt);
+    const now = Date.parse(current.startedAt);
+    if (!Number.isFinite(asked) || !Number.isFinite(now)) return true;
+    if (now - asked > OWNER_REPLY_WINDOW_MS) return true;
+    const schedule = (await this.store.schedules()).find(
+      (one) => one.id === occurrence.source?.scheduleId,
+    );
+    if (!schedule?.repeat) return false;
+    const due = Date.parse(occurrence.source?.scheduledAt ?? "");
+    const from = Number.isFinite(due) ? due : asked;
+    return (
+      now >=
+      nextAt(
+        schedule.repeat,
+        new Date(from),
+        schedule.timeZone ?? this.timeZone,
+        new Date(from),
+      ).getTime()
+    );
+  }
+
+  /**
    * The company tools beyond talking (ADR 0066, ADR 0067), by name, for the
    * MCP server a run starts. Each checks the run's token itself.
    */
@@ -8841,16 +8926,22 @@ export class CompanyService {
         const result = scheduleResultFrom(args);
         if (
           !turn ||
-          turn.source?.origin !== "schedule" ||
-          !turn.source.scheduleId ||
           (turn.status !== "starting" && turn.status !== "running") ||
           !result
         )
           throw new ServiceRefusal(
-            "実行中の定期予定と、根拠付きの実績・理由が必要です。",
+            "実行中の定期予定と、根拠付きの実績・理由が必要です（理由・状態・成果・今回と日合計は同じキー・対象日・タイムゾーン・観測時刻・根拠。P43）。付け直してから、もう一度記録してください。",
           );
-        await this.store.saveTurn({ ...turn, scheduleResult: result });
-        return { recorded: true, occurrenceId: turn.source.occurrenceId };
+        const occurrence = await this.scheduleResultTurn(caller, turn);
+        if (!occurrence)
+          throw new ServiceRefusal(
+            "記録できるのは、いま動いている定期予定の回か、社長の操作を待っている直前の定期予定の回を、社長の返事で続けているターンだけです。確定済み・古い回・別の社員の回・どれを指すか決められないときは記録しません。今回は記録していません。投稿や発信の結果は record_post_result に、仕事の続きは Mind Atlas の仕事カードに残してください。",
+          );
+        await this.store.saveTurn({ ...occurrence, scheduleResult: result });
+        return {
+          recorded: true,
+          occurrenceId: occurrence.source?.occurrenceId,
+        };
       }
       case "read_work_state":
         return await this.readWorkStateFor(token, args);
