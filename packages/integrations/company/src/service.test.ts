@@ -9388,3 +9388,236 @@ test("CO-115 graph tools dispatch through existing authorization and persist acr
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+// ------------------------------------------- stalled work starts (ADR 0155)
+
+/** Lets every held run go until nothing is left running. */
+async function drainHeld(
+  bridge: HeldBridge,
+  service: CompanyService,
+): Promise<void> {
+  let idle = false;
+  const settled = service.idle().then(() => {
+    idle = true;
+  });
+  while (!idle) {
+    bridge.release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  await settled;
+}
+
+test("work given to oneself in the middle of work starts when that work ends, and what waited for them is said after it (ADR 0155)", async () => {
+  const { bridge, dir, store, service } = await heldCompany();
+  try {
+    const riku = await service.hire({ ...hireSora, name: "リク" });
+    const project = await store.addProject({
+      name: "r10",
+      folder: dir,
+      atlasCard: "R10",
+    });
+    const slot = await service.work(riku.id, {
+      projectId: project.id,
+      text: "13時の枠で note を8本出して",
+    });
+    const token = tokenOf(bridge.started[0]);
+    const given = (await service.useTool(token, {
+      tool: "assign_work",
+      args: { name: "リク", project: "r10", request: "8本の公開の続き" },
+    })) as { answered: boolean };
+    assert.equal(given.answered, true);
+    // Words for them while they work wait for them, as before.
+    const kept = await service.talk(riku.id, { text: "R10 は空いた？" });
+    assert.equal(kept.turn.queued, true);
+    bridge.release();
+    await slot.done;
+    // The work they gave themselves starts first, in the project's folder,
+    // with the words the slot had.
+    for (let tries = 0; tries < 400 && bridge.started.length < 2; tries += 1)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.match(bridge.started[1]?.prompt ?? "", /8本の公開の続き/u);
+    assert.equal(bridge.started[1]?.workspace, dir);
+    const carried = await store.latestTurn(riku.id);
+    assert.equal(carried?.projectId, project.id);
+    assert.equal(carried?.granted?.said, "13時の枠で note を8本出して");
+    // Then the words that waited.
+    await drainHeld(bridge, service);
+    assert.match(bridge.started.at(-1)?.prompt ?? "", /R10 は空いた？/u);
+    assert.equal((await store.queue()).length, 0);
+  } finally {
+    bridge.release();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("work given to oneself after the turn has ended (a run woken by its background task) is kept and started when they are free (ADR 0155)", async () => {
+  const { bridge, store, service, cleanup } = await talkingCompany();
+  const folder = await mkdtemp(join(tmpdir(), "openceo-project-"));
+  try {
+    const riku = await service.hire({ ...hireSora, name: "リク" });
+    const project = await store.addProject({
+      name: "r10",
+      folder,
+      atlasCard: "R10",
+    });
+    const slot = await service.work(riku.id, {
+      projectId: project.id,
+      text: "13時の枠で note を8本出して",
+    });
+    await slot.done;
+    await service.idle();
+    assert.equal(bridge.started.length, 1);
+    // The same run, woken after its turn ended, gives itself the rest.
+    const given = (await service.useTool(tokenOf(bridge.started[0]), {
+      tool: "assign_work",
+      args: { name: "リク", project: "r10", request: "8本の公開の続き" },
+    })) as { answered: boolean; reply: string };
+    assert.equal(given.answered, true);
+    assert.match(given.reply, /手が空きしだい/u);
+    const queue = await store.queue();
+    assert.equal(queue.length, 1);
+    assert.equal(queue[0]?.workProjectId, project.id);
+    // Not under the old run that is still answering: on the next look.
+    assert.equal(bridge.started.length, 1);
+    assert.equal(await service.deliverWaiting(), 1);
+    await service.idle();
+    assert.equal(bridge.started.length, 2);
+    assert.match(bridge.started[1]?.prompt ?? "", /8本の公開の続き/u);
+    assert.equal(bridge.started[1]?.workspace, folder);
+    const carried = await store.latestTurn(riku.id);
+    assert.equal(carried?.projectId, project.id);
+    // The approval the slot had goes with it: it is the same work.
+    assert.equal(carried?.granted?.said, "13時の枠で note を8本出して");
+    assert.equal(carried?.source?.parentTurnId, slot.turn.id);
+  } finally {
+    await cleanup();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a freed foundation tells everybody who waited, and one left by work that ended is given back (ADR 0155)", async () => {
+  const { bridge, dir, store, service } = await heldCompany();
+  try {
+    const hikari = await service.hire({ ...hireSora, name: "ヒカリ" });
+    const riku = await service.hire({ ...hireSora, name: "リク" });
+    const sui = await service.hire({ ...hireSora, name: "スイ" });
+    const r10 = await store.addProject({
+      name: "r10",
+      folder: dir,
+      atlasCard: "R10",
+    });
+    await service.setProjectShared({ projectId: r10.id, shared: true });
+    await service.setProjectShared({ projectId: r10.id, oneAtATime: true });
+    const hikariTalk = await service.talk(hikari.id, { text: "X に出して" });
+    const rikuWork = await service.work(riku.id, {
+      projectId: r10.id,
+      text: "選定して",
+    });
+    const suiWork = await service.work(sui.id, {
+      projectId: r10.id,
+      text: "投稿して",
+    });
+    const [hikariToken, rikuToken, suiToken] = bridge.started.map(tokenOf);
+    const reserve = (token: string | undefined) =>
+      service.useTool(token ?? "", {
+        tool: "reserve_foundation",
+        args: { project: "r10" },
+      }) as Promise<{ granted: boolean }>;
+    assert.equal((await reserve(hikariToken)).granted, true);
+    assert.equal((await reserve(rikuToken)).granted, false);
+    assert.equal((await reserve(suiToken)).granted, false);
+    await service.useTool(hikariToken ?? "", {
+      tool: "release_foundation",
+      args: { project: "r10" },
+    });
+    // Both are told, not only the one who waited longest.
+    const told = (await store.queue()).filter((one) =>
+      /「r10」が空きました/u.test(one.text),
+    );
+    assert.deepEqual(
+      told.map((one) => one.to).sort(),
+      [riku.id, sui.id].sort(),
+    );
+    assert.deepEqual((await store.foundations()).waits, []);
+    bridge.release();
+    await hikariTalk.done;
+    await drainHeld(bridge, service);
+    await rikuWork.done;
+    await suiWork.done;
+
+    // A turn left by a run that ended without giving it back (OpenCEO or
+    // the PC stopped): whoever waits is told on the next look.
+    await store.saveFoundations({
+      holds: [
+        {
+          projectId: r10.id,
+          employeeId: hikari.id,
+          turnId: hikariTalk.turn.id,
+          at: "2026-12-12T11:56:27.000Z",
+        },
+      ],
+      waits: [
+        {
+          projectId: r10.id,
+          employeeId: riku.id,
+          at: "2026-12-12T12:01:31.000Z",
+        },
+      ],
+    });
+    const before = bridge.started.length;
+    assert.equal(await service.tendFoundations(), 1);
+    assert.deepEqual(await store.foundations(), { holds: [], waits: [] });
+    for (
+      let tries = 0;
+      tries < 400 && bridge.started.length === before;
+      tries += 1
+    )
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.match(bridge.started.at(-1)?.prompt ?? "", /「r10」が空きました/u);
+    // Nobody waiting, nothing to do.
+    await drainHeld(bridge, service);
+    assert.equal(await service.tendFoundations(), 0);
+  } finally {
+    bridge.release();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("repeats and once are counted apart: a day full of repeats still leaves room for a check later (ADR 0155)", async () => {
+  const clock = new Date("2026-12-12T12:00:00.000Z").getTime();
+  const { bridge, dir, service } = await heldCompany({}, () => new Date(clock));
+  try {
+    const riku = await service.hire({ ...hireSora, name: "リク" });
+    const asked = await service.talk(riku.id, { text: "毎日の枠を作って" });
+    const token = tokenOf(bridge.started[0]);
+    const book = (args: Record<string, unknown>) =>
+      service.useTool(token, { tool: "schedule_later", args }) as Promise<{
+        scheduled: boolean;
+        reason?: string;
+      }>;
+    for (const time of ["03:00", "07:30", "13:00", "19:00", "21:00"]) {
+      assert.equal(
+        (await book({ text: `枠 ${time}`, repeat: `毎日 ${time}` })).scheduled,
+        true,
+      );
+    }
+    const sixth = await book({ text: "枠 23:00", repeat: "毎日 23:00" });
+    assert.equal(sixth.scheduled, false);
+    assert.match(sixth.reason ?? "", /繰り返しの予定は1人5件まで/u);
+    // A once still fits: R10 was busy, look again later.
+    assert.equal(
+      (await book({ text: "選定の続きを見る", after_minutes: 45 })).scheduled,
+      true,
+    );
+    for (let one = 0; one < 4; one += 1)
+      await book({ text: `確認 ${String(one)}`, after_minutes: 60 + one });
+    const tooMany = await book({ text: "もう一つ", after_minutes: 90 });
+    assert.equal(tooMany.scheduled, false);
+    assert.match(tooMany.reason ?? "", /一度きりの予約は1人5件まで/u);
+    bridge.release();
+    await asked.done;
+  } finally {
+    bridge.release();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

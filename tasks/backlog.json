@@ -10621,6 +10621,65 @@
       "evidence": [
         "2026-12-09 the owner asked for the remaining P61 work offline: OpenCEO reads OPENCEO_ACCOUNT_HOLD from Publisher's publish result and records the account hold, with no live check."
       ]
+    },
+    {
+      "id": "CO-143",
+      "status": "done",
+      "priority": 365,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-143"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0155-stalled-work-starts-again.md",
+        "docs/decisions/0096-turns-on-foundations-and-quieter-windows.md",
+        "docs/decisions/0150-a-booked-restart.md"
+      ],
+      "title": "Stalled work starts again: own work, freed foundations, a restart already done, schedule counts",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "Work an employee gives themselves always starts (after a work turn too, or queued when their turn has already ended), everybody waiting for a one-at-a-time foundation is told when it is free and turns left by ended work are given back every minute, a restart booked before the process began is taken as done, and repeats and one-time schedules are counted apart.",
+      "scope": [
+        "selfWork starts when any turn it was given in ends; if it cannot start it is kept in the queue",
+        "assign_work to oneself after one's turn ended is queued as work with that turn's approval and started by the minute look",
+        "freeFoundation tells every waiter; tendFoundations gives back turns whose work ended and tells waiters",
+        "A restart booking older than the process start is cleared with a line in the company's conversation and holds nothing",
+        "Schedule limits: five repeats and five one-time per employee, OpenCEO's resumes not counted",
+        "Offline tests that fail on the old code"
+      ],
+      "non_goals": [
+        "No change to the Mind Atlas bridge or how a Claude Code background-task notice is followed",
+        "No change to the catch-up rule for schedules missed while OpenCEO was off (ADR 0109)",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "A self-assignment made in a work turn starts when that turn ends, and words queued for the employee are said after it",
+        "A self-assignment made after the turn ended is queued with the turn's approval and started by deliverWaiting",
+        "Releasing a foundation queues the notice for every waiter; a dead hold with waiters is freed by tendFoundations",
+        "checkRestart clears a booking older than the service start without restarting; a booking made after start still restarts",
+        "A sixth repeat is refused while a one-time schedule is still accepted"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to take the weekly check's item 1-1 (stalled work does not resume) from investigation to implementation."
+      ]
     }
   ]
 }

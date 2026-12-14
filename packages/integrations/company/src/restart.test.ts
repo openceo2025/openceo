@@ -389,3 +389,33 @@ test("a restart that cannot be handed over says so, and what was set aside carri
     await cleanup();
   }
 });
+
+test("a restart booked before OpenCEO started again is taken as done, not done twice (ADR 0155)", async () => {
+  const restart = fakeRestart();
+  const clock = { now: new Date("2026-12-14T02:59:00.000Z") };
+  const { service, store, cleanup } = await restartCompany({
+    restarter: restart,
+    now: () => clock.now,
+  });
+  try {
+    // Booked the evening before; the PC restarted, and OpenCEO with it.
+    await store.saveSettings({
+      ...(await store.settings()),
+      restartReservedAt: "2026-12-13T11:42:14.000Z",
+    });
+    // Nothing is held for it meanwhile.
+    assert.equal(await service.runDueSchedules(), 0);
+    assert.equal(await service.checkRestart(), "none");
+    assert.equal(restart.count, 0);
+    assert.equal((await store.settings()).restartReservedAt, undefined);
+    const log = (await service.conversation()).map((one) => one.text);
+    assert.ok(log.some((text) => text.includes("済んだものとして外しました")));
+    // One booked now is still the owner's booking, and is done.
+    clock.now = new Date("2026-12-14T03:10:00.000Z");
+    await service.reserveRestart({ on: true });
+    assert.equal(await service.checkRestart(), "restarting");
+    assert.equal(restart.count, 1);
+  } finally {
+    await cleanup();
+  }
+});

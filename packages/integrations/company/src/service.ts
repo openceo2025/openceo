@@ -677,6 +677,11 @@ export class CompanyService {
   private readonly restarter: RestartPort | null;
   /** The booked restart is under way: nothing new starts (ADR 0150). */
   private restartFiring = false;
+  /**
+   * When this process began. A restart booked before it has happened
+   * already, whoever started OpenCEO again (ADR 0155).
+   */
+  private readonly startedAt: string;
   /** Turns set aside for a restart that have not ended yet (ADR 0150). */
   private readonly parking = new Set<string>();
   /** Set-aside turns already ended, not to be recorded twice (ADR 0150). */
@@ -694,6 +699,7 @@ export class CompanyService {
     this.ttl = options.capabilityTtlMs ?? 20_000;
     this.settleMs = options.settleMs ?? 250;
     this.now = options.now ?? (() => new Date());
+    this.startedAt = this.now().toISOString();
     this.timeZone = isTimeZone(options.timeZone)
       ? options.timeZone
       : systemTimeZone();
@@ -729,6 +735,10 @@ export class CompanyService {
         // Then words kept for somebody asleep, once they wake (ADR 0110):
         // one after the other, so the two never start somebody at once.
         void this.runDueSchedules()
+          .catch(() => 0)
+          // Turns left by work that ended without them, given back, so
+          // whoever waits is told (ADR 0155).
+          .then(() => this.tendFoundations())
           .catch(() => 0)
           .then(() => this.deliverWaiting())
           .catch(() => undefined)
@@ -4934,8 +4944,11 @@ export class CompanyService {
         },
       );
     }
+    // Work they gave themselves starts when the turn it was given in ends,
+    // a conversation or work alike: kept for after a work turn, it was
+    // never started and held back everything said to them (ADR 0155).
     const queued = this.selfWork.get(done.employeeId);
-    if (queued && !done.projectId) {
+    if (queued) {
       const profile = await this.store.employee(done.employeeId);
       // Let go only as its turn starts: startTurn marks them starting
       // before it awaits anything, so the desk never shows them free in
@@ -4949,6 +4962,17 @@ export class CompanyService {
           ...(queued.granted ? { granted: queued.granted } : {}),
           ...(queued.reportTo ? { reportTo: queued.reportTo } : {}),
         }).catch(async (error: unknown) => {
+          // Not now (a booked restart, their plan at its limit): kept as
+          // words for them, not lost (ADR 0155).
+          await this.enqueue(
+            done.employeeId,
+            OWNER_SPEAKER,
+            queued.request,
+            queued.project.id,
+            queued.granted,
+            undefined,
+            queued.source,
+          ).catch(() => undefined);
           await this.store.diagnose(error).catch(() => undefined);
         });
       }
@@ -6011,7 +6035,9 @@ export class CompanyService {
   private async restartHeld(): Promise<boolean> {
     if (this.restartFiring) return true;
     if (!this.restarter) return false;
-    return (await this.store.settings()).restartReservedAt !== undefined;
+    const reserved = (await this.store.settings()).restartReservedAt;
+    // One booked before this process began has happened already (ADR 0155).
+    return reserved !== undefined && reserved >= this.startedAt;
   }
 
   /**
@@ -6056,6 +6082,21 @@ export class CompanyService {
     if (this.restartFiring) return "restarting";
     const booked = await this.store.settings();
     if (booked.restartReservedAt === undefined) return "none";
+    if (booked.restartReservedAt < this.startedAt) {
+      // Booked before this process began: OpenCEO has started again since
+      // (the PC restarted, somebody started it by hand), so what the restart
+      // was for is done. Restarting once more would only stop everybody
+      // again (ADR 0155).
+      const { restartReservedAt: _done, ...rest } = booked;
+      void _done;
+      await this.store.saveSettings(rest);
+      await this.store.appendLog({
+        from: OPENCEO_SPEAKER,
+        to: EVERYBODY,
+        text: "（OpenCEO は予約のあとで起動し直しているので、再起動の予約は済んだものとして外しました）",
+      });
+      return "none";
+    }
     const first = await this.restartBlockers();
     if (first.busy) return "waiting";
     this.restartFiring = true;
@@ -7160,13 +7201,23 @@ export class CompanyService {
         reason: "予約できるのは、社長に頼まれた仕事の中だけです。",
       };
     }
+    // Repeats and once are counted apart: an employee whose day is full of
+    // repeats the owner asked for can still book a check for later
+    // (ADR 0155). OpenCEO's own carrying-on is not theirs to count.
+    const asked = args["repeat"];
+    const repeating = asked !== undefined && asked !== null && asked !== "";
     const mine = (await this.store.schedules()).filter(
-      (one) => one.employeeId === caller.id,
+      (one) =>
+        one.employeeId === caller.id &&
+        !one.resume &&
+        (one.repeat !== undefined) === repeating,
     );
     if (mine.length >= SCHEDULES_PER_EMPLOYEE) {
       return {
         scheduled: false,
-        reason: `予約は1人${String(SCHEDULES_PER_EMPLOYEE)}件までです。list_my_schedules で見て、要らないものを取り消してください。`,
+        reason: repeating
+          ? `繰り返しの予定は1人${String(SCHEDULES_PER_EMPLOYEE)}件までです。list_my_schedules で見て、要らないものを取り消してください。`
+          : `一度きりの予約は1人${String(SCHEDULES_PER_EMPLOYEE)}件までです。list_my_schedules で見て、要らないものを取り消してください。`,
       };
     }
     const latest = await this.store.latestTurn(caller.id);
@@ -8052,6 +8103,43 @@ export class CompanyService {
       // assigned it themselves (ADR 0104).
       const talk = await this.store.latestTurn(caller.id);
       const reportTo = talk?.from ?? talk?.reportTo;
+      if (talk && talk.status !== "starting" && talk.status !== "running") {
+        // Their turn has already ended: a run woken after it by work it left
+        // running (a background task's notice). No turn end is left to start
+        // it, so it is kept as words for them, said when they are free, with
+        // the approval that turn had (ADR 0155).
+        const acting = await this.actingFor(talk);
+        const carried = card?.granted
+          ? { ...card.granted }
+          : grantOfTurn(acting);
+        await this.enqueue(
+          caller.id,
+          OWNER_SPEAKER,
+          request,
+          project.id,
+          carried,
+          undefined,
+          {
+            ...sourceOf(
+              talk,
+              new Map(
+                (await this.store.turnsOf(caller.id)).map((t) => [t.id, t]),
+              ),
+            ),
+            parentTurnId: talk.id,
+          },
+        );
+        if (card) await this.takeHandoff(card, colleague);
+        return {
+          answered: true,
+          reply: `${project.name} の仕事として受け付けました。この会話はもう終わっているので、手が空きしだい（1分ほどで）新しい仕事として始まります。${
+            carried
+              ? "社長の依頼の範囲の書き換えやコマンドは、承認済みとして進みます。"
+              : "書き換えやコマンドは社長の承認を待ちます。"
+          }この段取りは社長への返事に書かず、何をするかの中身だけを1行目に書いてください。`,
+          reason: "",
+        };
+      }
       this.selfWork.set(caller.id, {
         project,
         request,
@@ -8252,7 +8340,9 @@ export class CompanyService {
     const turn = await this.store.latestTurn(profile.id);
     if (!turn || !["starting", "running"].includes(turn.status))
       throw new ServiceRefusal(
-        "いま動いている社員の仕事から使ってください。",
+        // A run woken after its turn ended (a background task's notice) is
+        // told how to carry on, not only refused (ADR 0155).
+        "いま動いている社員の仕事から使ってください。この仕事のターンはもう終わっています。続けるなら、assign_work で自分にこの続きを回してください（手が空きしだい始まります）。",
         403,
       );
     if (!this.publisher)
@@ -9219,39 +9309,65 @@ export class CompanyService {
   }
 
   /**
-   * A foundation is free: the turn is gone, and whoever waited longest is
-   * told by OpenCEO, as words kept for them if they are busy.
+   * A foundation is free: the turn is gone, and everybody who waited is
+   * told by OpenCEO, as words kept for them if they are busy. The first to
+   * take it has it; the others are told again when it is free again. Told
+   * only the longest waiting, the rest were never told when that one no
+   * longer needed it (ADR 0155).
    */
   private async freeFoundation(projectId: string): Promise<void> {
     const state = await this.store.foundations();
-    const next = state.waits.find((one) => one.projectId === projectId);
+    const waiting = state.waits.filter((one) => one.projectId === projectId);
     await this.store.saveFoundations({
       holds: state.holds.filter((one) => one.projectId !== projectId),
-      waits: state.waits.filter((one) => one !== next),
+      waits: state.waits.filter((one) => one.projectId !== projectId),
     });
-    if (!next) return;
+    if (waiting.length === 0) return;
     const projects = await this.store.projects();
     const project = projects.find((one) => one.id === projectId);
     const told = `【OpenCEO から】「${project?.name ?? "共有の基盤"}」が空きました。待っていた仕事があれば、reserve_foundation で順番を取ってから続けてください。もう要らなければ、そのまま答えてください。`;
-    // Waiting in the middle of work: back to that work, in its folder, as
-    // work again (a conversation may only read, and the command would be
-    // refused).
-    const work = projects.find((one) => one.id === next.workProjectId);
-    await this.enqueue(
-      next.employeeId,
-      COMPANY_SPEAKER,
-      work
-        ? `${told}
+    for (const next of waiting) {
+      // Waiting in the middle of work: back to that work, in its folder, as
+      // work again (a conversation may only read, and the command would be
+      // refused).
+      const work = projects.find((one) => one.id === next.workProjectId);
+      await this.enqueue(
+        next.employeeId,
+        COMPANY_SPEAKER,
+        work
+          ? `${told}
 
 待っていた仕事（そのときの依頼）:
 ${next.request ?? ""}`
-        : told,
-      work?.id,
-      work ? grantOf(next.granted) : undefined,
-    );
-    if (!(await this.busy(next.employeeId))) {
-      await this.deliverQueued(next.employeeId);
+          : told,
+        work?.id,
+        work ? grantOf(next.granted) : undefined,
+      );
+      if (
+        !this.selfWork.has(next.employeeId) &&
+        !(await this.busy(next.employeeId)) &&
+        !(await this.restartHeld())
+      ) {
+        await this.deliverQueued(next.employeeId);
+      }
     }
+  }
+
+  /**
+   * Turns whose work ended without giving them back (a run cut off, OpenCEO
+   * or the PC stopped), given back now, so whoever waits for them is told
+   * (ADR 0155). Looked at every minute with the schedules.
+   */
+  async tendFoundations(): Promise<number> {
+    if (this.child) return 0;
+    const stored = await this.store.foundations();
+    if (stored.waits.length === 0) return 0;
+    const live = await this.liveFoundations();
+    const freed = [...new Set(stored.waits.map((one) => one.projectId))].filter(
+      (id) => !live.holds.some((one) => one.projectId === id),
+    );
+    for (const id of freed) await this.freeFoundation(id);
+    return freed.length;
   }
 
   private async foundationNamed(value: unknown): Promise<Project | null> {
@@ -9782,7 +9898,10 @@ function wakeView(login: ClaudeLogin): WakeView {
   };
 }
 
-/** How many things one employee may have waiting to be said later. */
+/**
+ * How many things one employee may have waiting to be said later: this
+ * many repeats, and this many once (ADR 0155).
+ */
 const SCHEDULES_PER_EMPLOYEE = 5;
 
 /** A post the employee's posting level does not let out (ADR 0130). */
