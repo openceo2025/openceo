@@ -11258,6 +11258,57 @@
       "evidence": [
         "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-4). The lifting of an X hold reached カイ and ヒカリ only; other employees asked the owner for the human check in every report for four days."
       ]
+    },
+    {
+      "id": "CO-154",
+      "status": "done",
+      "priority": 393,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-154"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0167-the-room-log-tells-a-schedule-from-the-owner.md"
+      ],
+      "title": "The room's log tells a schedule's words from the owner's and keeps requests whole",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "Words that begin a turn are logged with the turn and whether a schedule said them. COMPANY_LOG.md shows a schedule's words as 予定 →, keeps what the owner or a schedule asked whole, and names the turn each began.",
+      "scope": [
+        "LogEntry turnId and via",
+        "logForRoom speaker, whole requests and turn reference",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No change to the office's conversation view",
+        "No rewriting of old log lines"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "A schedule's words show as 予定 →, old ones too by their opening words",
+        "What the owner or a schedule asked is not cut; other long words are",
+        "Each logged request names the turn it began"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-5). In the week, 36 room-log lines showed a schedule's whole text as 社長 →, 14 lines were cut, and on 12/09 ロブロックス guessed the second half of a long request."
+      ]
     }
   ]
 }

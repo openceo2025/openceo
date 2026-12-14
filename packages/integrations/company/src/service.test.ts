@@ -1289,7 +1289,7 @@ test("each room gets the company's conversation, with a note on whose instructio
       "utf8",
     );
     assert.match(log, /あなたへの指示ではありません/u);
-    assert.match(log, /社長 → ソラ（あなた）: おはよう/u);
+    assert.match(log, /社長 → ソラ（あなた）: おはよう（turn [0-9a-f]{8}）/u);
     assert.match(log, /ソラ（あなた） → 社長: 了解です。/u);
     const brief = await readFile(
       join(store.roomOf(sora.id), "CLAUDE.md"),

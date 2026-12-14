@@ -3196,6 +3196,11 @@ export class CompanyService {
         from: from?.id ?? (system ? OPENCEO_SPEAKER : OWNER_SPEAKER),
         to: profile.id,
         text: said,
+        // Which turn, and whether a schedule said it (ADR 0167).
+        turnId: base.id,
+        ...(base.source?.origin === "schedule"
+          ? { via: "schedule" as const }
+          : {}),
       });
     }
     await this.store.saveTurn(base);
