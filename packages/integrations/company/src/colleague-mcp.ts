@@ -111,7 +111,7 @@ const TOOLS = [
   {
     name: "publisher_reconcile_publication",
     description:
-      "Observe an existing operation without sending. A status/URL alone stays inconclusive. Final correction requires another employee to actually inspect a complete recorded observation and give its id/reason. Never retries a send.",
+      "Observe an existing operation without sending. A status/URL alone stays inconclusive. Final correction requires another employee to actually inspect a complete recorded observation and give its id/reason. Never retries a send. independently_verified stays false for an observation read from a screenshot: that is by design (the Publisher's own decision record), not a failure; the observation id and another employee's reason are what correct the result.",
     inputSchema: {
       type: "object",
       properties: {

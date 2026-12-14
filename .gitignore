@@ -23,6 +23,9 @@ artifacts/
 .godot/
 exports/
 
+# A local code index some tools write
+.codegraph-openceo/
+
 # Logs and operating-system files
 *.log
 .DS_Store

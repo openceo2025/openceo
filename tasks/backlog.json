@@ -11309,6 +11309,53 @@
       "evidence": [
         "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-5). In the week, 36 room-log lines showed a schedule's whole text as 社長 →, 14 lines were cut, and on 12/09 ロブロックス guessed the second half of a long request."
       ]
+    },
+    {
+      "id": "CO-155",
+      "status": "done",
+      "priority": 394,
+      "milestone": "M4",
+      "agent_suitability": "low_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-155"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0097-publisher-shared-employee-tool.md"],
+      "title": "publisher_reconcile_publication says what independently_verified false means, and git ignores a local code index",
+      "allowed_paths": [
+        "packages/integrations/company/src/colleague-mcp.ts",
+        ".gitignore",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "The reconcile tool tells employees that independently_verified is false by design for an observation read from a screenshot. A local code index folder is no longer offered to git.",
+      "scope": [
+        "One sentence in the reconcile tool description",
+        ".gitignore entry"
+      ],
+      "non_goals": [
+        "No change to Publisher values, schema or ADR 0051",
+        "The index folder is not deleted"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "The reconcile description says independently_verified false is by design",
+        "git status no longer lists the local index folder"
+      ],
+      "evidence": [
+        "2026-12-14 the owner asked to carry out every proposal of the weekly check (item 1-6). The Publisher owner confirmed that independently_verified false is by design and asked for the sentence."
+      ]
     }
   ]
 }
