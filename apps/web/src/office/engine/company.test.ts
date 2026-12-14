@@ -744,7 +744,7 @@ test("team desks show every membership with a named key; changes refresh and a d
       );
   assert.deepEqual(
     marks().map((one) => one.textContent),
-    ["1·2", "1"],
+    ["制作・発信", "制作"],
   );
   assert.ok(
     marks().every((one) => !one.className.includes("tap")),
@@ -767,11 +767,18 @@ test("team desks show every membership with a named key; changes refresh and a d
     marks()
       .map((one) => one.textContent)
       .sort(),
-    ["1", "2"],
+    ["制作改名", "発信"],
   );
   assert.equal(
     app.find("office__teamlist").children[0]?.children[1]?.textContent,
     "制作改名",
+  );
+  const longName = "共同制作と品質管理のための長いチーム名";
+  app.show({ ...company(people), teams: [{ ...teams[0]!, name: longName }] });
+  run(app, 0.2);
+  assert.equal(marks().length, 2);
+  assert.ok(
+    marks().every((one) => one.getAttribute("aria-label")?.endsWith(longName)),
   );
   app.show(company(people));
   run(app, 0.2);

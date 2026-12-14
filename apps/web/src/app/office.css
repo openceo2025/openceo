@@ -649,12 +649,16 @@ canvas {
   pointer-events: none;
   font-size: 8px;
   line-height: 1;
-  padding: 0 1px;
+  padding: 0;
   border: 0;
   background: rgba(11, 10, 16, 0.7);
-  max-width: 12%;
+  box-sizing: border-box;
+  width: max-content;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  /* Keep the first characters even when an ellipsis would fill the desk. */
+  max-height: 2em;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .office__card {
   flex: none;

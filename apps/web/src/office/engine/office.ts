@@ -1025,6 +1025,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     /** An employee's own desk: whose. */
     readonly owner?: string;
     readonly teams?: CompanyView["teams"];
+    teamWidth?: string;
   };
   /** The owner's room as written, before desks, moves and added rooms. */
   const firstRoom = maps[WORLD.start.map];
@@ -1120,6 +1121,20 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         label: fill(LINES.objects.desk.label, { name: person.name }),
       });
     });
+    // Bound centred names by the nearest desk on the row, even after a seat move.
+    const desks = objects.filter((one) => one.id === "desk");
+    for (const desk of desks) {
+      let width = 12;
+      for (const other of desks) {
+        if (other !== desk && other.y === desk.y) {
+          width = Math.min(
+            width,
+            (Math.abs(other.x - desk.x) * TILE * 100) / VIEW,
+          );
+        }
+      }
+      desk.teamWidth = width + "%";
+    }
     maps[WORLD.start.map] = {
       ...room,
       rows: rows.map((row) => row.join("")),
@@ -1786,7 +1801,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       list.append(item);
     }
     const hint = make("div", "office__teamhint");
-    hint.textContent = "兼務は机に複数の色と番号。チームなしは木の色。";
+    hint.textContent = "兼務は机に複数の色とチーム名。チームなしは木の色。";
     teamKey.replaceChildren(title, list, hint);
   }
   /** The call the talk on screen was opened from, for its heading. */
@@ -7935,11 +7950,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           if (thing.teams?.length) {
             const label = positionLabel(
               `team:${thing.owner ?? thing.key}`,
-              thing.teams.map((team) => team.mark).join("·"),
+              thing.teams.map((team) => team.name).join("・"),
               (thing.x + 0.5) * TILE - camera.x,
               (thing.y + 0.5) * TILE - camera.y,
               "team-mark",
             );
+            label.style.setProperty("max-width", thing.teamWidth ?? "12%");
             const said = `${thing.label}：${thing.teams.map((team) => team.name).join("、")}`;
             label.setAttribute("title", said);
             label.setAttribute("aria-label", said);

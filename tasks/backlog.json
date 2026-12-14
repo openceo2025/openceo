@@ -7752,10 +7752,10 @@
         "docs/decisions/0096-turns-on-foundations-and-quieter-windows.md"
       ],
       "depends_on": ["CO-087"],
-      "outcome": "The office projects the normal team records onto desks, with permanent team colours and numbers, a key with team names and members, all memberships for shared employees and ordinary desks for people without a team.",
+      "outcome": "The office projects the normal team records onto desks, with permanent team colours and desk names, a numbered key with team names and members, all memberships for shared employees and ordinary desks for people without a team.",
       "scope": [
         "CompanyView reads teams through CompanyRecords.teams; separate persisted display slots keep team colours across reloads, renames, reorders and additions",
-        "Coloured desk surfaces with all memberships, fixed numbers and a named key in the existing idle panel",
+        "Coloured desk surfaces with all membership names and a numbered key in the existing idle panel",
         "PC and phone viewport verification, existing states and desk taps retained"
       ],
       "non_goals": [
