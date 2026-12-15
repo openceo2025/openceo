@@ -408,10 +408,39 @@ export const LINES = {
   decision: {
     /** {name} {question} {deadline} {fallback} */
     ask: "{name}が決めてほしいこと：\n{question}\n\n期限 {deadline}（答えがなければ「{fallback}」で進みます）",
+    /**
+     * With what it is about (ADR 0171).
+     * {project} {name} {question} {background} {recommend} {passed}
+     * {deadline} {fallback}
+     */
+    askWith:
+      "【{project}】{name}が決めてほしいこと：\n{question}\n\n{background}{recommend}{passed}\n\n期限 {deadline}（答えがなければ「{fallback}」で進みます）",
+    /** {option} */
+    recommend: "\nおすすめ：{option}",
+    /** {why} */
+    passed: "\n秘書が通した理由：{why}",
+    /** The decision's page, with its pictures (ADR 0171). */
+    page: "判断ページを開く",
+    /** {n} */
+    pageWithImages: "判断ページを開く（絵 {n} 枚）",
     /** {option} */
     answered: "「{option}」と伝えました。",
     /** {error} */
     failed: "伝えられませんでした：{error}",
+  },
+  /** What was kept from the owner's desk (ADR 0171). */
+  kept: {
+    title: "預かった報告",
+    /** {n} — what waits for the secretary to sort. */
+    head: "秘書か決まりが預かった報告です。社長を呼ばずに、ここに残しています。（仕分け待ち {n} 件）",
+    empty:
+      "預かった報告はまだありません。社員の報告と判断は、先に秘書が見て、社長が聞くべきものだけを通します。",
+    /** {at} {name} {title} {why} */
+    row: "・{at} {name}：{title}（{why}）",
+    /** {at} {name} {title} {why} */
+    returned: "・{at} {name}：{title}（社員に返した：{why}）",
+    /** {name} {at} */
+    open: "開く：{name} {at}",
   },
 
   /** A post's review card, folded (CO-079). */

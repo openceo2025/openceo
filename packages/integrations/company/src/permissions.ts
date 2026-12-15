@@ -217,6 +217,15 @@ export function permissionsBrief(input: {
     readonly ownerAction: boolean;
     readonly at: string;
   };
+  /**
+   * The decisions they asked the owner for that are still open (ADR 0171),
+   * so one the owner settled meanwhile is withdrawn, not left to be pressed.
+   */
+  readonly decisions?: readonly {
+    readonly id: string;
+    readonly question: string;
+    readonly at: string;
+  }[];
 }): string[] {
   const level =
     PERMISSIONS[0]?.options?.find((one) => one.value === input.access)?.label ??
@@ -259,6 +268,17 @@ export function permissionsBrief(input: {
       ? [
           `- あなたの待ちメモ（${input.wait.at.slice(0, 16).replace("T", " ")} UTC に書いたもの${input.wait.ownerAction ? "・社長の操作待ち" : ""}）: ${input.wait.what.slice(0, 200)}`,
           `  - この会話を終えるとき、まだ待っているなら note_my_wait で書き直し、もう終わっていれば clear_my_wait で消してください。どちらもしないで終えると、社長の画面では「古い待ちメモ」として出て、社長を呼びません。`,
+        ]
+      : []),
+    // Their own open decisions, to withdraw what is settled (ADR 0171).
+    ...(input.decisions?.length
+      ? [
+          `- あなたが社長に出したままの判断（${String(input.decisions.length)}件）:`,
+          ...input.decisions.map(
+            (one) =>
+              `  - ${one.at.slice(0, 16).replace("T", " ")} UTC「${one.question.slice(0, 80)}」（id: ${one.id}）`,
+          ),
+          `  - 社長が会話でもう決めたもの、あとの言葉で要らなくなったものは、返事の前に withdraw_decision で取り下げてください。残したままだと、社長があとから押して、決めたことと食い違います。同じことを ask_owner で出し直さないでください。`,
         ]
       : []),
     ``,

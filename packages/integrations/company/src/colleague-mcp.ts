@@ -48,6 +48,8 @@ const CHILD_OFF = new Set([
   "record_post_result",
   "write_posting_principles",
   "ask_owner",
+  "withdraw_decision",
+  "sort_for_owner",
   "hold_account",
   "publisher_list_requests",
   "publisher_get_request",
@@ -891,14 +893,55 @@ const TOOLS = [
   {
     name: "ask_owner",
     description:
-      "Ask the owner to decide something, as one question with two to four answers, a default and a deadline. It is shown to the owner as a card with buttons and a call, not buried in your reply. The owner's press reaches you as the owner's words. If the owner has not answered by the deadline, OpenCEO tells you the default, which is not the owner's approval of anything. Use it instead of asking in the reply; ask only what you cannot decide yourself.",
+      "Ask the owner to decide something, as one page the owner answers by pressing a button: which project, what it is about and why now, two to four answers with what each sets off, the one you would choose, and the pictures it takes to decide. The owner has no time to open the project or try it: prepare everything they need before you ask, or it is refused. The secretary looks first and may pass it to the owner or give it back to you (the owner already decided it, it is yours to decide, or it lacks context); what leads to publishing, sending, paying, something irreversible or a change of permissions goes straight to the owner. The owner's press reaches you once, as the owner's words. If the owner has not answered by the deadline, OpenCEO tells you the default, which is not the owner's approval of anything. The same question is asked once: asking it again returns the one already open or the answer already given. If the owner settles it in a conversation meanwhile, call withdraw_decision. An answer to an old question never undoes what the owner said after it: follow the newer words and do not ask which. Use it instead of asking in the reply; ask only what you cannot decide yourself.",
     inputSchema: {
       type: "object",
       properties: {
         question: {
           type: "string",
           description:
-            "One question, at most 140 characters, that the owner can answer by pressing a button. Details go in your reply or a report page.",
+            "One question, at most 140 characters, that the owner can answer by pressing a button. Details go in background.",
+        },
+        project: {
+          type: "string",
+          description:
+            "Which project, or which work of the company, this is about, by the name the owner calls it. At most 40 characters.",
+        },
+        background: {
+          type: "string",
+          description:
+            "What this is about, what happened, and why it must be decided now, so that somebody who has not opened the project understands. 20 to 600 characters. Say what you saw, what you guess and what you have not checked apart.",
+        },
+        effects: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "For each of options, in the same order: what happens when the owner chooses it (what you will do and not do, what it costs, by when). Each at most 160 characters.",
+        },
+        recommend: {
+          type: "string",
+          description:
+            "The answer you would choose: one of options, word for word.",
+        },
+        recommend_reason: {
+          type: "string",
+          description: "Why you would choose it, in one sentence.",
+        },
+        images: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Absolute paths of the pictures it takes to decide (screenshots, before and after, the candidates), up to 6: png, jpg, gif, webp or avif files in your room or in one of the owner's projects. Take them before you ask. For anything the owner would otherwise have to look at on a screen, they are required.",
+        },
+        no_image_reason: {
+          type: "string",
+          description:
+            "Only when there is no picture: why none is needed (nothing to look at decides it), in one sentence.",
+        },
+        needs_owner_approval: {
+          type: "boolean",
+          description:
+            "True when any answer leads to publishing, sending, paying, something that cannot be undone, or a change of permissions: then nobody but the owner sorts it. False when it only chooses how to go on.",
         },
         options: {
           type: "array",
@@ -913,10 +956,76 @@ const TOOLS = [
         deadline_minutes: {
           type: "integer",
           description:
-            "Minutes the owner has to answer, 10 to 10080 (a week); a day when left out.",
+            "Minutes the owner has to answer, counted from when it reaches them, 10 to 10080 (a week); a day when left out.",
         },
       },
-      required: ["question", "options", "default"],
+      required: [
+        "question",
+        "options",
+        "default",
+        "project",
+        "background",
+        "effects",
+        "recommend",
+        "recommend_reason",
+        "needs_owner_approval",
+      ],
+    },
+  },
+  {
+    name: "withdraw_decision",
+    description:
+      "Take back a decision you asked the owner for with ask_owner and that the owner need not answer any more: the owner settled it in a conversation, later words of the owner made it out of date, or the work no longer needs it. It leaves the owner's screen and can no longer be pressed. Do it as soon as you know, so the owner is not asked what is already decided.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          description:
+            "The id ask_owner returned. May be left out when only one of yours is open; the answer lists what is open.",
+        },
+        reason: {
+          type: "string",
+          description:
+            "Why, in one sentence: when and in which words the owner decided it, or why it is no longer needed.",
+        },
+      },
+      required: ["reason"],
+    },
+  },
+  {
+    name: "sort_for_owner",
+    description:
+      "For the secretary and the secretary's team, when OpenCEO hands you what employees would have the owner hear or decide: give every item its verdict in one call. pass: the owner should hear or decide it (say why in reason). hold: nothing the owner must act on; it is kept in the list of kept reports, without calling the owner. return: back to the employee with your message (the owner already decided it: quote the words; it is theirs to decide; it lacks context or pictures: say what to prepare). Your word is never the owner's approval: anything touching publishing, sending, paying, something irreversible or a change of permissions is passed, not held or returned. When unsure, pass. A decision is passed or returned, never held.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        verdicts: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+                description: "The item's id, as OpenCEO wrote it.",
+              },
+              verdict: { type: "string", enum: ["pass", "hold", "return"] },
+              reason: {
+                type: "string",
+                description:
+                  "One line: for pass, why the owner should see it (shown to the owner); for hold, why it is kept.",
+              },
+              message: {
+                type: "string",
+                description:
+                  "For return: what the employee is told, word for word.",
+              },
+            },
+            required: ["id", "verdict"],
+          },
+        },
+      },
+      required: ["verdicts"],
     },
   },
   {
@@ -997,7 +1106,7 @@ const TOOLS = [
   {
     name: "publish_report",
     description:
-      "Hand the owner a long report as one HTML page they open with one tap, on the PC or their phone: a summary first, then pictures, tables and what you need decided. Write the page (and its pictures beside it) in your room or a project folder, then call this. Mark each decision button with data-openceo-answer=\"the words\": pressing it sends those words to you as the owner's reply. The page's own scripts do not run. In your reply, write only that the report page is ready and the conclusion in one line.",
+      'Hand the owner a long report as one HTML page they open with one tap, on the PC or their phone: a summary first, then pictures, tables and what you need decided. Write the page (and its pictures beside it) in your room or a project folder, then call this. A question for the owner is normally ask_owner (it becomes a decision page with the project, context, effects, pictures and your recommendation). If you ask inside a report page instead, put what it is about and what each answer sets off on the page itself, mark each decision button with data-openceo-answer="the words", and do not also ask the same question with ask_owner: one answer reaches you once, however often the button is pressed. The page\'s own scripts do not run. In your reply, write only that the report page is ready and the conclusion in one line.',
     inputSchema: {
       type: "object",
       properties: {
@@ -1089,6 +1198,8 @@ const COMPANY_TOOLS = new Set([
   "record_post_result",
   "write_posting_principles",
   "ask_owner",
+  "withdraw_decision",
+  "sort_for_owner",
   "hold_account",
   "forget_my_duty",
   "publisher_list_requests",

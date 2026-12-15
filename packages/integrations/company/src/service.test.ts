@@ -4078,6 +4078,17 @@ test("a decision is a card the owner answers with one press; a default comes as 
         options: ["再開する", "待つ"],
         default: "待つ",
         deadline_minutes: 60,
+        project: "記事",
+        background:
+          "X の投稿が確認待ちで止まっています。確認が通り、再開するかどうかを決める必要があります。",
+        effects: [
+          "今日から X の投稿を再開します",
+          "X は止めたまま、ほかの記事だけ進めます",
+        ],
+        recommend: "再開する",
+        recommend_reason: "止まっていた理由がなくなったため",
+        no_image_reason: "進め方だけの判断で、画面の見た目には関係しないため",
+        needs_owner_approval: false,
       },
     })) as { asked: boolean; id: string };
     assert.equal(asked.asked, true);
@@ -4109,9 +4120,14 @@ test("a decision is a card the owner answers with one press; a default comes as 
       (one) => one.said.startsWith("社長の答え") && one.status === "completed",
     );
     assert.ok(answered && ownersOwnTurn(answered));
-    await assert.rejects(
-      service.answerDecision(asked.id, { option: 1 }),
-      /もう決まっています/u,
+    // Pressed again (ADR 0171): no error, the first answer stands, and the
+    // employee is not told twice.
+    await service.answerDecision(asked.id, { option: 1 });
+    assert.equal(
+      (await store.turnsOf(sora.id)).filter((one) =>
+        one.said.startsWith("社長の答え"),
+      ).length,
+      1,
     );
     assert.deepEqual((await service.view()).decisions, []);
     // The wait that waited for it clears itself.
@@ -4128,6 +4144,14 @@ test("a decision is a card the owner answers with one press; a default comes as 
         options: ["止める", "続ける"],
         default: "続ける",
         deadline_minutes: 10,
+        project: "記事",
+        background:
+          "X の投稿を止めたのに合わせて、note の公開も止めるかどうかを決める必要があります。",
+        effects: ["note の公開も止めます", "note の公開はそのまま続けます"],
+        recommend: "続ける",
+        recommend_reason: "note は止める理由がないため",
+        no_image_reason: "進め方だけの判断で、画面の見た目には関係しないため",
+        needs_owner_approval: false,
       },
     });
     // A wait on a branch, which OpenCEO checks with git.
@@ -6315,9 +6339,10 @@ test("an employee shows a screen and a report page; the owner's buttons open the
     assert.deepEqual(opened, [5174]);
     const served = await service.reportPage(pages[1]?.id ?? "", "");
     assert.equal(served.status, 200);
+    // An answer of the page is its own record, sent once (ADR 0171).
     assert.match(
       String(served.body),
-      new RegExp(`/api/company/employees/${nao.id}/talk`, "u"),
+      new RegExp(`/api/company/pages/${pages[1]?.id ?? ""}/answer`, "u"),
     );
     await assert.rejects(
       service.previewAddress("nope", "pc", "localhost"),
@@ -8324,6 +8349,9 @@ test("what is open after a talk is shown: bookings, questions kept, colleagues a
       tool: "note_my_wait",
       args: { what: "社長の再起動", owner_action: true },
     });
+    // A wait written after sorting began is first the secretary's; nobody
+    // can sort here, so the rule passes it to the owner (ADR 0171).
+    await service.runRoutines();
     const noted = (await store.waitNotes())[nao.id]!.at;
     assert.ok(
       (await service.attentionCalls()).some((one) => one.kind === "needed"),
@@ -11312,5 +11340,728 @@ test("owner reviews existing rows before linking and stale reviews never save", 
     );
   } finally {
     await cleanup();
+  }
+});
+
+test("a decision is asked with its context and once, answered once, withdrawn when settled, and shown on its own page (ADR 0171)", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.events = [
+    { kind: "message_completed", text: "了解しました。進めます。" },
+    { kind: "lifecycle", status: "completed" },
+  ];
+  bridge.final = { status: "completed", text: "了解しました。進めます。" };
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const folder = await mkdtemp(join(tmpdir(), "openceo-project-"));
+  const store = new CompanyStore(dir);
+  let at = new Date("2026-12-16T02:00:00.000Z");
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    now: () => at,
+    timeZone: "Asia/Tokyo",
+  });
+  try {
+    const worker = await service.hire({ ...hireSora, name: "ワーカー" });
+    const other = await service.hire({ ...hireSora, name: "ほか" });
+    await store.addProject({
+      name: "例のプロジェクト",
+      folder,
+      atlasCard: "例",
+    });
+    const token = await store.toolToken(worker.id);
+    const otherToken = await store.toolToken(other.id);
+    const room = store.roomOf(worker.id);
+    await mkdir(room, { recursive: true });
+    const before = join(room, "before.png");
+    const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
+    await writeFile(before, bytes);
+    const background =
+      "見出しの案が2つあり、どちらで公開するかで記事の印象が変わります。今日の夕方に公開したいので、いま決めたいです。";
+    const context = {
+      project: "例のプロジェクト",
+      background,
+      recommend_reason: "見出しが短く読みやすいため",
+      needs_owner_approval: false,
+    };
+    // Without what the owner needs to decide it, refused before the desk.
+    const bare = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: {
+        question: "見出しはどちらにしますか？",
+        options: ["案A", "案B"],
+        default: "案A",
+      },
+    })) as { asked: boolean; reply: string };
+    assert.equal(bare.asked, false);
+    assert.match(bare.reply, /project に/u);
+    assert.match(bare.reply, /準備してから/u);
+    const noImage = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: {
+        ...context,
+        question: "見出しはどちらにしますか？",
+        options: ["案A", "案B"],
+        default: "案A",
+        effects: ["案Aの見出しで公開します", "案Bの見出しで公開します"],
+        recommend: "案A",
+      },
+    })) as { asked: boolean; reply: string };
+    assert.equal(noImage.asked, false);
+    assert.match(noImage.reply, /images に、判断に要る画面の絵/u);
+    const askArgs = {
+      ...context,
+      question: "見出しはどちらにしますか？",
+      options: ["案A", "案B"],
+      default: "案A",
+      effects: ["案Aの見出しで公開します", "案Bの見出しで公開します"],
+      recommend: "案A",
+      images: [before],
+      deadline_minutes: 120,
+    };
+    const asked = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: askArgs,
+    })) as { asked: boolean; id: string };
+    assert.equal(asked.asked, true);
+    // The same question again: not asked twice; the open one is returned.
+    const twice = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: askArgs,
+    })) as { asked: boolean; id: string; reply: string };
+    assert.equal(twice.asked, false);
+    assert.equal(twice.id, asked.id);
+    assert.match(twice.reply, /もう出しています/u);
+
+    const view = await service.view();
+    assert.deepEqual(
+      view.decisions?.map((one) => [
+        one.question,
+        one.project,
+        one.background,
+        one.recommend,
+        one.images,
+      ]),
+      [["見出しはどちらにしますか？", "例のプロジェクト", background, 0, 1]],
+    );
+    assert.ok(
+      attentionCalls(view).some(
+        (one) => one.kind === "decision" && one.project === "例のプロジェクト",
+      ),
+    );
+
+    // Its page: context, the effects, the recommendation, the picture and
+    // the buttons (ADR 0171).
+    const page = await service.reportPage(asked.id, "");
+    assert.equal(page.status, 200);
+    assert.equal(page.type, "text/html; charset=utf-8");
+    const html = String(page.body);
+    assert.match(html, /例のプロジェクト/u);
+    assert.match(html, /見出しの案が2つあり/u);
+    assert.match(html, /おすすめ: 見出しが短く読みやすいため/u);
+    assert.match(html, /案Aの見出しで公開します/u);
+    assert.match(html, new RegExp(`data-openceo-decision="${asked.id}"`, "u"));
+    assert.match(html, /data-openceo-option="0"/u);
+    assert.match(html, new RegExp(`src="image/${asked.id}/0"`, "u"));
+    const picture = await service.reportPage(asked.id, `image/${asked.id}/0`);
+    assert.equal(picture.status, 200);
+    assert.equal(picture.type, "image/png");
+    assert.deepEqual(picture.body, bytes);
+    assert.equal((await service.reportPage(asked.id, "elsewhere")).status, 404);
+
+    // Another question of the same employee on the same project is on the
+    // same page; another employee's or another project's is not.
+    const rest: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(askArgs))
+      if (key !== "images" && key !== "deadline_minutes") rest[key] = value;
+    const sibling = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: {
+        ...rest,
+        question: "公開の時刻は何時にしますか？",
+        options: ["18時", "21時"],
+        default: "18時",
+        effects: ["18時に公開します", "21時に公開します"],
+        recommend: "18時",
+        no_image_reason: "時刻だけの話で、画面の見た目には関係しないため",
+      },
+    })) as { asked: boolean; id: string };
+    assert.equal(sibling.asked, true);
+    const otherAsked = (await service.useTool(otherToken, {
+      tool: "ask_owner",
+      args: {
+        ...rest,
+        question: "別の社員の問いを出しますか？",
+        options: ["はい", "いいえ"],
+        default: "いいえ",
+        effects: ["出します", "出しません"],
+        recommend: "はい",
+        no_image_reason: "進め方だけの判断で画面に関係しないため",
+      },
+    })) as { asked: boolean; id: string };
+    assert.equal(otherAsked.asked, true);
+    const elsewhere = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: {
+        ...rest,
+        project: "別のプロジェクト",
+        question: "別のプロジェクトの問いを出しますか？",
+        options: ["はい", "いいえ"],
+        default: "いいえ",
+        effects: ["出します", "出しません"],
+        recommend: "はい",
+        no_image_reason: "進め方だけの判断で画面に関係しないため",
+      },
+    })) as { asked: boolean; id: string };
+    assert.equal(elsewhere.asked, true);
+    const withSibling = String((await service.reportPage(asked.id, "")).body);
+    assert.match(withSibling, /見出しはどちらにしますか？/u);
+    assert.match(withSibling, /公開の時刻は何時にしますか？/u);
+    assert.doesNotMatch(withSibling, /別の社員の問いを出しますか/u);
+    assert.doesNotMatch(withSibling, /別のプロジェクトの問いを出しますか/u);
+
+    // Pressing the answer reaches the employee once, as the owner's words,
+    // with when it was asked so later words of the owner stand over it.
+    at = new Date(at.getTime() + 60_000);
+    await service.answerDecision(asked.id, { option: 0 });
+    await service.idle();
+    const answersOf = async () =>
+      (await store.turnsOf(worker.id)).filter((one) =>
+        one.said.startsWith("社長の答え"),
+      );
+    assert.equal((await answersOf()).length, 1);
+    const answerTurn = (await answersOf())[0]!;
+    assert.equal(answerTurn.source?.origin, "owner");
+    assert.equal(answerTurn.source?.answerTo, `decision:${asked.id}`);
+    assert.match(answerTurn.said, /この問いは/u);
+    assert.match(answerTurn.said, /新しいほうの社長の言葉に従ってください/u);
+    // Pressed again: quiet, no error and no second message.
+    await service.answerDecision(asked.id, { option: 1 });
+    await service.idle();
+    assert.equal((await answersOf()).length, 1);
+    const kept = (await store.companyRecord("decisions")) as {
+      decisions: { id: string; status: string; answer?: number }[];
+    };
+    assert.equal(kept.decisions.find((one) => one.id === asked.id)?.answer, 0);
+    assert.ok(
+      !(await service.view()).decisions?.some((one) => one.id === asked.id),
+    );
+
+    // Asked again after it was answered: the answer already given is returned.
+    const answeredAgain = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: askArgs,
+    })) as { asked: boolean; id: string; reply: string };
+    assert.equal(answeredAgain.asked, false);
+    assert.equal(answeredAgain.id, asked.id);
+    assert.match(answeredAgain.reply, /もう「案A」と答えています/u);
+
+    // Withdrawn when the owner settled it elsewhere (ADR 0171).
+    const withdrawn = (await service.useTool(token, {
+      tool: "withdraw_decision",
+      args: {
+        id: sibling.id,
+        reason: "社長が会話で18時にすると決めました",
+      },
+    })) as { withdrawn: boolean; reply: string };
+    assert.equal(withdrawn.withdrawn, true);
+    const after = (await store.companyRecord("decisions")) as {
+      decisions: { id: string; status: string; withdrawnWhy?: string }[];
+    };
+    const gone = after.decisions.find((one) => one.id === sibling.id);
+    assert.equal(gone?.status, "withdrawn");
+    assert.equal(gone?.withdrawnWhy, "社長が会話で18時にすると決めました");
+    assert.ok(
+      !(await service.view()).decisions?.some((one) => one.id === sibling.id),
+    );
+    // A withdrawn question may be asked again, as a new one.
+    const fresh = (await service.useTool(token, {
+      tool: "ask_owner",
+      args: {
+        ...rest,
+        question: "公開の時刻は何時にしますか？",
+        options: ["18時", "21時"],
+        default: "18時",
+        effects: ["18時に公開します", "21時に公開します"],
+        recommend: "18時",
+        no_image_reason: "時刻だけの話で、画面の見た目には関係しないため",
+      },
+    })) as { asked: boolean; id: string };
+    assert.equal(fresh.asked, true);
+    assert.notEqual(fresh.id, sibling.id);
+  } finally {
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("what would call the owner is sorted first: the rule keeps settled runs, the secretary passes, keeps or returns, and the kept list stays readable (ADR 0171)", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.events = [
+    { kind: "message_completed", text: "仕分けました。" },
+    { kind: "lifecycle", status: "completed" },
+  ];
+  bridge.final = { status: "completed", text: "仕分けました。" };
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const folder = await mkdtemp(join(tmpdir(), "openceo-project-"));
+  const store = new CompanyStore(dir);
+  let at = new Date("2026-12-16T01:00:00.000Z");
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    now: () => at,
+    timeZone: "Asia/Tokyo",
+    colleagueServer: {
+      command: "node",
+      args: ["colleague-mcp.js"],
+      origin: "http://127.0.0.1:3000",
+    },
+  });
+  try {
+    const koharu = await service.hire({ ...hireSora, name: "コハル" });
+    const worker = await service.hire({ ...hireSora, name: "ワーカー" });
+    await service.saveTeams({
+      basedOn: "",
+      teams: [
+        { name: "秘書チーム", members: [koharu.id], leaders: [koharu.id] },
+      ],
+    });
+    await store.addProject({
+      name: "例のプロジェクト",
+      folder,
+      atlasCard: "例",
+    });
+    // Sorting begins when the record is first read.
+    await service.view();
+    at = new Date(at.getTime() + 60_000);
+    const workerToken = await store.toolToken(worker.id);
+    const koharuToken = await store.toolToken(koharu.id);
+    const result = (ownerAction: boolean) => ({
+      reason: "none",
+      state: "ok",
+      ownerAction,
+      outcome: "none",
+      current: { posts: 0 },
+      daily: { posts: 2 },
+      date: "2026-12-16",
+      timeZone: "Asia/Tokyo",
+      observedAt: at.toISOString(),
+      evidence: "the record",
+    });
+    await store.saveTurn({
+      id: "t-sked",
+      employeeId: worker.id,
+      status: "completed",
+      said: "（予約していたこと）朝の確認",
+      reply: "変化はありませんでした。",
+      error: "",
+      startedAt: at.toISOString(),
+      finishedAt: at.toISOString(),
+      runId: "r-sked",
+      source: {
+        origin: "schedule",
+        scheduleId: "s1",
+        occurrenceId: "o1",
+        scheduledAt: at.toISOString(),
+      },
+      scheduleResult: result(false),
+    });
+    await store.saveTurn({
+      id: "t-acknow",
+      employeeId: worker.id,
+      status: "completed",
+      said: "社長の答え（あなたの質問「…」に）: 進める",
+      reply: "受け取りました。進めます。",
+      error: "",
+      startedAt: at.toISOString(),
+      finishedAt: at.toISOString(),
+      runId: "r-ack",
+      source: { origin: "owner", answerTo: "decision:d0" },
+    });
+    await store.saveTurn({
+      id: "t-needed",
+      employeeId: worker.id,
+      status: "completed",
+      said: "（予約していたこと）夜の確認",
+      reply: "確認が止まりました。対応をお願いします。",
+      error: "",
+      startedAt: at.toISOString(),
+      finishedAt: at.toISOString(),
+      runId: "r-needed",
+      source: {
+        origin: "schedule",
+        scheduleId: "s2",
+        occurrenceId: "o2",
+        scheduledAt: at.toISOString(),
+      },
+      scheduleResult: result(true),
+    });
+    await service.runRoutines();
+    const opened = await service.view();
+    const heldOf = (turnId: string): string | undefined => {
+      const employee = opened.employees.find((one) => one.id === worker.id);
+      return [
+        ...(employee?.questions ?? []).flatMap((q) => q.answers),
+        ...(employee?.scheduleDigests ?? []).flatMap((d) => d.entries),
+      ].find((a) => a.turn.id === turnId)?.held;
+    };
+    assert.equal(heldOf("t-sked"), "hold");
+    assert.equal(heldOf("t-acknow"), "hold");
+    assert.equal(heldOf("t-needed"), "pending");
+    assert.equal(bridge.started.length, 0, "the rule used no secretary turn");
+    const calls = attentionCalls(opened);
+    assert.ok(
+      !calls.some(
+        (one) =>
+          one.turnId === "t-sked" ||
+          one.turnId === "t-acknow" ||
+          one.turnId === "t-needed",
+      ),
+    );
+    const keptIds = (opened.kept ?? []).map((one) => one.id);
+    assert.ok(keptIds.includes("reply:t-sked"));
+    assert.ok(keptIds.includes("reply:t-acknow"));
+    assert.ok(!keptIds.includes("reply:t-needed"));
+    assert.equal(
+      opened.kept?.find((one) => one.id === "reply:t-sked")?.verdict,
+      "hold",
+    );
+
+    // What leads outside goes straight to the owner, not to the secretary.
+    const askBase = {
+      project: "例のプロジェクト",
+      background:
+        "記事の公開を進めるかどうかで、読者に見える内容が変わります。今日中に決めたいです。",
+      recommend_reason: "確認が取れたため",
+      effects: ["公開します", "公開しません"],
+      recommend: "はい",
+      no_image_reason: "進め方だけの判断で、画面の見た目には関係しないため",
+    };
+    const outward = (await service.useTool(workerToken, {
+      tool: "ask_owner",
+      args: {
+        ...askBase,
+        question: "記事を公開してよいですか？",
+        options: ["はい", "いいえ"],
+        default: "いいえ",
+        needs_owner_approval: true,
+      },
+    })) as { asked: boolean; id: string; reply: string };
+    assert.equal(outward.asked, true);
+    assert.match(outward.reply, /文脈つきの判断ページとして出しました/u);
+    // A question that only chooses how to go on waits for the secretary.
+    const hiddenAnswer = {
+      ...askBase,
+      question: "題は案Aと案Bのどちらにしますか？",
+      options: ["案A", "案B"],
+      default: "案A",
+      effects: ["案Aの題で進めます", "案Bの題で進めます"],
+      recommend: "案A",
+      needs_owner_approval: false,
+    };
+    const hidden = (await service.useTool(workerToken, {
+      tool: "ask_owner",
+      args: hiddenAnswer,
+    })) as { asked: boolean; id: string; reply: string };
+    assert.equal(hidden.asked, true);
+    assert.match(hidden.reply, /先に秘書が見て/u);
+    const hiddenAgain = (await service.useTool(workerToken, {
+      tool: "ask_owner",
+      args: hiddenAnswer,
+    })) as { asked: boolean; id: string; reply: string };
+    assert.equal(hiddenAgain.asked, false);
+    assert.equal(hiddenAgain.id, hidden.id);
+    assert.match(hiddenAgain.reply, /もう出しています/u);
+    const beforeBatch = await service.view();
+    assert.deepEqual(
+      beforeBatch.decisions?.map((one) => one.id),
+      [outward.id],
+    );
+    assert.equal(
+      beforeBatch.sorting,
+      2,
+      "the scheduled run and the decision wait",
+    );
+
+    // After the gathering time the secretary is given one batch.
+    at = new Date(at.getTime() + 3 * 60_000);
+    await service.runRoutines();
+    await service.idle();
+    assert.equal(bridge.started.length, 1, "one batch, one secretary turn");
+    const prompt = bridge.started[0]?.prompt ?? "";
+    assert.match(prompt, /社長あての報告・判断・待ちが 2 件あります/u);
+    assert.match(prompt, /id: reply:t-needed/u);
+    assert.match(prompt, new RegExp(`id: decision:${hidden.id}`, "u"));
+    assert.match(prompt, /sort_for_owner/u);
+    assert.ok(!prompt.includes(outward.id), "outward is not the secretary's");
+    assert.equal((await store.latestTurn(koharu.id))?.sorting, true);
+    const duringBatch = await service.view();
+    const koharuEntries = (
+      duringBatch.employees.find((one) => one.id === koharu.id)?.questions ?? []
+    ).flatMap((q) => q.answers);
+    assert.ok(koharuEntries.every((a) => a.turn.sorting !== true));
+
+    // The secretary answers all at once: pass with a reason, a decision is
+    // never kept, and unknown ids are refused.
+    const sorted = (await service.useTool(koharuToken, {
+      tool: "sort_for_owner",
+      args: {
+        verdicts: [
+          {
+            id: "reply:t-needed",
+            verdict: "pass",
+            reason: "確認が止まっていて社長の操作が要ります",
+          },
+          { id: `decision:${hidden.id}`, verdict: "hold" },
+          {
+            id: `decision:${hidden.id}`,
+            verdict: "pass",
+            reason: "題を決めるのは社長だけです",
+          },
+          { id: "reply:nope", verdict: "pass", reason: "x" },
+        ],
+      },
+    })) as { sorted: number; refused: string[]; left: number };
+    assert.equal(sorted.sorted, 2);
+    assert.equal(sorted.refused.length, 2);
+    assert.match(sorted.refused.join("\n"), /判断は預かれません/u);
+    assert.match(sorted.refused.join("\n"), /待っているものの中にありません/u);
+    const afterSort = await service.view();
+    const passedDecision = afterSort.decisions?.find(
+      (one) => one.id === hidden.id,
+    );
+    assert.ok(passedDecision);
+    assert.equal(passedDecision?.passedWhy, "題を決めるのは社長だけです");
+    assert.equal(
+      attentionCalls(afterSort).filter((one) => one.kind === "decision").length,
+      2,
+    );
+    const replyCalls = attentionCalls(afterSort).filter(
+      (one) => one.kind === "reply",
+    );
+    assert.ok(replyCalls.some((one) => one.turnId === "t-needed"));
+    assert.ok(
+      !replyCalls.some(
+        (one) => one.turnId === "t-sked" || one.turnId === "t-acknow",
+      ),
+    );
+    const workerNow = afterSort.employees.find((one) => one.id === worker.id);
+    assert.equal(
+      [
+        ...(workerNow?.questions ?? []).flatMap((q) => q.answers),
+        ...(workerNow?.scheduleDigests ?? []).flatMap((d) => d.entries),
+      ].find((a) => a.turn.id === "t-needed")?.held,
+      undefined,
+    );
+
+    // Given back: withdrawn, and the employee is told the secretary's words
+    // as OpenCEO's, never as the owner's approval.
+    const returnAsk = (await service.useTool(workerToken, {
+      tool: "ask_owner",
+      args: {
+        ...askBase,
+        question: "記事の題を赤にしますか？",
+        options: ["赤", "青"],
+        default: "青",
+        effects: ["赤にします", "青にします"],
+        recommend: "赤",
+        needs_owner_approval: false,
+      },
+    })) as { asked: boolean; id: string };
+    assert.equal(returnAsk.asked, true);
+    at = new Date(at.getTime() + 9 * 60_000);
+    await service.runRoutines();
+    await service.idle();
+    assert.equal(bridge.started.length, 2);
+    assert.match(
+      bridge.started[1]?.prompt ?? "",
+      new RegExp(`id: decision:${returnAsk.id}`, "u"),
+    );
+    const returned = (await service.useTool(koharuToken, {
+      tool: "sort_for_owner",
+      args: {
+        verdicts: [
+          {
+            id: `decision:${returnAsk.id}`,
+            verdict: "return",
+            message: "社長はもう青と決めています。青で進めてください。",
+          },
+        ],
+      },
+    })) as { sorted: number };
+    assert.equal(returned.sorted, 1);
+    const record = (await store.companyRecord("decisions")) as {
+      decisions: {
+        id: string;
+        status: string;
+        withdrawnBy?: string;
+        withdrawnWhy?: string;
+      }[];
+    };
+    const given = record.decisions.find((one) => one.id === returnAsk.id);
+    assert.equal(given?.status, "withdrawn");
+    assert.equal(given?.withdrawnBy, koharu.id);
+    assert.equal(
+      given?.withdrawnWhy,
+      "社長はもう青と決めています。青で進めてください。",
+    );
+    const queued = (await store.queue()).find((one) => one.to === worker.id);
+    assert.ok(queued);
+    assert.match(queued?.text ?? "", /秘書のコハルから/u);
+    assert.match(queued?.text ?? "", /社長の答えでも承認でもありません/u);
+    await service.deliverWaiting();
+    await service.idle();
+    const told = (await store.turnsOf(worker.id)).find((one) =>
+      one.said.includes("秘書のコハルから"),
+    );
+    assert.ok(told);
+    assert.equal(told?.system, true, "never the owner's words");
+  } finally {
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("when nobody can sort, nothing waits: a plain report is kept and one that asks reaches the owner (ADR 0171)", async () => {
+  const bridge = new ScriptedBridge();
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const store = new CompanyStore(dir);
+  let at = new Date("2026-12-16T03:00:00.000Z");
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    now: () => at,
+    timeZone: "Asia/Tokyo",
+  });
+  try {
+    const worker = await service.hire({ ...hireSora, name: "ワーカー" });
+    await service.view();
+    at = new Date(at.getTime() + 60_000);
+    const base = {
+      employeeId: worker.id,
+      status: "completed" as const,
+      error: "",
+      startedAt: at.toISOString(),
+      finishedAt: at.toISOString(),
+      runId: null,
+      source: { origin: "colleague" as const },
+    };
+    await store.saveTurn({
+      ...base,
+      id: "t-plain",
+      said: "記事を直して",
+      reply: "終わりました。テストは通っています。",
+    });
+    await store.saveTurn({
+      ...base,
+      id: "t-asks",
+      said: "記事を直して",
+      reply: "どちらにしますか？",
+    });
+    await service.runRoutines();
+    const view = await service.view();
+    const answers = (
+      view.employees.find((one) => one.id === worker.id)?.questions ?? []
+    ).flatMap((q) => q.answers);
+    assert.equal(
+      answers.find((a) => a.turn.id === "t-plain")?.held,
+      "hold",
+      "a plain report is kept, not lost",
+    );
+    assert.equal(
+      answers.find((a) => a.turn.id === "t-asks")?.held,
+      undefined,
+      "one that asks reaches the owner",
+    );
+    assert.deepEqual(
+      (view.kept ?? []).map((one) => one.id),
+      ["reply:t-plain"],
+    );
+    assert.ok(
+      attentionCalls(view).some(
+        (one) => one.kind === "reply" && one.turnId === "t-asks",
+      ),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an answer pressed on a report page reaches the employee once (ADR 0171)", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.events = [
+    { kind: "message_completed", text: "受け取りました。" },
+    { kind: "lifecycle", status: "completed" },
+  ];
+  bridge.final = { status: "completed", text: "受け取りました。" };
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const store = new CompanyStore(dir);
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+  });
+  try {
+    const worker = await service.hire({ ...hireSora, name: "ワーカー" });
+    const room = store.roomOf(worker.id);
+    await mkdir(room, { recursive: true });
+    const file = join(room, "report.html");
+    await writeFile(
+      file,
+      '<!doctype html><body><button data-openceo-answer="はい">はい</button></body>',
+    );
+    await store.savePages([
+      {
+        id: "p-answer",
+        kind: "report",
+        employeeId: worker.id,
+        turnId: "t-page-turn",
+        title: "報告",
+        createdAt: new Date("2026-12-16T04:00:00.000Z").toISOString(),
+        file,
+      },
+    ]);
+    assert.deepEqual(await service.answerPage("p-answer", { text: "はい" }), {
+      sent: true,
+    });
+    await service.idle();
+    assert.deepEqual(await service.answerPage("p-answer", { text: "はい" }), {
+      sent: true,
+    });
+    await service.idle();
+    const turns = (await store.turnsOf(worker.id)).filter(
+      (one) => one.said === "はい",
+    );
+    assert.equal(turns.length, 1, "the same answer is sent once");
+    assert.equal(turns[0]?.source?.answerTo, "page:p-answer");
+    const pages = await store.pages();
+    assert.deepEqual(
+      pages
+        .find((one) => one.id === "p-answer")
+        ?.answers?.map((one) => one.text),
+      ["はい"],
+    );
+    const served = await service.reportPage("p-answer", "");
+    assert.equal(served.status, 200);
+    assert.match(
+      String(served.body),
+      /\/api\/company\/pages\/p-answer\/answer/u,
+    );
+    assert.match(String(served.body), /"はい"/u);
+    await assert.rejects(
+      service.answerPage("nope", { text: "はい" }),
+      /見つかりません/u,
+    );
+  } finally {
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
   }
 });

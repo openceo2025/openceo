@@ -1680,7 +1680,18 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    * hired arrives at the next free spot. A conversation open with somebody is
    * refreshed in place, so a reply appears while the owner is still there.
    */
-  function applyView(view: CompanyView): void {
+  function applyView(given: CompanyView): void {
+    // A decision the owner pressed here stays answered, whatever a view
+    // read before the press says (ADR 0171).
+    const view: CompanyView =
+      answeredDecisions.size > 0 && given.decisions
+        ? {
+            ...given,
+            decisions: given.decisions.filter(
+              (one) => !answeredDecisions.has(one.id),
+            ),
+          }
+        : given;
     notifyCalls(view);
     companyView = view;
     companyLink = "ok";
@@ -1804,6 +1815,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     hint.textContent = "兼務は机に複数の色とチーム名。チームなしは木の色。";
     teamKey.replaceChildren(title, list, hint);
   }
+  /** Decisions answered on this screen: never shown or pressed again. */
+  const answeredDecisions = new Set<string>();
+
   /** The call the talk on screen was opened from, for its heading. */
   let openedCall: AttentionCall | null = null;
 
@@ -1928,6 +1942,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         entries.find(
           (a) =>
             !a.seen &&
+            // Only what reached the owner's desk is news (ADR 0171).
+            !a.held &&
             !company?.seen?.has(a.turn.id) &&
             !(employee.resting && a.turn.status === "failed"),
         )?.turn ?? null
@@ -4814,44 +4830,131 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const person = roster.find((one) => one.id === decision.employeeId);
     const answer = company?.answerDecision;
     if (!person || !answer) return;
-    say(
-      person,
-      fill(LINES.decision.ask, {
-        name: decision.name,
-        question: decision.question,
-        deadline: localTime(decision.deadline),
-        fallback: decision.options[decision.defaultOption] ?? "",
-      }),
-      [
-        ...decision.options.map((label, option) => ({
-          label,
-          action: () => {
-            answer
-              .call(company, decision.id, option)
-              .then(() => {
-                if (companyView) {
-                  applyView({
-                    ...companyView,
-                    decisions: (companyView.decisions ?? []).filter(
-                      (one) => one.id !== decision.id,
-                    ),
-                  });
-                }
-                say(person, fill(LINES.decision.answered, { option: label }), [
-                  CLOSE(),
-                ]);
-              })
-              .catch((error: unknown) =>
-                say(
-                  person,
-                  fill(LINES.decision.failed, { error: messageOf(error) }),
-                  [CLOSE()],
+    const fallback = decision.options[decision.defaultOption] ?? "";
+    // With which project and what it is about, where it says (ADR 0171).
+    const text = decision.project
+      ? fill(LINES.decision.askWith, {
+          project: decision.project,
+          name: decision.name,
+          question: decision.question,
+          background: decision.background ?? "",
+          recommend:
+            decision.recommend === undefined
+              ? ""
+              : fill(LINES.decision.recommend, {
+                  option: decision.options[decision.recommend] ?? "",
+                }),
+          passed: decision.passedWhy
+            ? fill(LINES.decision.passed, { why: decision.passedWhy })
+            : "",
+          deadline: localTime(decision.deadline),
+          fallback,
+        })
+      : fill(LINES.decision.ask, {
+          name: decision.name,
+          question: decision.question,
+          deadline: localTime(decision.deadline),
+          fallback,
+        });
+    say(person, text, [
+      // Its page: the pictures, and what each answer sets off.
+      ...(decision.project && company?.openPage
+        ? [
+            {
+              label: decision.images
+                ? fill(LINES.decision.pageWithImages, { n: decision.images })
+                : LINES.decision.page,
+              action: () =>
+                company.openPage?.(
+                  `/report/${encodeURIComponent(decision.id)}/`,
                 ),
-              );
-          },
-        })),
+            },
+          ]
+        : []),
+      ...decision.options.map((label, option) => ({
+        label,
+        action: () => {
+          // One press is the answer (ADR 0171): it leaves the screen now,
+          // and a second press finds nothing to press.
+          if (answeredDecisions.has(decision.id)) return;
+          answeredDecisions.add(decision.id);
+          if (companyView) applyView(companyView);
+          alertsKey = "";
+          renderAlerts();
+          // The next one, if there is one, without another tap.
+          const next = (companyView?.decisions ?? [])[0];
+          if (next) showDecision(next);
+          else
+            say(person, fill(LINES.decision.answered, { option: label }), [
+              CLOSE(),
+            ]);
+          answer.call(company, decision.id, option).catch((error: unknown) => {
+            // Not sent: it comes back, to be pressed again.
+            answeredDecisions.delete(decision.id);
+            alertsKey = "";
+            renderAlerts();
+            say(
+              person,
+              fill(LINES.decision.failed, { error: messageOf(error) }),
+              [CLOSE()],
+            );
+          });
+        },
+      })),
+      CLOSE(),
+    ]);
+  }
+
+  /**
+   * What the secretary or a rule kept from the owner's desk (ADR 0171): the
+   * newest, each opening the talk it came from.
+   */
+  function showKept(): void {
+    const kept = companyView?.kept ?? [];
+    const rows = kept.slice(0, 12).map((one) =>
+      fill(one.verdict === "return" ? LINES.kept.returned : LINES.kept.row, {
+        at: localTime(one.at),
+        name: one.name,
+        title: one.title,
+        why: one.by ? `${one.by}：${one.why}` : one.why,
+      }),
+    );
+    say(
+      null,
+      kept.length === 0
+        ? LINES.kept.empty
+        : [
+            fill(LINES.kept.head, { n: companyView?.sorting ?? 0 }),
+            "",
+            ...rows,
+          ].join("\n"),
+      [
+        ...kept
+          .filter((one) => one.turnId)
+          .slice(0, 6)
+          .flatMap((one) => {
+            const person = roster.find((who) => who.id === one.employeeId);
+            const employee = employeeOf(one.employeeId);
+            return person && employee
+              ? [
+                  {
+                    label: fill(LINES.kept.open, {
+                      name: one.name,
+                      at: localTime(one.at),
+                    }),
+                    action: () =>
+                      talkToEmployee(
+                        person,
+                        visibleEmployee(employee),
+                        one.turnId,
+                      ),
+                  },
+                ]
+              : [];
+          }),
         CLOSE(),
       ],
+      LINES.kept.title,
     );
   }
 
@@ -6688,6 +6791,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       showImprovements();
       return;
     }
+    if (company && at.id === "kept") {
+      closeMenu();
+      showKept();
+      return;
+    }
     if (company && at.id === "projectsRoot") {
       closeMenu();
       openProjectsRoot();
@@ -7700,7 +7808,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
                         (one) =>
                           one.kind === "waiting" &&
                           one.ownerAction &&
-                          !one.stale,
+                          !one.stale &&
+                          // Passed by the secretary (ADR 0171).
+                          !one.held,
                       )
                     ? words.needsOwner
                     : // A wait out of date is shown in the talk, not over

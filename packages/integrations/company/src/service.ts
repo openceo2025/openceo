@@ -37,7 +37,7 @@ import {
 } from "./publisher.ts";
 import { dirname, isAbsolute, join } from "node:path";
 import { kindOf } from "./reading.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   linkExisting,
   selectedRows,
@@ -162,10 +162,13 @@ import {
   type Foundations,
 } from "./foundations.ts";
 import {
+  ownPageHeaders,
   pageView,
+  pictureFile,
   previewPath,
   previewPort,
   reportFile,
+  servePicture,
   serveReport,
   titleOf,
   type Page,
@@ -264,13 +267,38 @@ import {
 } from "./records.ts";
 import {
   OPEN_LIMIT,
+  askedBefore,
   decisionFrom,
   defaultWords,
   dueDecisions,
   isOwnerDecision,
   ownerAnswerWords,
+  returnedWords,
+  withOwner,
   type OwnerDecision,
 } from "./decisions.ts";
+import { decisionPageHtml, type PageDecision } from "./decision-page.ts";
+import {
+  BATCH_MOST,
+  BETWEEN_MS,
+  GATHER_MS,
+  LATE_MS,
+  MANY,
+  direct,
+  fallbackFor,
+  originOf,
+  replyBody,
+  ruleFor,
+  shown,
+  sortingFrom,
+  sortingPrompt,
+  trimmed,
+  verdictFrom,
+  type SortedItem,
+  type Sorting,
+  type SortingEntry,
+  type Verdict,
+} from "./sorting.ts";
 import {
   holdFromTool,
   heldIn,
@@ -368,6 +396,7 @@ import type {
   DecisionView,
   AccountHoldView,
   DigestView,
+  KeptView,
 } from "./types.ts";
 
 /**
@@ -1014,9 +1043,16 @@ export class CompanyService {
     for (const profile of profiles) {
       turns.set(profile.id, newestOf(all.get(profile.id) ?? []));
     }
+    // What the secretary or a rule keeps from the owner's desk (ADR 0171).
+    const sorting = this.child ? null : await this.sortingRecord();
     for (const profile of profiles) {
       employees.push(
-        await this.employeeView(profile, { profiles, turns, all }),
+        await this.employeeView(profile, {
+          profiles,
+          turns,
+          all,
+          ...(sorting ? { sorting } : {}),
+        }),
       );
     }
     const teams = this.child ? [] : (await this.store.teams()).teams;
@@ -1074,6 +1110,15 @@ export class CompanyService {
       ...(!this.child ? { accountHolds: await this.accountHoldViews() } : {}),
       // The morning or evening report the owner has not read (ADR 0153).
       ...(!this.child ? await this.unreadDigest() : {}),
+      // What was kept from the owner's desk, to read when they want, and
+      // how much waits for the secretary (ADR 0171).
+      ...(sorting
+        ? {
+            kept: await this.keptViews(sorting, profiles),
+            sorting: sorting.items.filter((one) => one.verdict === "pending")
+              .length,
+          }
+        : {}),
       // Which calls go out besides the browser's, so the office does not
       // show the same one twice (ADR 0102). Never the ntfy topic.
       ...(!this.child
@@ -1282,6 +1327,7 @@ export class CompanyService {
         { latest: TurnView | null; owner: TurnView | null }
       >;
       readonly all?: ReadonlyMap<string, readonly TurnView[]>;
+      readonly sorting?: Sorting;
     },
   ): Promise<EmployeeView> {
     const [reach, tokens, memory, newest, organization] = await Promise.all([
@@ -1303,6 +1349,7 @@ export class CompanyService {
         : await this.store.turnsOf(profile.id),
       seen,
       (await this.store.pages()).map(pageView),
+      heldBy(company?.sorting),
     );
     const state = stateOf(lastTurn, reach);
     const fallen = await this.fallen(profile, lastTurn);
@@ -1368,7 +1415,18 @@ export class CompanyService {
             ...(seen.includes(ownerTurn.id) ? { ownerTurnSeen: true } : {}),
           }
         : {}),
-      pending: await this.pendingOf(profile, company),
+      pending: (await this.pendingOf(profile, company)).map((one) => {
+        // A wait for the owner calls them once it is passed (ADR 0171).
+        if (one.kind !== "waiting" || !one.ownerAction || !company?.sorting)
+          return one;
+        if (one.at <= company.sorting.since) return one;
+        const verdict = company.sorting.items.find(
+          (item) => item.id === `wait:${profile.id}:${one.at}`,
+        )?.verdict;
+        return verdict === "pass"
+          ? one
+          : { ...one, held: verdict ?? ("pending" as const) };
+      }),
       ...((await this.store.onLeave()).includes(profile.id)
         ? { onLeave: true }
         : {}),
@@ -1676,6 +1734,15 @@ export class CompanyService {
       : [];
   }
 
+  /** Changes decisions.json one at a time (ADR 0171). */
+  private decisionWrites: Promise<unknown> = Promise.resolve();
+
+  private inDecisions<T>(change: () => Promise<T>): Promise<T> {
+    const next = this.decisionWrites.then(change, change);
+    this.decisionWrites = next.catch(() => undefined);
+    return next;
+  }
+
   /** Every open decision, and the newest two hundred settled ones. */
   private async saveDecisions(list: readonly OwnerDecision[]): Promise<void> {
     const open = list.filter((one) => one.status === "open");
@@ -1695,95 +1762,838 @@ export class CompanyService {
     args: Record<string, unknown>,
   ): Promise<{ asked: boolean; id?: string; reply: string }> {
     const caller = await this.requireEmployee(await this.requireCaller(token));
-    const made = decisionFrom(args, this.now());
-    if (typeof made === "string") return { asked: false, reply: made };
-    // A held account is asked of the owner once already (ADR 0166).
-    const held = heldIn(made.question, await this.accountHolds());
+    // A held account is asked of the owner once already (ADR 0166): told
+    // before anything else, so no wording of the question asks again.
+    const asking =
+      typeof args["question"] === "string"
+        ? args["question"].replace(/\s+/gu, " ").trim()
+        : "";
+    const held = asking ? heldIn(asking, await this.accountHolds()) : null;
     if (held)
       return {
         asked: false,
         reply: `${held.account} は止めてあり、確認のお願いは OpenCEO がオフィスの「止めてあるアカウント」で社長に1回出しています。聞き直さず、このアカウントに触らない仕事だけを進めてください。止めが外れたら OpenCEO が知らせます。`,
       };
-    const all = await this.decisions();
-    if (
-      all.filter((one) => one.employeeId === caller.id && one.status === "open")
-        .length >= OPEN_LIMIT
-    )
+    const made = decisionFrom(args, this.now());
+    if (typeof made === "string") return { asked: false, reply: made };
+    // The pictures are files on this PC the owner may be shown (ADR 0171).
+    const folders = [
+      this.store.roomOf(caller.id),
+      ...(await this.store.projects()).map((one) => one.folder),
+    ];
+    const images: string[] = [];
+    for (const given of made.images ?? []) {
+      const file = await pictureFile(given, folders);
+      if (file === null)
+        return {
+          asked: false,
+          reply: `images の「${given}」は使えません。あなたの控え室か社長のプロジェクトの中にある画像（png・jpg・gif・webp・avif）の絶対パスにしてください。隠しフォルダ（. で始まる）の中は使えません。ほかの場所の絵は、控え室に写してから付けてください。`,
+        };
+      images.push(file);
+    }
+    const asked = await this.inDecisions(async () => {
+      const all = await this.decisions();
+      // The same question is asked once (ADR 0171).
+      const before = askedBefore(all, caller.id, made.question, this.now());
+      if (before) return { before };
+      if (
+        all.filter(
+          (one) => one.employeeId === caller.id && one.status === "open",
+        ).length >= OPEN_LIMIT
+      )
+        return { full: true as const };
+      const turn = await this.store.latestTurn(caller.id);
+      const decision: OwnerDecision = {
+        id: globalThis.crypto.randomUUID(),
+        employeeId: caller.id,
+        turnId: turn?.id ?? "",
+        ...made,
+        ...(images.length > 0 ? { images } : {}),
+        at: this.now().toISOString(),
+        status: "open",
+        // What leads outside is the owner's alone; the rest the secretary
+        // looks at first (ADR 0171).
+        triage: made.outward ? "passed" : "pending",
+      };
+      await this.saveDecisions([...all, decision]);
+      return { decision };
+    });
+    if ("full" in asked)
       return {
         asked: false,
-        reply: `社長が答えていない判断が、もう${String(OPEN_LIMIT)}つあります。答えを待つか、急ぐことだけに絞ってください。`,
+        reply: `社長が答えていない判断が、もう${String(OPEN_LIMIT)}つあります。答えを待つか、急ぐことだけに絞ってください。社長が会話でもう決めたもの・要らなくなったものは、withdraw_decision で取り下げてください。`,
       };
-    const turn = await this.store.latestTurn(caller.id);
-    const decision: OwnerDecision = {
-      id: globalThis.crypto.randomUUID(),
-      employeeId: caller.id,
-      turnId: turn?.id ?? "",
-      ...made,
-      at: this.now().toISOString(),
-      status: "open",
-    };
-    await this.saveDecisions([...all, decision]);
+    if ("before" in asked) {
+      const before = asked.before;
+      if (before.status === "open")
+        return {
+          asked: false,
+          id: before.id,
+          reply: `同じ問いを、もう出しています（${clockIn(new Date(before.at), this.timeZone)}）。出し直さず、答えを待ってください。答えは社長の言葉として届きます。`,
+        };
+      const answer =
+        before.options[before.answer ?? before.defaultOption] ?? "";
+      return {
+        asked: false,
+        id: before.id,
+        reply:
+          before.status === "answered"
+            ? `社長はこの問いに、もう「${answer}」と答えています（${clockIn(new Date(before.answeredAt ?? before.at), this.timeZone)}）。その答えで進めてください。そのあと社長が会話で別のことを決めていれば、新しいほうの言葉に従います。同じことを聞き直さないでください。`
+            : `この問いは、期限までに答えがなく、既定の「${answer}」で進めることになっています。同じことを聞き直さないでください。事情が変わったなら、何が変わったかを background に書いて、問いを書き直してください。`,
+      };
+    }
+    const decision = asked.decision;
     const clock = clockIn(new Date(decision.deadline), this.timeZone);
     const fallback = decision.options[decision.defaultOption] ?? "";
     await this.store.appendLog({
       from: caller.id,
       to: OWNER_SPEAKER,
-      text: `（社長への判断: ${decision.question}／${decision.options.join("・")}／期限 ${clock}、答えがなければ「${fallback}」）`,
+      text: `（社長への判断［${decision.project ?? ""}］: ${decision.question}／${decision.options.join("・")}／期限 ${clock}、答えがなければ「${fallback}」）`,
     });
+    // Where nobody can sort, it reaches the owner at once.
+    await this.sortWaiting().catch(async (error: unknown) => {
+      await this.store.diagnose(error).catch(() => undefined);
+    });
+    const passed = (await this.decisions()).find(
+      (one) => one.id === decision.id,
+    );
     return {
       asked: true,
       id: decision.id,
-      reply: `社長の机に出しました（期限 ${clock}、答えがなければ既定の「${fallback}」）。社長の答えは社長の言葉として届きます。返事の文章で同じことを聞き直さないでください。`,
+      reply:
+        passed?.triage === "pending"
+          ? `受け付けました。先に秘書が見て、社長に通すか、あなたに返します（社長がもう決めていること・任された範囲のこと・文脈が足りないものは返ります）。社長に通ると、文脈つきの判断ページとして出ます（答えがなければ既定の「${fallback}」）。返事の文章で同じことを聞き直さず、返事には「判断を出しました」とだけ書いてください。`
+          : `社長の机に、文脈つきの判断ページとして出しました（期限 ${clock}、答えがなければ既定の「${fallback}」）。社長の答えは社長の言葉として届きます。返事の文章で同じことを聞き直さないでください。`,
     };
   }
 
-  /** The owner answers a decision with one press (ADR 0153). */
+  /**
+   * An employee takes back a decision of theirs the owner need not answer
+   * any more (ADR 0171): settled in a conversation, or no longer needed.
+   */
+  async withdrawDecisionFor(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<{ withdrawn: boolean; reply: string; open: string[] }> {
+    const caller = await this.requireEmployee(await this.requireCaller(token));
+    const why =
+      typeof args["reason"] === "string"
+        ? args["reason"].replace(/\s+/gu, " ").trim().slice(0, 200)
+        : "";
+    const wanted = typeof args["id"] === "string" ? args["id"].trim() : "";
+    const done = await this.inDecisions(async () => {
+      const all = await this.decisions();
+      const mine = all.filter(
+        (one) => one.employeeId === caller.id && one.status === "open",
+      );
+      const target = wanted
+        ? mine.find((one) => one.id === wanted)
+        : mine.length === 1
+          ? mine[0]
+          : undefined;
+      if (!target || !why) return { target: null, mine };
+      await this.saveDecisions(
+        all.map((one) =>
+          one.id === target.id
+            ? {
+                ...one,
+                status: "withdrawn" as const,
+                withdrawnAt: this.now().toISOString(),
+                withdrawnBy: caller.id,
+                withdrawnWhy: why,
+              }
+            : one,
+        ),
+      );
+      return { target, mine: mine.filter((one) => one.id !== target.id) };
+    });
+    const open = done.mine.map((one) => `${one.id}: ${one.question}`);
+    if (!done.target)
+      return {
+        withdrawn: false,
+        reply: !why
+          ? "reason に、取り下げる理由（社長がいつ・どの言葉で決めたか、なぜ要らなくなったか）を一言で書いてください。"
+          : open.length === 0
+            ? "あなたが出したままの判断はありません。"
+            : "id に、取り下げる判断の id を書いてください（open に並べています）。",
+        open,
+      };
+    await this.store.appendLog({
+      from: caller.id,
+      to: OWNER_SPEAKER,
+      text: `（判断「${done.target.question}」を取り下げました: ${why}）`,
+    });
+    return {
+      withdrawn: true,
+      reply:
+        "取り下げました。社長の画面から消え、あとから押されることもありません。",
+      open,
+    };
+  }
+
+  /**
+   * The owner answers a decision with one press (ADR 0153). One press is
+   * enough and no press is an error (ADR 0171): a decision already settled
+   * answers quietly with what is open now, and an answer that cannot be said
+   * to the employee this moment is kept for when they can hear it.
+   */
   async answerDecision(id: string, body: unknown): Promise<DecisionView[]> {
     this.refuseInChildRoom();
     const option = Number(((body ?? {}) as Record<string, unknown>)["option"]);
-    const all = await this.decisions();
-    const decision = all.find((one) => one.id === id);
-    if (!decision) throw new ServiceRefusal("その判断は見つかりません。", 404);
-    if (decision.status !== "open")
-      throw new ServiceRefusal("その判断は、もう決まっています。", 409);
-    if (
-      !Number.isInteger(option) ||
-      option < 0 ||
-      option >= decision.options.length
-    )
-      throw new ServiceRefusal("選んだ答えが見つかりません。");
-    await this.saveDecisions(
-      all.map((one) =>
+    const answered = await this.inDecisions(async () => {
+      const all = await this.decisions();
+      const decision = all.find((one) => one.id === id);
+      if (!decision)
+        throw new ServiceRefusal("その判断は見つかりません。", 404);
+      // Pressed twice, or on another screen first: already done.
+      if (decision.status !== "open") return null;
+      if (
+        !Number.isInteger(option) ||
+        option < 0 ||
+        option >= decision.options.length
+      )
+        throw new ServiceRefusal("選んだ答えが見つかりません。");
+      await this.saveDecisions(
+        all.map((one) =>
+          one.id === id
+            ? {
+                ...one,
+                status: "answered" as const,
+                answer: option,
+                answeredAt: this.now().toISOString(),
+              }
+            : one,
+        ),
+      );
+      return decision;
+    });
+    if (answered) {
+      const words = ownerAnswerWords(
+        answered,
+        option,
+        clockIn(new Date(answered.at), this.timeZone),
+      );
+      await this.sayAnswer(answered.employeeId, words, `decision:${id}`);
+    }
+    return await this.decisionViews();
+  }
+
+  /**
+   * The owner's pressed answer, to the employee (ADR 0171): now when they
+   * can hear it, kept when they cannot (busy, asleep, fallen, a restart
+   * under way). A press is never lost, and never fails for the owner.
+   */
+  private async sayAnswer(
+    employeeId: string,
+    words: string,
+    answerTo: string,
+  ): Promise<void> {
+    const source: TurnSource = { origin: "owner", answerTo };
+    try {
+      await this.talk(employeeId, { text: words }, source);
+    } catch (error) {
+      if (!(await this.store.employee(employeeId))) return;
+      await this.enqueue(
+        employeeId,
+        OWNER_SPEAKER,
+        words,
+        undefined,
+        undefined,
+        undefined,
+        source,
+      );
+      if (!(error instanceof ServiceRefusal))
+        await this.store.diagnose(error).catch(() => undefined);
+    }
+  }
+
+  /**
+   * The owner presses an answer on a report page (ADR 0095). The same
+   * answer of the same page is sent once (ADR 0171).
+   */
+  async answerPage(id: string, body: unknown): Promise<{ sent: boolean }> {
+    this.refuseInChildRoom();
+    const text = parseTalk(body, MAX_EMPLOYEE_REQUEST).text;
+    const pages = await this.store.pages();
+    const page = pages.find((one) => one.id === id && one.kind === "report");
+    if (!page)
+      throw new ServiceRefusal("その報告ページは見つかりません。", 404);
+    if ((page.answers ?? []).some((one) => one.text === text))
+      return { sent: true };
+    await this.store.savePages(
+      pages.map((one) =>
         one.id === id
           ? {
               ...one,
-              status: "answered",
-              answer: option,
-              answeredAt: this.now().toISOString(),
+              answers: [
+                ...(one.answers ?? []),
+                { text, at: this.now().toISOString() },
+              ],
             }
           : one,
       ),
     );
-    // The owner's own words: said when they are free, kept if not (ADR 0078).
-    await this.talk(decision.employeeId, {
-      text: ownerAnswerWords(decision, option),
-    });
-    return await this.decisionViews();
+    await this.sayAnswer(page.employeeId, text, `page:${id}`);
+    return { sent: true };
   }
 
-  /** Open decisions, for the office, oldest first. */
+  /** The decisions the owner has, for the office, oldest first. */
   private async decisionViews(): Promise<DecisionView[]> {
     const everybody = await this.store.employees();
-    return (await this.decisions())
-      .filter((one) => one.status === "open")
+    return (await this.decisions()).filter(withOwner).map((one) => ({
+      id: one.id,
+      employeeId: one.employeeId,
+      name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
+      question: one.question,
+      options: one.options,
+      defaultOption: one.defaultOption,
+      deadline: one.deadline,
+      ...(one.project ? { project: one.project } : {}),
+      ...(one.background ? { background: one.background } : {}),
+      ...(one.recommend !== undefined ? { recommend: one.recommend } : {}),
+      ...(one.images?.length ? { images: one.images.length } : {}),
+      ...(one.passedWhy ? { passedWhy: one.passedWhy } : {}),
+    }));
+  }
+
+  /**
+   * The page a decision is answered on (ADR 0171): it, and the other open
+   * decisions of the same employee on the same project, or one of its
+   * pictures.
+   */
+  private async decisionPage(
+    decision: OwnerDecision,
+    rest: string,
+  ): Promise<Served> {
+    const all = await this.decisions();
+    const picture = /^image\/([^/]+)\/(\d+)$/u.exec(rest);
+    if (picture) {
+      const of = all.find(
+        (one) =>
+          one.id === picture[1] && one.employeeId === decision.employeeId,
+      );
+      const file = of?.images?.[Number(picture[2])];
+      if (file) return await servePicture(file);
+    }
+    if (rest !== "")
+      return {
+        status: 404,
+        type: "text/plain; charset=utf-8",
+        body: "そのファイルは、この判断ページにありません。",
+      };
+    const project = decision.project ?? "";
+    const shownOnes = [
+      decision,
+      ...all.filter(
+        (one) =>
+          one.id !== decision.id &&
+          one.employeeId === decision.employeeId &&
+          (one.project ?? "") === project &&
+          withOwner(one),
+      ),
+    ];
+    const nonce = randomBytes(16).toString("base64");
+    const clock = (at: string): string => clockIn(new Date(at), this.timeZone);
+    return {
+      status: 200,
+      type: "text/html; charset=utf-8",
+      body: decisionPageHtml({
+        name: (await this.store.employee(decision.employeeId))?.name ?? "",
+        project: project || "（プロジェクトの名前なし）",
+        nonce,
+        answerBase: "/api/company/decisions/",
+        base: `/report/${encodeURIComponent(decision.id)}/`,
+        decisions: shownOnes.map((one): PageDecision => ({
+          id: one.id,
+          question: one.question,
+          options: one.options,
+          defaultOption: one.defaultOption,
+          askedClock: clock(one.at),
+          deadlineClock: clock(one.deadline),
+          background: one.background ?? "",
+          effects: one.effects ?? [],
+          recommend: one.recommend ?? null,
+          recommendWhy: one.recommendWhy ?? "",
+          images: one.images?.length ?? 0,
+          noImage: one.noImage ?? "",
+          outward: one.outward === true,
+          // Not yet the owner's to answer: shown as it is, without buttons.
+          status:
+            one.status === "open" && !withOwner(one) ? "withdrawn" : one.status,
+          answer: one.answer ?? null,
+          passedWhy: one.passedWhy ?? "",
+        })),
+      }),
+      headers: ownPageHeaders(nonce),
+    };
+  }
+
+  // ------------------------------------------- sorting for the owner's desk
+
+  /** Changes sorting.json one at a time (ADR 0171). */
+  private sortWrites: Promise<unknown> = Promise.resolve();
+
+  private inSorting<T>(change: () => Promise<T>): Promise<T> {
+    const next = this.sortWrites.then(change, change);
+    this.sortWrites = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * What was sorted, and since when (ADR 0171). The first time it is read
+   * is when sorting begins: what came before reached the owner as it did.
+   */
+  private async sortingRecord(): Promise<Sorting> {
+    const kept = sortingFrom(await this.store.companyRecord("sorting"));
+    if (kept) return kept;
+    const made: Sorting = { since: this.now().toISOString(), items: [] };
+    await this.store.saveCompanyRecord("sorting", made);
+    return made;
+  }
+
+  /**
+   * Who may sort (ADR 0171): the secretary the owner named, then whoever is
+   * in a team with them or in a team named for secretaries. `able` can take
+   * a turn at all; `free` is the first of them with nothing in hand.
+   */
+  private async sorters(): Promise<{
+    all: string[];
+    able: HiredEmployee[];
+    free: HiredEmployee | null;
+  }> {
+    const organization = await this.store.organization();
+    const ids: string[] = organization.secretary
+      ? [organization.secretary]
+      : [];
+    for (const team of (await this.store.teams()).teams) {
+      if (
+        (organization.secretary &&
+          team.members.includes(organization.secretary)) ||
+        team.name.includes("秘書")
+      )
+        ids.push(...team.leaders, ...team.members);
+    }
+    const all = [...new Set(ids)];
+    const able: HiredEmployee[] = [];
+    let free: HiredEmployee | null = null;
+    const away = await this.store.onLeave();
+    const queue = await this.store.queue();
+    for (const id of all) {
+      const profile = await this.store.employee(id);
+      if (!profile || away.includes(id)) continue;
+      if (await this.fallen(profile, await this.store.latestTurn(id))) continue;
+      if ((await this.restingOf(profile)) !== null) continue;
+      if (!(await this.reach(profile)).ok) continue;
+      able.push(profile);
+      if (
+        free === null &&
+        !(await this.busy(id)) &&
+        !this.starting.has(id) &&
+        !this.selfWork.has(id) &&
+        !queue.some((one) => one.to === id)
+      )
+        free = profile;
+    }
+    return { all, able, free };
+  }
+
+  /**
+   * Sorts what would call the owner (ADR 0171), every minute: what the
+   * record alone settles is settled by rule, the rest is handed to the
+   * secretary several at a time, and what nobody sorted in time is settled
+   * on the side of telling the owner.
+   */
+  private async sortWaiting(): Promise<void> {
+    if (this.child) return;
+    await this.inSorting(async () => {
+      const now = this.now();
+      const at = now.toISOString();
+      const sorting = await this.sortingRecord();
+      let items = [...sorting.items];
+      const known = new Set(items.map((one) => one.id));
+      const everybody = await this.store.employees();
+      const nameOf = (id: string): string =>
+        everybody.find((one) => one.id === id)?.name ?? "";
+      const all = await this.store.turnsByEmployee();
+      const turnOf = new Map<string, TurnView>();
+      const pages = await this.store.pages();
+      const pagesOf = (turn: TurnView): number =>
+        pages.filter(
+          (one) => one.turnId === turn.id && one.employeeId === turn.employeeId,
+        ).length;
+      const short = (text: string): string => {
+        const flat = text.replace(/\s+/gu, " ").trim();
+        return flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
+      };
+      // Replies that are not the answer to the owner's own words.
+      for (const [employeeId, turns] of all) {
+        for (const turn of turns) {
+          turnOf.set(turn.id, turn);
+          if (
+            turn.from ||
+            (turn.status !== "completed" && turn.status !== "failed") ||
+            (!turn.reply && !turn.error)
+          )
+            continue;
+          const came = turn.finishedAt ?? turn.startedAt;
+          const id = `reply:${turn.id}`;
+          if (came <= sorting.since || known.has(id) || direct(turn)) continue;
+          const profile = everybody.find((one) => one.id === employeeId);
+          if (!profile) continue;
+          const rule =
+            turn.status === "failed" &&
+            turn.stopped !== true &&
+            (await this.restingOf(profile)) !== null
+              ? {
+                  verdict: "hold" as const,
+                  why: "利用枠で止まった回です。枠が戻ると自動で続きます",
+                }
+              : ruleFor(turn, pagesOf(turn));
+          if (rule.verdict === "none") continue;
+          known.add(id);
+          items.push({
+            id,
+            kind: "reply",
+            employeeId,
+            at: came,
+            turnId: turn.id,
+            title: short(shown(turn.reply) || turn.error),
+            verdict: rule.verdict,
+            ...(rule.verdict === "pending"
+              ? {}
+              : { by: "rule", why: rule.why, sortedAt: at }),
+          });
+        }
+      }
+      // Decisions that wait for the secretary.
+      const decisions = await this.decisions();
+      for (const one of decisions) {
+        const id = `decision:${one.id}`;
+        if (one.status !== "open" || one.triage !== "pending" || known.has(id))
+          continue;
+        known.add(id);
+        items.push({
+          id,
+          kind: "decision",
+          employeeId: one.employeeId,
+          at: one.at,
+          title: short(one.question),
+          verdict: "pending",
+        });
+      }
+      // Waits that say the owner must act.
+      const waits = await this.waitNotes();
+      for (const [employeeId, note] of Object.entries(waits)) {
+        const id = `wait:${employeeId}:${note.at}`;
+        if (!note.ownerAction || note.at <= sorting.since || known.has(id))
+          continue;
+        known.add(id);
+        items.push({
+          id,
+          kind: "wait",
+          employeeId,
+          at: note.at,
+          title: short(note.what),
+          verdict: "pending",
+        });
+      }
+      // What a pending item is about may be gone: read, answered, replaced.
+      const seen = new Set(await this.store.seenTurns());
+      const gone = (item: SortedItem): boolean => {
+        if (item.kind === "reply") return seen.has(item.turnId ?? "");
+        if (item.kind === "decision") {
+          const decision = decisions.find(
+            (one) => `decision:${one.id}` === item.id,
+          );
+          return decision?.status !== "open" || decision.triage !== "pending";
+        }
+        return (
+          `wait:${item.employeeId}:${waits[item.employeeId]?.at ?? ""}` !==
+          item.id
+        );
+      };
+      items = items.filter((one) => one.verdict !== "pending" || !gone(one));
+      // A batch whose turn ended without a verdict waits again.
+      for (const [index, item] of items.entries()) {
+        if (item.verdict !== "pending" || !item.batch) continue;
+        const turn = await this.store.turn(item.batch);
+        if (turn && (turn.status === "starting" || turn.status === "running"))
+          continue;
+        items[index] = { ...unbatch(item), tries: (item.tries ?? 0) + 1 };
+      }
+      const sorters = await this.sorters();
+      // Nobody can sort, or nobody did in time: the rule, not a wait.
+      for (const [index, item] of items.entries()) {
+        if (item.verdict !== "pending" || item.batch) continue;
+        const late =
+          (item.tries ?? 0) >= 2 ||
+          now.getTime() - Date.parse(item.at) >= LATE_MS;
+        if (sorters.able.length > 0 && !late) continue;
+        const turn = turnOf.get(item.turnId ?? "") ?? null;
+        const verdict = fallbackFor(item, turn, turn ? pagesOf(turn) : 0);
+        items[index] = await this.settle(
+          item,
+          verdict,
+          sorters.able.length === 0 ? "nobody" : "late",
+          sorters.able.length === 0
+            ? "仕分けできる秘書がいないので、決まりで決めました"
+            : "秘書の仕分けが間に合わなかったので、決まりで決めました",
+          "",
+        );
+      }
+      // A batch for whoever is free.
+      const waiting = items.filter(
+        (one) => one.verdict === "pending" && !one.batch,
+      );
+      let lastBatchAt = sorting.lastBatchAt;
+      const oldest = Math.min(...waiting.map((one) => Date.parse(one.at)));
+      if (
+        sorters.free &&
+        waiting.length > 0 &&
+        !(await this.restartHeld()) &&
+        now.getTime() - oldest >= GATHER_MS &&
+        (waiting.length >= MANY ||
+          !lastBatchAt ||
+          now.getTime() - Date.parse(lastBatchAt) >= BETWEEN_MS)
+      ) {
+        const batch = waiting.slice(0, BATCH_MOST);
+        const projects = await this.store.projects();
+        const entries: SortingEntry[] = batch.map((item) => {
+          const turn = turnOf.get(item.turnId ?? "");
+          const decision = decisions.find(
+            (one) => `decision:${one.id}` === item.id,
+          );
+          return {
+            id: item.id,
+            kind: item.kind,
+            name: nameOf(item.employeeId),
+            project:
+              decision?.project ??
+              projects.find((one) => one.id === turn?.projectId)?.name ??
+              "",
+            origin: turn
+              ? originOf(turn)
+              : item.kind === "decision"
+                ? "社長への判断（decision）"
+                : "社長の操作を待つという待ちメモ",
+            asked: turn?.granted?.said ?? turn?.said ?? "",
+            body: turn
+              ? replyBody(turn, pagesOf(turn))
+              : decision
+                ? [
+                    `問い: ${decision.question}`,
+                    `答え: ${decision.options.map((label, option) => `${label}（${decision.effects?.[option] ?? ""}）`).join("／")}`,
+                    `おすすめ: ${decision.options[decision.recommend ?? -1] ?? ""}（${decision.recommendWhy ?? ""}）`,
+                    `背景: ${decision.background ?? ""}`,
+                    `絵: ${decision.images?.length ? `${String(decision.images.length)}枚` : `なし（${decision.noImage ?? ""}）`}`,
+                  ].join("\n")
+                : `待っていること: ${waits[item.employeeId]?.what ?? item.title ?? ""}`,
+          };
+        });
+        try {
+          const started = await this.startTurn(sorters.free, {
+            said: sortingPrompt(entries),
+            company: true,
+            sorting: true,
+            source: { origin: "system" },
+          });
+          if (started.turn.status !== "failed") {
+            const handed = new Set(batch.map((one) => one.id));
+            items = items.map((one) =>
+              handed.has(one.id) ? { ...one, batch: started.turn.id } : one,
+            );
+            lastBatchAt = at;
+          }
+        } catch (error) {
+          if (!(error instanceof ServiceRefusal))
+            await this.store.diagnose(error).catch(() => undefined);
+        }
+      }
+      await this.store.saveCompanyRecord(
+        "sorting",
+        trimmed({
+          since: sorting.since,
+          items,
+          ...(lastBatchAt ? { lastBatchAt } : {}),
+        }),
+      );
+    });
+  }
+
+  /**
+   * Settles one item (ADR 0171), and does what the verdict means: a
+   * decision passed reaches the owner with its time to answer counted from
+   * now; one given back is withdrawn and its employee told, as is a report
+   * or a wait given back. Never an approval.
+   */
+  private async settle(
+    item: SortedItem,
+    verdict: Verdict,
+    by: string,
+    why: string,
+    message: string,
+  ): Promise<SortedItem> {
+    const at = this.now().toISOString();
+    const sorter =
+      by === "rule" || by === "nobody" || by === "late"
+        ? null
+        : await this.store.employee(by);
+    if (item.kind === "decision") {
+      const settled = await this.inDecisions(async () => {
+        const all = await this.decisions();
+        const decision = all.find((one) => `decision:${one.id}` === item.id);
+        if (!decision || decision.status !== "open") return null;
+        const waited = Date.parse(at) - Date.parse(decision.at);
+        await this.saveDecisions(
+          all.map((one) =>
+            one.id !== decision.id
+              ? one
+              : verdict === "return"
+                ? {
+                    ...one,
+                    status: "withdrawn" as const,
+                    withdrawnAt: at,
+                    withdrawnBy: by,
+                    withdrawnWhy: message,
+                  }
+                : {
+                    ...one,
+                    triage: "passed" as const,
+                    ...(sorter && why ? { passedWhy: why } : {}),
+                    // The owner's time to answer begins when they have it.
+                    deadline: new Date(
+                      Date.parse(one.deadline) + Math.max(0, waited),
+                    ).toISOString(),
+                  },
+          ),
+        );
+        return decision;
+      });
+      if (settled && verdict === "return" && sorter)
+        await this.enqueue(
+          settled.employeeId,
+          COMPANY_SPEAKER,
+          returnedWords(settled, sorter.name, message),
+        );
+    } else if (
+      verdict === "return" &&
+      sorter &&
+      sorter.id !== item.employeeId
+    ) {
+      await this.enqueue(
+        item.employeeId,
+        COMPANY_SPEAKER,
+        [
+          `（秘書の${sorter.name}から）あなたの${item.kind === "wait" ? "待ちメモ" : "報告"}「${item.title ?? ""}」は、社長に出さずに返します: ${message}`,
+          `これは社長の答えでも承認でもありません。公開・送信・支払い・取り消せない操作・権限の変更は、社長の言葉なしにしないでください。`,
+        ].join("\n"),
+      );
+    }
+    return {
+      ...unbatch(item),
+      verdict:
+        item.kind === "decision" && verdict === "hold" ? "pass" : verdict,
+      by,
+      why: verdict === "return" ? message : why,
+      sortedAt: at,
+    };
+  }
+
+  /**
+   * The secretary's verdicts on a batch (ADR 0171). Only who may sort, only
+   * what still waits, and a decision is passed or given back, never kept.
+   */
+  async sortForOwnerFor(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<{ sorted: number; refused: string[]; left: number }> {
+    const caller = await this.requireEmployee(await this.requireCaller(token));
+    if (!(await this.sorters()).all.includes(caller.id))
+      throw new ServiceRefusal(
+        "仕分けは、秘書と秘書のチームの仕事です。あなたには回ってきていません。",
+        403,
+      );
+    const given: unknown[] = Array.isArray(args["verdicts"])
+      ? args["verdicts"]
+      : [];
+    return await this.inSorting(async () => {
+      const sorting = await this.sortingRecord();
+      const items = [...sorting.items];
+      const refused: string[] = [];
+      let sorted = 0;
+      for (const one of given) {
+        const verdict = verdictFrom(one);
+        if (typeof verdict === "string") {
+          refused.push(verdict);
+          continue;
+        }
+        const index = items.findIndex(
+          (item) => item.id === verdict.id && item.verdict === "pending",
+        );
+        const item = items[index];
+        if (!item) {
+          refused.push(
+            `${verdict.id}: 仕分けを待っているものの中にありません（もう済んだか、id が違います）。`,
+          );
+          continue;
+        }
+        if (item.kind === "decision" && verdict.verdict === "hold") {
+          refused.push(
+            `${verdict.id}: 判断は預かれません。pass（社長に通す）か return（社員に返す）にしてください。`,
+          );
+          continue;
+        }
+        items[index] = await this.settle(
+          item,
+          verdict.verdict,
+          caller.id,
+          verdict.reason,
+          verdict.message,
+        );
+        sorted += 1;
+      }
+      await this.store.saveCompanyRecord(
+        "sorting",
+        trimmed({ ...sorting, items }),
+      );
+      if (sorted > 0)
+        await this.store.appendLog({
+          from: caller.id,
+          to: OPENCEO_SPEAKER,
+          text: `（社長あての ${String(sorted)} 件を仕分けました）`,
+        });
+      return {
+        sorted,
+        refused,
+        left: items.filter(
+          (one) => one.verdict === "pending" && one.batch !== undefined,
+        ).length,
+      };
+    });
+  }
+
+  /** What was kept from the owner's desk, newest first (ADR 0171). */
+  private async keptViews(
+    sorting: Sorting,
+    everybody: readonly HiredEmployee[],
+  ): Promise<KeptView[]> {
+    const nameOf = (id: string): string =>
+      everybody.find((one) => one.id === id)?.name ?? "";
+    return sorting.items
+      .filter((one) => one.verdict === "hold" || one.verdict === "return")
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, 60)
       .map((one) => ({
         id: one.id,
+        kind: one.kind,
         employeeId: one.employeeId,
-        name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
-        question: one.question,
-        options: one.options,
-        defaultOption: one.defaultOption,
-        deadline: one.deadline,
+        name: nameOf(one.employeeId),
+        at: one.at,
+        verdict: one.verdict as "hold" | "return",
+        by: nameOf(one.by ?? ""),
+        why: one.why ?? "",
+        title: one.title ?? "",
+        ...(one.turnId ? { turnId: one.turnId } : {}),
       }));
   }
 
@@ -2408,7 +3218,10 @@ export class CompanyService {
         .map((one) => one.name),
       ownerWaits: view.employees.flatMap((one) =>
         (one.pending ?? []).flatMap((wait) =>
-          wait.kind === "waiting" && wait.ownerAction && !wait.stale
+          wait.kind === "waiting" &&
+          wait.ownerAction &&
+          !wait.stale &&
+          !wait.held
             ? [{ name: one.name, what: wait.what }]
             : [],
         ),
@@ -2780,9 +3593,21 @@ export class CompanyService {
   async talk(
     employeeId: string,
     body: unknown,
+    /** Where the words came from, when not typed: a pressed answer. */
+    source?: TurnSource,
   ): Promise<{ turn: TurnView; done: Promise<void> }> {
     const profile = await this.requireEmployee(employeeId);
     const said = await this.saidWithImages(profile, body);
+    const keep = (): Promise<void> =>
+      this.enqueue(
+        profile.id,
+        OWNER_SPEAKER,
+        said,
+        undefined,
+        undefined,
+        undefined,
+        source,
+      );
     // Busy: the words are kept and said when they are free (ADR 0078), so
     // what the owner wrote is never lost to "still answering".
     const latest = await this.store.latestTurn(profile.id);
@@ -2790,7 +3615,7 @@ export class CompanyService {
       latest &&
       (latest.status === "starting" || latest.status === "running")
     ) {
-      await this.enqueue(profile.id, OWNER_SPEAKER, said);
+      await keep();
       return {
         turn: { ...latest, queued: true },
         done: Promise.resolve(),
@@ -2799,7 +3624,7 @@ export class CompanyService {
     // Asleep, their plan used up: the words wait for them as well, and
     // reach them when they wake (ADR 0110).
     if ((await this.restingOf(profile)) !== null) {
-      await this.enqueue(profile.id, OWNER_SPEAKER, said);
+      await keep();
       const now = this.now().toISOString();
       return {
         turn: {
@@ -2819,7 +3644,10 @@ export class CompanyService {
         done: Promise.resolve(),
       };
     }
-    return await this.startTurn(profile, { said });
+    return await this.startTurn(profile, {
+      said,
+      ...(source ? { source } : {}),
+    });
   }
 
   /**
@@ -3101,6 +3929,7 @@ export class CompanyService {
         ? { resumeOf: ask.resume.turnId, resumes: ask.resume.tries }
         : {}),
       ...(ask.publisher ? { publisher: true } : {}),
+      ...(ask.sorting ? { sorting: true } : {}),
     };
 
     const busy = new ServiceRefusal(
@@ -5448,6 +6277,7 @@ export class CompanyService {
       for (const routine of [
         () => this.alignResumes(),
         () => this.settleDecisions(),
+        () => this.sortWaiting(),
         () => this.clearDoneWaits(),
         () => this.wakeAutonomous(),
         () => this.makeDigest(),
@@ -7666,6 +8496,12 @@ export class CompanyService {
         ),
         // Their own wait, to carry on or clear (CO-108).
         ...(wait ? { wait } : {}),
+        // Their own open decisions, to withdraw what is settled (ADR 0171).
+        decisions: (await this.decisions())
+          .filter(
+            (one) => one.employeeId === profile.id && one.status === "open",
+          )
+          .map(({ id, question, at }) => ({ id, question, at })),
       }),
       ...(space ? { space } : {}),
       ...(organization.secretary === profile.id
@@ -9915,6 +10751,10 @@ export class CompanyService {
         return await this.clearMyWait(token);
       case "ask_owner":
         return await this.askOwnerFor(token, args);
+      case "withdraw_decision":
+        return await this.withdrawDecisionFor(token, args);
+      case "sort_for_owner":
+        return await this.sortForOwnerFor(token, args);
       case "hold_account":
         return await this.holdAccountFor(token, args);
       case "forget_my_duty":
@@ -10431,6 +11271,11 @@ ${next.request ?? ""}`
 
   /** One file of a report page (ADR 0095). */
   async reportPage(id: string, rest: string): Promise<Served> {
+    // A decision's page is written by OpenCEO from its record (ADR 0171).
+    const decision = this.child
+      ? undefined
+      : (await this.decisions()).find((one) => one.id === id);
+    if (decision) return await this.decisionPage(decision, rest);
     const page = (await this.store.pages()).find(
       (one) => one.id === id && one.kind === "report",
     );
@@ -10444,7 +11289,8 @@ ${next.request ?? ""}`
     return await serveReport(
       page,
       rest,
-      `/api/company/employees/${encodeURIComponent(page.employeeId)}/talk`,
+      // Each answer of a page is sent once (ADR 0171).
+      `/api/company/pages/${encodeURIComponent(page.id)}/answer`,
     );
   }
 
@@ -10740,6 +11586,38 @@ function stateOf(turn: TurnView | null, reach: Reach): EmployeeState {
   return "idle";
 }
 
+/** A copy of a sorted item without the batch it was handed to. */
+function unbatch(item: SortedItem): SortedItem {
+  const copy: { -readonly [K in keyof SortedItem]: SortedItem[K] } = {
+    ...item,
+  };
+  delete copy.batch;
+  return copy;
+}
+
+/**
+ * What keeps a reply from the owner's desk (ADR 0171): nothing for what
+ * came before sorting began, for the answer to the owner's own words, and
+ * for what was passed. What nobody has sorted yet waits.
+ */
+function heldBy(
+  sorting: Sorting | undefined,
+): (turn: TurnView) => "pending" | "hold" | "return" | undefined {
+  if (!sorting) return () => undefined;
+  const verdicts = new Map(
+    sorting.items
+      .filter((one) => one.kind === "reply")
+      .map((one) => [one.turnId ?? "", one.verdict]),
+  );
+  return (turn) => {
+    if ((turn.finishedAt ?? turn.startedAt) <= sorting.since) return undefined;
+    if (direct(turn)) return undefined;
+    if (turn.sorting === true) return "hold";
+    const verdict = verdicts.get(turn.id);
+    return verdict === "pass" ? undefined : (verdict ?? "pending");
+  };
+}
+
 /** What a turn's run was for, as its usage is recorded (ADR 0112). */
 function purposeOf(turn: TurnView): RunUsageRecord["purpose"] {
   if (turn.projectId !== undefined) return "work";
@@ -10777,6 +11655,8 @@ interface TurnAsk {
   readonly reportTo?: string;
   /** It carries on a turn the plan's limit stopped (ADR 0110). */
   readonly resume?: Resume;
+  /** OpenCEO asks the secretary to sort for the owner (ADR 0171). */
+  readonly sorting?: boolean;
 }
 
 /** How many of the work since a conversation it is told of (ADR 0112). */

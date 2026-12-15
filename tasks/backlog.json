@@ -11490,7 +11490,6 @@
           "command": "corepack pnpm run task:verify CO-158"
         }
       ],
-
       "docs_to_read": [
         "docs/decisions/0108-the-organization-table.md",
         "docs/decisions/0111-teams-and-team-leaders.md"
@@ -11574,6 +11573,73 @@
       "evidence": [
         "2026-12-15 the owner reported the 07:30 scheduled occurrence's continuation work turn was refused after the owner's comment (turn 5d721417-41ca-4d16-b648-ba82c8e38e7f, granted.turnId 48b59882-023d-4615-8c37-83d798b8f989).",
         "packages/integrations/company/src/service.test.ts CO-159 tests"
+      ]
+    },
+    {
+      "id": "CO-160",
+      "status": "done",
+      "priority": 399,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-160"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0153-a-company-that-keeps-moving.md",
+        "docs/decisions/0117-answer-inbox-and-schedule-digests.md",
+        "docs/decisions/0148-finished-work-calls-nobody-again.md",
+        "docs/decisions/0171-sorted-reports-and-decisions-with-context.md"
+      ],
+      "title": "Reports and decisions are sorted before the owner; a question is answered once on a page with context",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-153"],
+      "outcome": "Only the reply to what the owner themself began reaches the owner directly; other replies, decisions and owner-action waits are settled by rule where the record allows (settled scheduled runs, acknowledgements, stopped runs) or sorted by the secretary in batches (pass with a reason, hold in the kept list, return to the employee), while outward decisions go straight to the owner. Decisions require project, background, effects, recommendation, pictures or a reason, and are asked once, answered once, shown on a context page, idempotently pressed, and withdrawable.",
+      "scope": [
+        "ask_owner requires project, background, effects, recommend, recommend_reason, needs_owner_approval and images or no_image_reason; pictures are validated inside the room or project folders",
+        "The same question from the same employee is asked once; an answered question returns its answer; an answered or withdrawn question cannot be pressed again and answers quietly",
+        "withdraw_decision retracts an open decision; answers carry the asked time and later owner words stand over older answers",
+        "Report page answers are sent once per page and answer text; reply choices and ask_owner do not double ask",
+        "Replies, decisions and waits that are not direct to the owner are sorted by rule or by the secretary in batches; held items are excluded from yellow calls, the inbox unread state, the head bubble and the digest owner waits, and listed in kept",
+        "The decision page is one HTML page with context, effects, recommendation, pictures and answer buttons, grouping the same employee and project",
+        "Employee brief (CLAUDE.md and AGENTS.md) and tool descriptions match the new rules"
+      ],
+      "non_goals": [
+        "No change to approvals, publishing, sending, paying or permission values",
+        "No change to the secretary appointment or team membership",
+        "No new schedules created automatically",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "One press of a decision answers it and removes it from the screen; pressing again never errors and sends the employee nothing more",
+        "A repeated near-identical question is refused and the open question or its answer is returned",
+        "Old or settled decisions can be withdrawn and no longer appear to the owner",
+        "Settled scheduled results and acknowledgements are kept by rule without a secretary turn and without calling the owner; other items are passed, kept or returned by the secretary; when nobody can sort, the rule passes decisions, waits, asking/failed/paged replies and keeps plain reports",
+        "Outward decisions bypass sorting and reach the owner with context",
+        "The decision page shows project, background, effects, recommendation, pictures and answer buttons; same employee and project are grouped",
+        "Existing tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-15 the owner reported repeated decisions, needless reports calling them, and decisions without context (decisions.json answered twice and re-asked questions on 2026-12-15 14:25-14:31Z).",
+        "packages/integrations/company/src/service.test.ts ADR 0171 tests",
+        "packages/integrations/company/src/sorting.test.ts, decisions.test.ts, brief.test.ts"
       ]
     }
   ]

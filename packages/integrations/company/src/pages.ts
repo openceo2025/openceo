@@ -33,6 +33,11 @@ export interface Page {
   readonly path?: string;
   /** A report: the HTML file; what is beside it may be shown with it. */
   readonly file?: string;
+  /**
+   * A report: the answers the owner pressed on it (ADR 0171). The same
+   * answer is sent once, however often the page is opened.
+   */
+  readonly answers?: readonly { readonly text: string; readonly at: string }[];
 }
 
 /** What the office is told of a page. */
@@ -148,6 +153,76 @@ export async function reportFile(
   }
 }
 
+const PICTURES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"];
+
+/**
+ * A picture an employee shows with a decision (ADR 0171), checked: an
+ * existing image inside one of the folders given, not hidden below it.
+ * Null when not.
+ */
+export async function pictureFile(
+  value: unknown,
+  folders: readonly string[],
+): Promise<string | null> {
+  if (typeof value !== "string" || !isAbsolute(value.trim())) return null;
+  const file = resolve(value.trim());
+  if (!PICTURES.includes(extname(file).toLowerCase())) return null;
+  const folder = folders.find((one) => inside(one, file));
+  if (folder === undefined) return null;
+  if (
+    relative(resolve(folder), file)
+      .split(/[\\/]/u)
+      .some((part) => part.startsWith("."))
+  ) {
+    return null;
+  }
+  try {
+    const found = await stat(file);
+    return found.isFile() && found.size <= MAX_BYTES ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One picture of a decision's page, as it is on this PC now. */
+export async function servePicture(file: string): Promise<Served> {
+  const type = TYPES[extname(file).toLowerCase()];
+  try {
+    const found = await stat(file);
+    if (!type || !found.isFile() || found.size > MAX_BYTES) throw new Error();
+    return {
+      status: 200,
+      type,
+      body: new Uint8Array(await readFile(file)),
+      headers: SAFE,
+    };
+  } catch {
+    return {
+      status: 404,
+      type: "text/plain; charset=utf-8",
+      body: "その絵は、もうこの PC にありません。",
+    };
+  }
+}
+
+/** What a page OpenCEO writes itself may load and run (ADR 0171). */
+export function ownPageHeaders(nonce: string): Record<string, string> {
+  return {
+    ...SAFE,
+    "content-security-policy": [
+      "default-src 'self'",
+      "img-src 'self' data:",
+      "style-src 'unsafe-inline'",
+      `script-src 'nonce-${nonce}'`,
+      "connect-src 'self'",
+      "form-action 'none'",
+      "frame-src 'none'",
+      "object-src 'none'",
+      "base-uri 'self'",
+    ].join("; "),
+  };
+}
+
 export interface Served {
   readonly status: number;
   readonly type: string;
@@ -213,6 +288,7 @@ export async function serveReport(
     type,
     body: withButtons(bytes.toString("utf8"), nonce, answerPath, page.title, {
       base,
+      sent: (page.answers ?? []).map((one) => one.text),
     }),
     headers: {
       ...SAFE,
@@ -262,10 +338,15 @@ export function withButtons(
   nonce: string,
   answerPath: string,
   title: string,
-  options: { readonly base?: string } = {},
+  options: {
+    readonly base?: string;
+    /** Answers pressed before: their buttons say so, and send nothing. */
+    readonly sent?: readonly string[];
+  } = {},
 ): string {
   const script = `<script nonce="${nonce}">(() => {
   const path = ${JSON.stringify(answerPath)};
+  const sent = ${JSON.stringify(options.sent ?? []).replace(/</gu, "\\u003c")};
   const bar = document.createElement("div");
   bar.setAttribute("style", "position:sticky;top:0;z-index:2147483647;display:flex;gap:8px;align-items:center;padding:8px 12px;background:#1b1b24;color:#fff;font:14px/1.4 system-ui,sans-serif");
   const back = document.createElement("a");
@@ -278,6 +359,11 @@ export function withButtons(
   bar.append(back, name);
   document.body.prepend(bar);
   for (const button of document.querySelectorAll("[data-openceo-answer]")) {
+    const said = (button.getAttribute("data-openceo-answer") || button.textContent || "").trim();
+    if (sent.includes(said)) {
+      button.dataset.sent = "1";
+      button.textContent = (button.textContent || "") + "（送りました）";
+    }
     button.addEventListener("click", async (event) => {
       event.preventDefault();
       const text = button.getAttribute("data-openceo-answer") || button.textContent || "";

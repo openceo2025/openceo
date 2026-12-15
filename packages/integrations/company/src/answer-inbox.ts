@@ -8,6 +8,12 @@ export interface TurnSource {
   readonly scheduleId?: string;
   readonly occurrenceId?: string;
   readonly scheduledAt?: string;
+  /**
+   * The owner's words are a pressed answer (ADR 0171): to a decision
+   * (`decision:<id>`) or to a button of a report page (`page:<id>`). The
+   * reply to it is not one the owner asked to hear.
+   */
+  readonly answerTo?: string;
 }
 
 /** Employee-reported observations, not a Publisher ledger or permission. */
@@ -28,6 +34,11 @@ export interface AnswerEntry {
   readonly turn: TurnView;
   readonly seen: boolean;
   readonly pages: readonly PageView[];
+  /**
+   * Kept from the owner's desk (ADR 0171): waiting for the secretary, kept,
+   * or given back. Absent on what the owner is called for.
+   */
+  readonly held?: "pending" | "hold" | "return";
 }
 export interface AnswerThread {
   readonly id: string;
@@ -136,6 +147,8 @@ export function answerInbox(
   turns: readonly TurnView[],
   seen: readonly string[],
   pages: readonly PageView[],
+  /** What keeps a reply from the owner's desk, if anything (ADR 0171). */
+  heldOf: (turn: TurnView) => AnswerEntry["held"] = () => undefined,
 ): { questions: AnswerThread[]; schedules: ScheduleDigest[] } {
   const byId = new Map(turns.map((t) => [t.id, t]));
   const read = new Set(seen);
@@ -162,17 +175,22 @@ export function answerInbox(
   )) {
     if (
       turn.from ||
+      // OpenCEO's own request to the secretary to sort (ADR 0171): not a
+      // reply, a question or a scheduled run to show the owner.
+      turn.sorting === true ||
       (turn.status !== "completed" && turn.status !== "failed") ||
       (!turn.reply && !turn.error)
     )
       continue;
     const source = sourceOf(turn, byId);
+    const held = heldOf(turn);
     const entry: AnswerEntry = {
       turn,
       seen: read.has(turn.id),
       pages: pages.filter(
         (p) => p.turnId === turn.id && p.employeeId === turn.employeeId,
       ),
+      ...(held ? { held } : {}),
     };
     if (source.origin !== "schedule") {
       const root = rootOf(turn);

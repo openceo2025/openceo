@@ -156,7 +156,8 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
           ];
     if (inbox)
       for (const entry of inbox) {
-        if (!entry.seen && entry.turn.status === "completed")
+        // Only what reached the owner's desk calls them (ADR 0171).
+        if (!entry.seen && !entry.held && entry.turn.status === "completed")
           call("reply", entry.turn.id, stoppedAsking(entry.turn), entry.turn);
       }
     if (
@@ -178,7 +179,8 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
     // They said the owner must act for the work to go on (ADR 0104), and
     // it is not out of date (CO-108).
     const needed = (employee.pending ?? []).find(
-      (one) => one.kind === "waiting" && one.ownerAction && !one.stale,
+      (one) =>
+        one.kind === "waiting" && one.ownerAction && !one.stale && !one.held,
     );
     if (needed && needed.kind === "waiting") {
       // Urgent only when the PC work itself stopped for it (CO-128): said in
@@ -212,7 +214,7 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
       employeeId: decision.employeeId,
       name: decision.name,
       urgent: false,
-      project: "",
+      project: decision.project ?? "",
       about: shortWords(decision.question),
     });
   }

@@ -205,6 +205,11 @@ export type PendingView =
        * an hour past (`overdue`). It does not call the owner.
        */
       readonly stale?: "later" | "overdue";
+      /**
+       * Kept from the owner's desk (ADR 0171): waiting for the secretary,
+       * kept, or given back. It does not call the owner.
+       */
+      readonly held?: "pending" | "hold" | "return";
     };
 
 export interface BridgeStatus {
@@ -227,6 +232,15 @@ export interface DecisionView {
   readonly options: readonly string[];
   readonly defaultOption: number;
   readonly deadline: string;
+  /** Which project it is about, and what it is about (ADR 0171). */
+  readonly project?: string;
+  readonly background?: string;
+  /** The answer the employee would choose, by index. */
+  readonly recommend?: number;
+  /** How many pictures its page shows. */
+  readonly images?: number;
+  /** Why the secretary passed it, in one line. */
+  readonly passedWhy?: string;
 }
 
 /** An account that waits for the owner's own check (ADR 0154). */
@@ -401,6 +415,30 @@ export interface CompanyView {
   readonly accountHolds?: readonly AccountHoldView[];
   /** The morning or evening report the owner has not read (ADR 0153). */
   readonly digest?: DigestView;
+  /**
+   * What was kept from the owner's desk (ADR 0171): reports the secretary or
+   * a rule kept, newest first, so the owner can read them when they want.
+   */
+  readonly kept?: readonly KeptView[];
+  /** How many reports and decisions wait for the secretary to sort. */
+  readonly sorting?: number;
+}
+
+/** One thing kept from the owner's desk, or given back (ADR 0171). */
+export interface KeptView {
+  readonly id: string;
+  readonly kind: "reply" | "decision" | "wait";
+  readonly employeeId: string;
+  readonly name: string;
+  /** UTC ISO. */
+  readonly at: string;
+  readonly verdict: "hold" | "return";
+  /** Who sorted it: a name, or "" for a rule. */
+  readonly by: string;
+  readonly why: string;
+  readonly title: string;
+  /** The turn to open, for a reply. */
+  readonly turnId?: string;
 }
 
 /** What the company stands on, as the office shows it (ADR 0078). */
@@ -552,6 +590,11 @@ export interface TurnView {
     /** The owner's own turn the words came from (ADR 0100). */
     readonly turnId?: string;
   };
+  /**
+   * OpenCEO asked the secretary to sort what waits for the owner
+   * (ADR 0171). Its reply is never itself something to sort or to call for.
+   */
+  readonly sorting?: boolean;
 }
 
 /** One decision on a request for approval, kept with the turn for audit. */

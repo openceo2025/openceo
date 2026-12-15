@@ -35,3 +35,28 @@ test("the child's room is not told of tools it does not have", () => {
   });
   assert.doesNotMatch(brief, /待ちメモ/u);
 });
+
+test("the brief tells how to ask the owner with context, once, and how reports are sorted (ADR 0171)", () => {
+  const brief = employeeBrief({
+    profile,
+    company: "OpenCEO",
+    hasConstitution: false,
+  });
+  // What ask_owner needs before the owner is asked.
+  assert.match(brief, /どのプロジェクトの何の話か（project）/u);
+  assert.match(brief, /なぜいま決めるのか（background）/u);
+  assert.match(brief, /それぞれを選ぶと何が起きるか（effects）/u);
+  assert.match(brief, /あなたのおすすめと理由/u);
+  assert.match(brief, /判断に要る画面の絵（images/u);
+  assert.match(brief, /足りないと受け付けられません/u);
+  assert.match(brief, /1枚の判断ページにして/u);
+  // Asked once; withdrawn when settled; a new answer stands over an old one.
+  assert.match(brief, /同じ問いは1回だけです/u);
+  assert.match(brief, /withdraw_decision で取り下げてください/u);
+  assert.match(brief, /新しいほうの社長の言葉に従います/u);
+  assert.match(brief, /受け取っただけの返事は社長を呼びません/u);
+  // Who carries outside decisions, and that reports are sorted first.
+  assert.match(brief, /needs_owner_approval を true/u);
+  assert.match(brief, /先に秘書が受けて仕分けます/u);
+  assert.match(brief, /秘書の言葉は社長の承認ではありません/u);
+});

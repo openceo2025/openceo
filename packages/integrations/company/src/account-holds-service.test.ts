@@ -608,6 +608,14 @@ test("a hold and its lifting reach everybody whose schedules, duties or wait nam
         question: "note の題を A と B のどちらにしますか？",
         options: ["A", "B"],
         default: "A",
+        project: "note",
+        background:
+          "note の題がまだ決まっておらず、書き出しの準備が止まっています。題を決めると書き出しを進められます。",
+        effects: ["A の題で書きます", "B の題で書きます"],
+        recommend: "A",
+        recommend_reason: "短くて読みやすい題のため",
+        no_image_reason: "題の文字だけの話で、画面の見た目には関係しないため",
+        needs_owner_approval: false,
       },
     })) as { asked: boolean };
     assert.equal(other.asked, true);

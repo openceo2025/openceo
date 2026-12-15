@@ -58,6 +58,8 @@ export const COMPANY_MENU = {
     { screen: "permissions", label: "権限と予定" },
     // What the owner asked of whom, and what became of it (CO-093, ADR 0116).
     { screen: "requests", label: "頼んだこと" },
+    // What the secretary kept from the owner's desk (ADR 0171).
+    { screen: "kept", label: "預かった報告" },
     { screen: "icons", label: "アイコンの意味" },
     { screen: "notify", label: "通知を受け取る" },
     // The room's PC went (CO-078): Mind Atlas opens from here, on the PC.
