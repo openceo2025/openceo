@@ -4,6 +4,7 @@
 - Date: 2026-11-07
 - Tasks: CO-134〜CO-140
 - 実装の状態（2026-12-14）: 1〜4 と 6 の番号の部分（CO-134〜CO-138）は実装済みです。5（CO-139）は、指示書と道具を役割で絞る部分だけ実装しました（下の「5. の実装」）。Artifact の設定、仕事の回の上限と続き、依頼ごとのトークンと、6 のまとめる係（CO-140）は、まだ実装していません。
+- 変更（2026-12-17）: 期限に既定で進むのは、小さい判断だけにしました（CO-164、[0175](0175-decisions-that-wait.md)）。
 - Relates to: [0066](0066-secretary.md)、[0068](0068-work-flows-without-stalling.md)、[0096](0096-turns-on-foundations-and-quieter-windows.md)、[0100](0100-conversation-publisher-authority.md)、[0102](0102-calling-the-owner-when-work-stops.md)、[0104](0104-reports-hand-overs-and-what-is-open.md)、[0109](0109-schedules-posting-permission-and-the-panel.md)、[0110](0110-the-owners-notes-of-11-02-to-11-05.md)、[0111](0111-teams-and-team-leaders.md)、[0112](0112-token-efficiency-first-steps.md)
 
 ## Context

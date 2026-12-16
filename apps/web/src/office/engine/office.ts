@@ -37,10 +37,10 @@ import {
   employeesFor,
   lastRoomRow,
   roomExtraOf,
-  calledSoFar,
-  reminderMinutes,
+  nextCall,
   type AttentionCall,
   type AttentionView,
+  type Called,
 } from "@openceo/integration-company";
 
 import type { EventDelivery } from "../../client/ports.ts";
@@ -1499,21 +1499,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     // call by itself: its notification brings it back (CO-076).
     const covered = after.viewer === "phone" && after.attention?.phone === true;
     for (const call of calls) {
-      const known = called.get(call.key);
-      let count = 0;
-      if (!known) {
-        called.set(
-          call.key,
-          first ? calledSoFar(call, now) : { first: now, sent: 1 },
-        );
-        if (!first) count = 1;
-      } else {
-        const at = reminderMinutes(call)[known.sent];
-        if (at !== undefined && now - known.first >= at * 60_000) {
-          known.sent += 1;
-          count = known.sent;
-        }
-      }
+      const next = nextCall(call, called.get(call.key), now, first);
+      called.set(call.key, next.called);
+      const count = next.count;
       if (count === 0) continue;
       // A reply and a report do not ring: nobody is stopped for them.
       if (call.urgent || (call.kind !== "reply" && call.kind !== "digest"))
@@ -1567,6 +1555,18 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         urgent: false,
       };
     }
+    // A decision says who, and opens its page: the question stays there
+    // (ADR 0175).
+    if (call.kind === "decision") {
+      return {
+        title:
+          fill(LINES.notify.decision, { name: call.name }) +
+          (count > 1 ? fill(LINES.notify.again, { count }) : ""),
+        body: LINES.notify.decisionBody,
+        tag: call.key,
+        urgent: false,
+      };
+    }
     const employee = view.employees.find((one) => one.id === call.employeeId);
     const title =
       (call.urgent ? LINES.notify.urgent : "") +
@@ -1603,7 +1603,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   /** The calls of the last view, the urgent first (ADR 0102). */
   let currentCalls: AttentionCall[] = [];
   /** When each call was first told, and how many times. */
-  const called = new Map<string, { first: number; sent: number }>();
+  const called = new Map<string, Called>();
   let callsStarted = false;
 
   /** Reads this browser told the server about, once each. */
@@ -3839,7 +3839,18 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   }
 
   function showDigest(digest: DigestView): void {
-    say(null, digest.lines.join("\n"), [CLOSE()], digest.title);
+    say(
+      null,
+      digest.lines.join("\n"),
+      [
+        // What went on unanswered is one press from the report (ADR 0175).
+        ...((companyView?.defaulted ?? []).length > 0
+          ? [{ label: LINES.defaulted.title, action: () => showDefaulted() }]
+          : []),
+        CLOSE(),
+      ],
+      digest.title,
+    );
     if (companyView?.digest?.id === digest.id) {
       const rest: Record<string, unknown> = { ...companyView };
       delete rest["digest"];
@@ -4830,7 +4841,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const person = roster.find((one) => one.id === decision.employeeId);
     const answer = company?.answerDecision;
     if (!person || !answer) return;
-    const fallback = decision.options[decision.defaultOption] ?? "";
+    // Past its deadline a small one goes on with its default; one that leads
+    // outside waits for the answer (ADR 0175).
+    const unanswered = decision.waits
+      ? LINES.decision.waits
+      : fill(LINES.decision.fallsBack, {
+          fallback: decision.options[decision.defaultOption] ?? "",
+        });
     // With which project and what it is about, where it says (ADR 0171).
     const text = decision.project
       ? fill(LINES.decision.askWith, {
@@ -4848,13 +4865,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
             ? fill(LINES.decision.passed, { why: decision.passedWhy })
             : "",
           deadline: localTime(decision.deadline),
-          fallback,
+          unanswered,
         })
       : fill(LINES.decision.ask, {
           name: decision.name,
           question: decision.question,
           deadline: localTime(decision.deadline),
-          fallback,
+          unanswered,
         });
     say(person, text, [
       // Its page: the pictures, and what each answer sets off.
@@ -4903,6 +4920,52 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       })),
       CLOSE(),
     ]);
+  }
+
+  /**
+   * The decisions that went on with their default, unanswered (ADR 0175):
+   * which, with which answer and when, each opening its page.
+   */
+  function showDefaulted(): void {
+    const list = companyView?.defaulted ?? [];
+    const openPage = company?.openPage;
+    say(
+      null,
+      list.length === 0
+        ? LINES.defaulted.empty
+        : [
+            LINES.defaulted.head,
+            "",
+            ...list.map((one) =>
+              fill(LINES.defaulted.row, {
+                at: localTime(one.at),
+                name: one.name,
+                project: one.project
+                  ? fill(LINES.defaulted.project, { project: one.project })
+                  : "",
+                question: one.question,
+                answer: one.answer,
+              }),
+            ),
+          ].join("\n"),
+      [
+        ...(openPage
+          ? list.slice(0, 6).map((one) => ({
+              label: fill(LINES.defaulted.open, {
+                name: one.name,
+                at: localTime(one.at),
+              }),
+              action: () =>
+                openPage.call(
+                  company,
+                  `/report/${encodeURIComponent(one.id)}/`,
+                ),
+            }))
+          : []),
+        CLOSE(),
+      ],
+      LINES.defaulted.title,
+    );
   }
 
   /**
@@ -6794,6 +6857,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (company && at.id === "kept") {
       closeMenu();
       showKept();
+      return;
+    }
+    if (company && at.id === "defaulted") {
+      closeMenu();
+      showDefaulted();
       return;
     }
     if (company && at.id === "projectsRoot") {

@@ -55,6 +55,24 @@ test("a toast opens the office, and an urgent one stays as a reminder", () => {
   );
 });
 
+test("touching a decision's notification opens its own page, on the PC and on the phone (ADR 0175)", () => {
+  const decision = note({ key: "decision:e1:d-1", kind: "decision" });
+  const toast = toastXml(decision, "http://localhost:3000/");
+  assert.match(
+    toast,
+    /launch="http:\/\/localhost:3000\/report\/d-1\/" activationType="protocol"/u,
+  );
+  assert.match(toast, /<action content="判断ページを開く"/u);
+  assert.equal(
+    ntfyMessage(
+      decision,
+      { server: "https://ntfy.sh", topic: TOPIC },
+      "https://100.64.0.2:3443/",
+    )["click"],
+    "https://100.64.0.2:3443/report/d-1/",
+  );
+});
+
 test("the PC's toast is shown by Windows PowerShell, its words passed without any shell quoting", async () => {
   const runs: { command: string; args: readonly string[] }[] = [];
   const toasts = new WindowsToasts({

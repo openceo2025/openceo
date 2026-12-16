@@ -11709,6 +11709,126 @@
         "packages/integrations/company/src/service.test.ts ADR 0173 tests",
         "packages/integrations/company/src/colleague-mcp.test.ts, packages/domain/src/look-stock.test.ts, apps/web/src/office/data/looks.test.ts"
       ]
+    },
+    {
+      "id": "CO-164",
+      "status": "done",
+      "priority": 401,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-164"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0102-calling-the-owner-when-work-stops.md",
+        "docs/decisions/0153-a-company-that-keeps-moving.md",
+        "docs/decisions/0171-sorted-reports-and-decisions-with-context.md",
+        "docs/decisions/0175-decisions-that-wait.md"
+      ],
+      "title": "Decisions about publishing, money and what cannot be undone wait for the owner; only small ones take their default",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-160"],
+      "outcome": "A decision recorded as only choosing how to go on takes its default at the deadline and is listed for the owner afterwards. One that leads to publishing, sending, money, something irreversible or a change of permissions, or whose record does not say, stays open past its deadline until the owner answers or it is withdrawn; its employee is told once. Calls about decisions go on every two hours until settled, quiet from 23:00 to 7:00, and open the decision's page.",
+      "scope": [
+        "dueDecisions takes only outward false; waitingPastDeadline and waitTold tell the employee once that the rest wait",
+        "The decision page, the office card, ask_owner's reply and description and the employee brief say what happens at the deadline",
+        "The menu lists decisions that went on with their default; the morning and evening report counts them",
+        "callsDue and nextCall decide when to call, for the server's watch and the office alike: 0, 10, 30 minutes, then every two hours, quiet at night, piled-up calls as one",
+        "Windows, ntfy and browser notifications of a decision open its page and carry no question, project, owner words or path"
+      ],
+      "non_goals": [
+        "No change to who sorts decisions or to the limit of three open ones",
+        "Questions inside replies and report pages are not in the same calls and list (CO-165)",
+        "No change to other kinds of calls beyond piled-up ones going out as one",
+        "No restart of the running company and no test push to the owner's phone"
+      ],
+      "invariants": ["INV-008", "INV-017"],
+      "acceptance_criteria": [
+        "At the deadline only a decision recorded as not leading outside takes its default; true and unrecorded ones stay open and their employee is told once, also across a restart",
+        "An answer after the deadline reaches the employee as the owner's words",
+        "Defaulted decisions are shown with question, answer and time",
+        "Calls repeat every two hours until settled, never from 23:00 to 7:00, and a restart or a sleeping PC does not release several at once",
+        "Touching a decision's notification opens its page; the notification names only who asks",
+        "Existing tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-16 the owner decided: small decisions go on with their default, publishing, money and irreversible ones stop and wait.",
+        "packages/integrations/company/src/decisions.test.ts, attention.test.ts, attention-watch.test.ts, attention-channels.test.ts, digest.test.ts ADR 0175 tests",
+        "packages/integrations/company/src/service.test.ts ADR 0175 test",
+        "apps/web/src/client/notify-sw.test.ts, apps/web/src/office/engine/company.test.ts ADR 0175 tests"
+      ]
+    },
+    {
+      "id": "CO-165",
+      "status": "pending",
+      "priority": 402,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-165"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0102-calling-the-owner-when-work-stops.md",
+        "docs/decisions/0153-a-company-that-keeps-moving.md",
+        "docs/decisions/0171-sorted-reports-and-decisions-with-context.md",
+        "docs/decisions/0175-decisions-that-wait.md",
+        "docs/decisions/0095-the-owners-notes-of-10-25.md"
+      ],
+      "title": "Questions asked in replies and report pages are recorded one by one and join the decisions' calls and list",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-164"],
+      "outcome": "A question an employee asks with reply choices or report page buttons has a record of its own, with its answers and whether it is settled, so it is called and listed like a decision and leaves once answered, withdrawn or out of date.",
+      "scope": [
+        "Report page buttons name the question they answer, so a page with several questions knows which are open",
+        "Reply choices are kept as a question with the turn that asked and settled by the owner's press or later words",
+        "Open ones join the decisions' calls, list and page links"
+      ],
+      "non_goals": [
+        "No guessing of questions from free text",
+        "No default for these questions",
+        "No second call for what ask_owner already asked"
+      ],
+      "invariants": ["INV-008", "INV-017"],
+      "acceptance_criteria": [
+        "A page with several questions stays open until each is answered",
+        "A question settled in a later conversation is not called again",
+        "Existing pages and replies without a record call nobody anew"
+      ],
+      "evidence": []
     }
   ]
 }

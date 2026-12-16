@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-29
+- 変更（2026-12-17）: 判断の知らせは、答えるまで2時間おきに続け、23時〜7時は鳴らしません（CO-164、[0175](0175-decisions-that-wait.md)）。
 - Relates to: [0057](0057-phone-on-the-home-wifi.md)、[0088](0088-the-owners-notes-of-10-18.md)、[0096](0096-turns-on-foundations-and-quieter-windows.md)、[0099](0099-away-from-home-over-netbird.md)
 
 ## Context

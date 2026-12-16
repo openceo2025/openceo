@@ -19,6 +19,7 @@ const NOTHING: DigestInput = {
   requests: [],
   work: [],
   progress: [],
+  defaulted: [],
   stopped: [],
   decisions: [],
   approvals: [],
@@ -33,6 +34,7 @@ test("three lines: what moved, what stopped with why and when back, and what nee
       { name: "リク", said: "一覧のページを作って、見出しも付けてください" },
     ],
     progress: [{ name: "ソラ", line: "下書きを1本進めました" }],
+    defaulted: [],
     stopped: [
       { name: "ナオ", why: "利用枠", back: "12/07 18:00" },
       { name: "ミオ", why: "ログイン切れ", back: "" },
@@ -47,6 +49,18 @@ test("three lines: what moved, what stopped with why and when back, and what nee
     "社長に要ること: 判断1件（ソラ「X の投稿を再開しますか？」）・許可1件（リク）・社長の操作1件（ナオ「ログインし直してください」）",
   ]);
   assert.deepEqual(said.counts, [4, 2, 3]);
+});
+
+test("a decision that went on with its default is said first among what moved (ADR 0175)", () => {
+  const said = digestLines({
+    ...NOTHING,
+    defaulted: [{ name: "ソラ", question: "題はAとB？", answer: "A" }],
+  });
+  assert.equal(
+    said.lines[0],
+    "進んだこと: 既定で進めた判断1件（ソラ「題はAとB？」は既定の「A」）",
+  );
+  assert.deepEqual(said.counts, [1, 0, 0]);
 });
 
 test("a quiet half day says so in each line, with nothing to count", () => {

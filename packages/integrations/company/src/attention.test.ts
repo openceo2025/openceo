@@ -4,9 +4,15 @@ import test from "node:test";
 import { answerInbox } from "./answer-inbox.ts";
 import {
   attentionCalls,
+  callPage,
+  calledSoFar,
+  callsDue,
   drivesThePc,
+  nextCall,
   noteFor,
   reminderMinutes,
+  type AttentionCall,
+  type Called,
 } from "./attention.ts";
 import type { CompanyView, EmployeeView, TurnView } from "./types.ts";
 
@@ -238,6 +244,124 @@ test("urgent calls are repeated until answered; others once or a few times", () 
   assert.deepEqual(reminderMinutes(call("reply", true)), [0, 2, 5, 10, 20, 40]);
   assert.deepEqual(reminderMinutes(call("approval", false)), [0, 10, 30]);
   assert.deepEqual(reminderMinutes(call("reply", false)), [0]);
+});
+
+/** A decision that reached the owner at a time on the clock in Tokyo. */
+function decisionCall(since: string): AttentionCall {
+  return attentionCalls(
+    view([employee()], {
+      timeZone: "Asia/Tokyo",
+      decisions: [
+        {
+          id: "d-1",
+          employeeId: "e1",
+          name: "ナオ",
+          question: "記事を公開してよいですか？",
+          options: ["はい", "いいえ"],
+          defaultOption: 1,
+          deadline: "2026-12-18T00:00:00.000Z",
+          since: new Date(`${since}+09:00`).toISOString(),
+          waits: true,
+          project: "秘密の企画",
+        },
+      ],
+    }),
+  ).find((one) => one.kind === "decision")!;
+}
+const tokyo = (clock: string): number => Date.parse(`${clock}+09:00`);
+
+/** The times a decision rings, looked at every minute. */
+function ringsOf(since: string, until: string): string[] {
+  const call = decisionCall(since);
+  const rings: string[] = [];
+  let known: Called | undefined;
+  for (let now = tokyo(since); now <= tokyo(until); now += 60_000) {
+    const next = nextCall(call, known, now, false);
+    known = next.called;
+    if (next.count > 0)
+      rings.push(
+        new Date(now + 9 * 3600_000).toISOString().slice(8, 16) +
+          `#${String(next.count)}`,
+      );
+  }
+  return rings;
+}
+
+test("a decision calls at 0, 10 and 30 minutes, then every two hours, and never from 23:00 to 7:00 (ADR 0175)", () => {
+  assert.deepEqual(ringsOf("2026-12-17T17:00", "2026-12-18T10:00"), [
+    "17T17:00#1",
+    "17T17:10#2",
+    "17T17:30#3",
+    "17T19:30#4",
+    "17T21:30#5",
+    "18T07:00#6",
+    "18T09:00#7",
+  ]);
+  // Asked at night: it rings once in the morning, not three times.
+  assert.deepEqual(ringsOf("2026-12-17T02:00", "2026-12-17T11:30"), [
+    "17T07:00#1",
+    "17T09:00#2",
+    "17T11:00#3",
+  ]);
+  // The first reminders cross into the night.
+  assert.deepEqual(ringsOf("2026-12-17T22:45", "2026-12-18T09:30"), [
+    "17T22:45#1",
+    "17T22:55#2",
+    "18T07:00#3",
+    "18T09:00#4",
+  ]);
+});
+
+test("a restart finds a decision's place again, and what piled up while nobody looked rings once (ADR 0175)", () => {
+  const call = decisionCall("2026-12-17T08:00");
+  // Started after three days: nothing at once, and the next one only.
+  const now = tokyo("2026-12-20T12:00");
+  const opened = nextCall(call, undefined, now, true);
+  assert.equal(opened.count, 0);
+  assert.equal(opened.called.sent, callsDue(call, opened.called.first, now));
+  let rings = 0;
+  let known = opened.called;
+  for (let minute = 1; minute <= 120; minute += 1) {
+    const next = nextCall(call, known, now + minute * 60_000, false);
+    known = next.called;
+    if (next.count > 0) rings += 1;
+  }
+  assert.equal(rings, 1);
+  // The PC slept from 9:00 to 18:00: one call, then the plan goes on.
+  const before = calledSoFar(call, tokyo("2026-12-17T09:00"));
+  assert.equal(before.sent, 3);
+  const woke = nextCall(call, before, tokyo("2026-12-17T18:00"), false);
+  assert.equal(woke.count, 7);
+  assert.equal(
+    nextCall(call, woke.called, tokyo("2026-12-17T18:01"), false).count,
+    0,
+  );
+  // Woken in the night with calls due: not before 7:00.
+  const night = nextCall(call, before, tokyo("2026-12-18T02:00"), false);
+  assert.equal(night.count, 0);
+  assert.equal(night.called.sent, 3);
+  assert.ok(
+    nextCall(call, night.called, tokyo("2026-12-18T07:00"), false).count > 3,
+  );
+  // Only decisions keep quiet: somebody stopped for an approval still calls.
+  const approval: AttentionCall = { ...call, key: "a", kind: "approval" };
+  assert.equal(
+    nextCall(approval, undefined, tokyo("2026-12-18T02:00"), false).count,
+    1,
+  );
+});
+
+test("a decision's call opens its page and says nothing of the question or the project (ADR 0175)", () => {
+  const call = decisionCall("2026-12-17T08:00");
+  assert.equal(callPage(call.key), "/report/d-1/");
+  assert.equal(callPage("approval:e1:req-1"), "");
+  assert.equal(callPage("decision:e1:../../x"), "");
+  const note = noteFor(call, 2);
+  assert.equal(note.title, "ナオが決めてほしいことがあります（2回目）");
+  assert.doesNotMatch(
+    `${note.title}${note.body}${note.detail}`,
+    /記事|公開|秘密の企画|はい|[\\/]/u,
+  );
 });
 
 test("what a call says names who and what, never the work itself", () => {

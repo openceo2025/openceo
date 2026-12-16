@@ -5315,9 +5315,13 @@ test("whoever begins to speak comes to the middle of the long room in half a sec
 
 /** The menu's 部屋を拡張する, from wherever the owner is (ADR 0149). */
 function openRoomSize(app: Room): void {
+  openMenuRow(app, "roomSize");
+}
+
+function openMenuRow(app: Room, row: string): void {
   for (let tries = 0; tries < 3 && !app.office.menu.open; tries += 1)
     app.office.pressB();
-  app.office.menuPick(menuRow(app, "roomSize"));
+  app.office.menuPick(menuRow(app, row));
 }
 
 test("the menu makes the room longer, and shorter only once no desk stands in the rows that go (ADR 0149)", async () => {
@@ -5532,6 +5536,48 @@ test("a decision an employee asked for is a mark and a card whose buttons answer
   });
   app.office.openCall("decision:e1:d2");
   assert.match(app.line(), /note も止めますか？/u);
+  // One that leads outside says that it waits, not a default (ADR 0175).
+  app.show({
+    ...company([employee()]),
+    decisions: [
+      {
+        id: "d3",
+        employeeId: "e1",
+        name: "ソラ",
+        question: "記事を公開しますか？",
+        options: ["公開する", "待つ"],
+        defaultOption: 1,
+        deadline: "2026-11-07T02:00:00.000Z",
+        waits: true,
+      },
+    ],
+  });
+  app.office.openCall("decision:e1:d3");
+  assert.match(app.line(), /過ぎても、答えがあるまで止めて待ちます/u);
+  assert.doesNotMatch(app.line(), /答えがなければ/u);
+});
+
+test("the decisions that went on with their default are listed in the menu (ADR 0175)", () => {
+  const app = room();
+  app.show({ ...company([employee()]), defaulted: [] });
+  openMenuRow(app, "defaulted");
+  assert.equal(app.line(), LINES.defaulted.empty);
+  closeTalk(app);
+  app.show({
+    ...company([employee()]),
+    defaulted: [
+      {
+        id: "d1",
+        name: "ソラ",
+        project: "記事",
+        question: "題は案Aにしますか？",
+        answer: "案A",
+        at: "2026-11-07T02:00:00.000Z",
+      },
+    ],
+  });
+  openMenuRow(app, "defaulted");
+  assert.match(app.line(), /ソラ［記事］：題は案Aにしますか？ → 「案A」/u);
 });
 
 test("an account waiting for the owner's own check is a red mark and a card whose button lifts it (ADR 0154)", async () => {

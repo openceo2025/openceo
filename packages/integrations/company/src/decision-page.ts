@@ -25,6 +25,8 @@ export interface PageDecision {
   readonly images: number;
   readonly noImage: string;
   readonly outward: boolean;
+  /** It waits for the answer past its deadline (ADR 0175). */
+  readonly waits: boolean;
   readonly status: "open" | "answered" | "defaulted" | "withdrawn";
   readonly answer: number | null;
   /** Why the secretary passed it; "" when no secretary looked. */
@@ -98,7 +100,7 @@ function block(one: PageDecision): string {
                 ? `<span class="mark">おすすめ${one.recommendWhy ? `: ${escape(one.recommendWhy)}` : ""}</span>`
                 : ""
             }<small>${escape(one.effects[index] ?? "")}${
-              one.defaultOption === index
+              one.defaultOption === index && !one.waits
                 ? "（答えがなければ、これで進みます）"
                 : ""
             }</small><button type="button" data-openceo-decision="${escape(one.id)}" data-openceo-option="${String(index)}">${escape(label)}</button></div>`;
@@ -113,7 +115,7 @@ function block(one: PageDecision): string {
 ${pictures}
 <h3>答え（押すと、その場で決まります）</h3>
 <div data-answers>${answers}</div>
-<p class="note">${escape(one.askedClock)} に出た問い・期限 ${escape(one.deadlineClock)}</p>
+<p class="note">${escape(one.askedClock)} に出た問い・期限 ${escape(one.deadlineClock)}${one.waits && one.status === "open" ? "（過ぎても、答えがあるまで止めて待ちます）" : ""}</p>
 </section>`;
 }
 

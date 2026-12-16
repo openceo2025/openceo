@@ -11,6 +11,7 @@
  * Pure: the company's view in, the calls out. Sending them is the watch's.
  */
 
+import { DEFAULT_TIME_ZONE, clockIn, nextAt } from "./schedule-repeat.ts";
 import type { CompanyView, EmployeeView, TurnView } from "./types.ts";
 
 export type CallKind =
@@ -52,6 +53,8 @@ export interface AttentionCall {
    * need the owner. Numbers only, so a call can leave this PC.
    */
   readonly counts?: readonly [number, number, number];
+  /** The owner's clock, for a call that keeps quiet at night (ADR 0175). */
+  readonly timeZone?: string;
 }
 
 /**
@@ -216,6 +219,8 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
       urgent: false,
       project: decision.project ?? "",
       about: shortWords(decision.question),
+      ...(decision.since ? { since: decision.since } : {}),
+      ...(view.timeZone ? { timeZone: view.timeZone } : {}),
     });
   }
   // The morning or evening report the owner has not read (ADR 0153). It is
@@ -337,7 +342,8 @@ function waitingForInput(employee: EmployeeView): boolean {
 /**
  * When to call again, in minutes after the first call, by how many calls
  * were made. Urgent calls go on until answered or six calls; an approval
- * three times; anything else once.
+ * three times; anything else once. A decision goes on after these, every
+ * `DECISION_EVERY_MINUTES` (ADR 0175).
  */
 export function reminderMinutes(call: AttentionCall): readonly number[] {
   if (call.urgent) return [0, 2, 5, 10, 20, 40];
@@ -352,21 +358,108 @@ export function reminderMinutes(call: AttentionCall): readonly number[] {
   return [0];
 }
 
+/** After its first calls, a decision calls this often until it is settled. */
+export const DECISION_EVERY_MINUTES = 120;
+/** A decision does not ring from 23:00 to 7:00 on the owner's clock. */
+const QUIET = { from: "23:00", until: "07:00" } as const;
+
+function quietAt(call: AttentionCall, time: number): boolean {
+  if (call.kind !== "decision") return false;
+  const zone = call.timeZone ?? DEFAULT_TIME_ZONE;
+  const clock = clockIn(new Date(time), zone).slice(-5);
+  return clock >= QUIET.from || clock < QUIET.until;
+}
+
+/** The moment itself, or the morning after it when it falls in the quiet. */
+function afterQuiet(call: AttentionCall, time: number): number {
+  if (!quietAt(call, time)) return time;
+  return nextAt(
+    { every: "day", time: QUIET.until },
+    new Date(time),
+    call.timeZone ?? DEFAULT_TIME_ZONE,
+  ).getTime();
+}
+
+/**
+ * How many calls should have gone out by now, counted from when it began to
+ * wait. Nothing but that moment and the clock goes into it, so the server
+ * and an open office agree, and a restart finds its place again (ADR 0175).
+ */
+export function callsDue(
+  call: AttentionCall,
+  first: number,
+  now: number,
+): number {
+  const plan = reminderMinutes(call).map((one) => first + one * 60_000);
+  if (call.kind !== "decision") return plan.filter((at) => at <= now).length;
+  let count = 0;
+  let last = Number.NEGATIVE_INFINITY;
+  for (const planned of plan) {
+    const at = afterQuiet(call, planned);
+    if (at > now) return count;
+    // What the night held back rings once in the morning, not three times.
+    if (at > last) count += 1;
+    last = at;
+  }
+  for (;;) {
+    last = afterQuiet(call, last + DECISION_EVERY_MINUTES * 60_000);
+    if (last > now) return count;
+    count += 1;
+  }
+}
+
+/** When something began to wait, and how many calls were made for it. */
+export interface Called {
+  readonly first: number;
+  readonly sent: number;
+}
+
+function waitedSince(call: AttentionCall, now: number): number | null {
+  const since = Date.parse(call.since ?? "");
+  return Number.isFinite(since) && since <= now ? since : null;
+}
+
 /**
  * How far the calls of something that already waited when the watch began
  * had come: counted from when it began to wait, where that is known, so a
  * restart or a reload does not say the same thing over again (CO-128).
  */
-export function calledSoFar(
+export function calledSoFar(call: AttentionCall, now: number): Called {
+  const since = waitedSince(call, now);
+  if (since === null) return { first: now, sent: 1 };
+  return { first: since, sent: callsDue(call, since, now) };
+}
+
+/**
+ * Whether to call now, for the server's watch and an open office alike:
+ * `count` is which call it is, or 0 for none. `opening` is the first look,
+ * which only notes what already waits. Calls that came due together (the PC
+ * slept, the night ended) go out as one (ADR 0175).
+ */
+export function nextCall(
   call: AttentionCall,
+  known: Called | undefined,
   now: number,
-): { first: number; sent: number } {
-  const since = Date.parse(call.since ?? "");
-  if (!Number.isFinite(since) || since > now) return { first: now, sent: 1 };
-  const due = reminderMinutes(call).filter(
-    (minutes) => now - since >= minutes * 60_000,
-  );
-  return { first: since, sent: due.length };
+  opening: boolean,
+): { readonly called: Called; readonly count: number } {
+  if (!known && opening) return { called: calledSoFar(call, now), count: 0 };
+  const at = known ?? {
+    first: (call.kind === "decision" ? waitedSince(call, now) : null) ?? now,
+    sent: 0,
+  };
+  const due = quietAt(call, now) ? 0 : callsDue(call, at.first, now);
+  return due > at.sent
+    ? { called: { first: at.first, sent: due }, count: due }
+    : { called: at, count: 0 };
+}
+
+/**
+ * The page a call opens by itself: a decision's, where it is answered
+ * (ADR 0175). "" for a call the office opens.
+ */
+export function callPage(key: string): string {
+  const id = /^decision:[^:]*:([\w-]+)$/u.exec(key)?.[1];
+  return id ? `/report/${id}/` : "";
 }
 
 export interface AttentionNote {
@@ -380,7 +473,8 @@ export interface AttentionNote {
   readonly body: string;
   /**
    * The owner's words the work began with, for what stays on this PC (the
-   * Windows notification). Never sent elsewhere.
+   * Windows notification). Never sent elsewhere. A decision has none: its
+   * page is one touch away (ADR 0175).
    */
   readonly detail: string;
   /** The employee the call is from, so opening it opens their talk. */
@@ -458,9 +552,7 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
     }`,
     // Why it could not start stays on this PC with the owner's words.
     detail: [
-      call.about
-        ? `${call.kind === "decision" ? "問い" : "依頼"}:「${call.about}」`
-        : "",
+      call.about && call.kind !== "decision" ? `依頼:「${call.about}」` : "",
       call.kind === "missed" && call.reason ? `理由: ${call.reason}` : "",
     ]
       .filter(Boolean)

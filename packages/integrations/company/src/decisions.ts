@@ -15,6 +15,11 @@
  * and the pictures it takes to decide, and is one page the owner answers on.
  * The same question is not asked twice, and one the owner settled elsewhere
  * is withdrawn rather than left to be pressed later.
+ *
+ * Only a small decision takes its default (ADR 0175). One that leads to
+ * publishing, sending, money, what cannot be undone or a change of
+ * permissions waits for the owner past its deadline, and so does one whose
+ * record does not say.
  */
 
 export interface OwnerDecision {
@@ -52,6 +57,10 @@ export interface OwnerDecision {
    * undone or a change of permissions: nobody but the owner sorts it.
    */
   readonly outward?: boolean;
+  /** Past its deadline and waiting: the employee was told so (ADR 0175). */
+  readonly waitTold?: boolean;
+  /** When the secretary passed it: the owner has it from here. */
+  readonly passedAt?: string;
   /**
    * Whether it has reached the owner (ADR 0171): `pending` waits for the
    * secretary to look first. Absent on what was asked before, which the
@@ -91,6 +100,8 @@ export const BACKGROUND_LIMIT = 600;
 export const BACKGROUND_LEAST = 20;
 export const EFFECT_LIMIT = 160;
 export const IMAGE_LIMIT = 6;
+/** How many that took their default the owner is shown (ADR 0175). */
+export const DEFAULTED_SHOWN = 20;
 /** How long an answered question is still the same question (a week). */
 export const SAME_QUESTION_MS = 7 * 24 * 60 * 60_000;
 const MINUTES = { least: 10, most: 7 * 24 * 60, usual: 24 * 60 };
@@ -213,15 +224,37 @@ export function withOwner(decision: OwnerDecision): boolean {
 }
 
 /**
- * Decisions the owner has whose deadline has come. One the owner was never
- * shown takes no default: its time begins when it reaches them (ADR 0171).
+ * Whether it waits for the owner past its deadline (ADR 0175): all but one
+ * recorded as only choosing how to go on.
+ */
+export function waitsForOwner(decision: OwnerDecision): boolean {
+  return decision.outward !== false;
+}
+
+/** Decisions the owner has that wait on although their deadline has come. */
+export function waitingPastDeadline(
+  list: readonly OwnerDecision[],
+  now: Date,
+): OwnerDecision[] {
+  const at = now.toISOString();
+  return list.filter(
+    (one) => withOwner(one) && waitsForOwner(one) && one.deadline <= at,
+  );
+}
+
+/**
+ * Decisions that take their default now: the owner has them, their deadline
+ * has come and they do not wait (ADR 0175). One the owner was never shown
+ * takes no default: its time begins when it reaches them (ADR 0171).
  */
 export function dueDecisions(
   list: readonly OwnerDecision[],
   now: Date,
 ): OwnerDecision[] {
   const at = now.toISOString();
-  return list.filter((one) => withOwner(one) && one.deadline <= at);
+  return list.filter(
+    (one) => withOwner(one) && !waitsForOwner(one) && one.deadline <= at,
+  );
 }
 
 /** A question without what differs between two ways of writing it. */
@@ -304,6 +337,21 @@ export function defaultWords(decision: OwnerDecision, clock: string): string {
   return [
     `（OpenCEO から）社長は期限（${clock}）までに答えませんでした。あなたの質問「${decision.question}」は、既定の「${decision.options[decision.defaultOption] ?? ""}」で進めてください。`,
     `これは社長の答えでも承認でもありません。公開・送信・支払い・削除・権限の変更は、社長の言葉なしにしないでください。`,
+  ].join("\n");
+}
+
+/**
+ * That the deadline came and the decision still waits (ADR 0175), as
+ * OpenCEO's words. Said once.
+ */
+export function waitWords(decision: OwnerDecision, clock: string): string {
+  return [
+    `（OpenCEO から）期限（${clock}）になりましたが、社長はまだ答えていません。あなたの質問「${decision.question}」は${
+      decision.outward === true
+        ? "、公開・送信・支払い・取り消せない操作・権限の変更に関わるため"
+        : "、公開やお金などに関わるかどうかの記録がないため"
+    }、既定では進めず、社長の答えがあるまで待ちます。`,
+    `止めるのは、この答えが要る仕事だけです。ほかの仕事は続けてください。社長には OpenCEO が知らせ続けるので、聞き直しや出し直しは要りません。答えは社長の言葉として届きます。要らなくなったら withdraw_decision で取り下げてください。この知らせは1回だけです。`,
   ].join("\n");
 }
 

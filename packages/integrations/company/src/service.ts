@@ -278,7 +278,11 @@ import {
   askedBefore,
   decisionFrom,
   defaultWords,
+  DEFAULTED_SHOWN,
   dueDecisions,
+  waitWords,
+  waitingPastDeadline,
+  waitsForOwner,
   isOwnerDecision,
   ownerAnswerWords,
   returnedWords,
@@ -402,6 +406,7 @@ import type {
   ScheduleView,
   AutonomyView,
   DecisionView,
+  DefaultedView,
   AccountHoldView,
   DigestView,
   KeptView,
@@ -1113,7 +1118,13 @@ export class CompanyService {
       health: await this.atlasHealth(),
       ...(this.child ? { child: true } : {}),
       // What employees asked the owner to decide (ADR 0153).
-      ...(!this.child ? { decisions: await this.decisionViews() } : {}),
+      ...(!this.child
+        ? {
+            decisions: await this.decisionViews(),
+            defaulted: await this.defaultedViews(),
+            timeZone: this.timeZone,
+          }
+        : {}),
       // Accounts waiting for the owner's own check (ADR 0154).
       ...(!this.child ? { accountHolds: await this.accountHoldViews() } : {}),
       // The morning or evening report the owner has not read (ADR 0153).
@@ -1853,10 +1864,13 @@ export class CompanyService {
     const decision = asked.decision;
     const clock = clockIn(new Date(decision.deadline), this.timeZone);
     const fallback = decision.options[decision.defaultOption] ?? "";
+    const unanswered = waitsForOwner(decision)
+      ? "過ぎても、答えがあるまで待つ"
+      : `答えがなければ「${fallback}」`;
     await this.store.appendLog({
       from: caller.id,
       to: OWNER_SPEAKER,
-      text: `（社長への判断［${decision.project ?? ""}］: ${decision.question}／${decision.options.join("・")}／期限 ${clock}、答えがなければ「${fallback}」）`,
+      text: `（社長への判断［${decision.project ?? ""}］: ${decision.question}／${decision.options.join("・")}／期限 ${clock}、${unanswered}）`,
     });
     // Where nobody can sort, it reaches the owner at once.
     await this.sortWaiting().catch(async (error: unknown) => {
@@ -1871,7 +1885,7 @@ export class CompanyService {
       reply:
         passed?.triage === "pending"
           ? `受け付けました。先に秘書が見て、社長に通すか、あなたに返します（社長がもう決めていること・任された範囲のこと・文脈が足りないものは返ります）。社長に通ると、文脈つきの判断ページとして出ます（答えがなければ既定の「${fallback}」）。返事の文章で同じことを聞き直さず、返事には「判断を出しました」とだけ書いてください。`
-          : `社長の机に、文脈つきの判断ページとして出しました（期限 ${clock}、答えがなければ既定の「${fallback}」）。社長の答えは社長の言葉として届きます。返事の文章で同じことを聞き直さないでください。`,
+          : `社長の机に、文脈つきの判断ページとして出しました（期限 ${clock}、${unanswered}）。社長の答えは社長の言葉として届きます。返事の文章で同じことを聞き直さないでください。`,
     };
   }
 
@@ -2056,12 +2070,34 @@ export class CompanyService {
       options: one.options,
       defaultOption: one.defaultOption,
       deadline: one.deadline,
+      since: one.passedAt ?? one.at,
+      waits: waitsForOwner(one),
       ...(one.project ? { project: one.project } : {}),
       ...(one.background ? { background: one.background } : {}),
       ...(one.recommend !== undefined ? { recommend: one.recommend } : {}),
       ...(one.images?.length ? { images: one.images.length } : {}),
       ...(one.passedWhy ? { passedWhy: one.passedWhy } : {}),
     }));
+  }
+
+  /**
+   * The newest decisions that went on with their default, for the owner to
+   * look over afterwards, newest first (ADR 0175).
+   */
+  private async defaultedViews(): Promise<DefaultedView[]> {
+    const everybody = await this.store.employees();
+    return (await this.decisions())
+      .filter((one) => one.status === "defaulted")
+      .map((one) => ({
+        id: one.id,
+        name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
+        project: one.project ?? "",
+        question: one.question,
+        answer: one.options[one.answer ?? one.defaultOption] ?? "",
+        at: one.answeredAt ?? one.deadline,
+      }))
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, DEFAULTED_SHOWN);
   }
 
   /**
@@ -2125,6 +2161,7 @@ export class CompanyService {
           images: one.images?.length ?? 0,
           noImage: one.noImage ?? "",
           outward: one.outward === true,
+          waits: waitsForOwner(one),
           // Not yet the owner's to answer: shown as it is, without buttons.
           status:
             one.status === "open" && !withOwner(one) ? "withdrawn" : one.status,
@@ -2467,6 +2504,7 @@ export class CompanyService {
                 : {
                     ...one,
                     triage: "passed" as const,
+                    passedAt: at,
                     ...(sorter && why ? { passedWhy: why } : {}),
                     // The owner's time to answer begins when they have it.
                     deadline: new Date(
@@ -2827,50 +2865,69 @@ export class CompanyService {
   }
 
   /**
-   * Decisions past their deadline take their default, told to the employee
-   * as OpenCEO's words when they are free (ADR 0153).
+   * Decisions past their deadline (ADR 0153, ADR 0175): a small one takes
+   * its default, and one that leads outside goes on waiting. Either is told
+   * to the employee once, as OpenCEO's words, when they are free.
    */
   private async settleDecisions(): Promise<void> {
     const now = this.now();
-    let all = await this.decisions();
-    const due = new Set(dueDecisions(all, now).map((one) => one.id));
-    if (due.size > 0) {
-      all = all.map((one) =>
-        due.has(one.id)
-          ? {
-              ...one,
-              status: "defaulted",
-              answer: one.defaultOption,
-              answeredAt: now.toISOString(),
-              delivered: false,
-            }
-          : one,
+    await this.inDecisions(async () => {
+      const all = await this.decisions();
+      const due = new Set(dueDecisions(all, now).map((one) => one.id));
+      if (due.size === 0) return;
+      await this.saveDecisions(
+        all.map((one) =>
+          due.has(one.id)
+            ? {
+                ...one,
+                status: "defaulted" as const,
+                answer: one.defaultOption,
+                answeredAt: now.toISOString(),
+                delivered: false,
+              }
+            : one,
+        ),
       );
-      await this.saveDecisions(all);
-    }
-    for (const one of all) {
-      if (one.status !== "defaulted" || one.delivered !== false) continue;
+    });
+    const untold = (list: readonly OwnerDecision[]): OwnerDecision[] => [
+      ...list.filter(
+        (one) => one.status === "defaulted" && one.delivered === false,
+      ),
+      ...waitingPastDeadline(list, now).filter((one) => !one.waitTold),
+    ];
+    for (const { id } of untold(await this.decisions())) {
+      // Read again: the owner may have answered while another was told.
+      const one = untold(await this.decisions()).find((it) => it.id === id);
+      if (!one) continue;
       const profile = await this.store.employee(one.employeeId);
-      if (profile && !(await this.busy(profile.id))) {
+      if (profile) {
+        if (await this.busy(profile.id)) continue;
         if ((await this.restingOf(profile)) !== null) continue;
+        const clock = clockIn(new Date(one.deadline), this.timeZone);
         try {
           await this.startTurn(profile, {
-            said: defaultWords(
-              one,
-              clockIn(new Date(one.deadline), this.timeZone),
-            ),
+            said:
+              one.status === "defaulted"
+                ? defaultWords(one, clock)
+                : waitWords(one, clock),
             company: true,
           });
         } catch (error) {
           await this.store.diagnose(error).catch(() => undefined);
           continue;
         }
-      } else if (profile) continue;
-      await this.saveDecisions(
-        (await this.decisions()).map((other) =>
-          other.id === one.id ? { ...other, delivered: true } : other,
-        ),
-      );
+      }
+      await this.inDecisions(async () => {
+        await this.saveDecisions(
+          (await this.decisions()).map((other) =>
+            other.id !== id
+              ? other
+              : one.status === "defaulted"
+                ? { ...other, delivered: true }
+                : { ...other, waitTold: true },
+          ),
+        );
+      });
     }
   }
 
@@ -3199,6 +3256,9 @@ export class CompanyService {
       progress: autonomy.progress
         .filter((one) => one.at > since && one.at <= until)
         .map((one) => ({ name: nameOf(one.employeeId), line: one.line })),
+      defaulted: (view.defaulted ?? []).filter(
+        (one) => one.at > since && one.at <= until,
+      ),
       stopped: view.employees.flatMap((one) =>
         one.onLeave
           ? []

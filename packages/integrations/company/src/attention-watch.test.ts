@@ -109,6 +109,39 @@ test("a new call goes out once on every channel, even when one fails", async () 
   assert.deepEqual(sent, ["plain#1", "plain#2", "plain#3"]);
 });
 
+test("a decision is called until it is settled, and a restart does not call it at once (ADR 0175)", async () => {
+  // Minute 0 is 9:00 in Tokyo.
+  const decision: AttentionCall = {
+    ...call("decision:e1:d1", false),
+    kind: "decision",
+    since: new Date(0).toISOString(),
+    timeZone: "Asia/Tokyo",
+  };
+  const calls = { now: [] as AttentionCall[] };
+  const { watch, sent, at } = watchOf(calls);
+  await watch.tick();
+  calls.now = [decision];
+  for (const minute of [0, 10, 30, 149, 150, 270]) {
+    at(minute);
+    await watch.tick();
+  }
+  assert.deepEqual(
+    sent.map((one) => one.split("#")[1]),
+    ["1", "2", "3", "4", "5"],
+  );
+  calls.now = [];
+  at(390);
+  await watch.tick();
+  assert.equal(sent.length, 5, "answered, it is not called again");
+
+  const again = watchOf({ now: [decision] });
+  for (const minute of [300, 301, 302, 390, 391]) {
+    again.at(minute);
+    await again.watch.tick();
+  }
+  assert.deepEqual(again.sent, ["decision:e1:d1#6"]);
+});
+
 test("an urgent call is repeated on its plan, and forgotten once answered", async () => {
   const calls = { now: [] as AttentionCall[] };
   const { watch, sent, at } = watchOf(calls);

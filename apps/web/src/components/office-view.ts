@@ -2,6 +2,7 @@
 
 import { createElement, useEffect, useRef } from "react";
 import type { ReactElement } from "react";
+import { callPage } from "@openceo/integration-company";
 import { CompanyClient } from "@openceo/integration-company/client";
 import {
   atlasLink,
@@ -497,7 +498,7 @@ function notifyOwner(
     const options = {
       body: note.body,
       tag: note.tag,
-      data: trying ? {} : { call: note.tag },
+      data: trying ? {} : { call: note.tag, page: callPage(note.tag) },
       renotify: true,
       ...(note.urgent
         ? { requireInteraction: true, vibrate: [400, 150, 400, 150, 400] }
@@ -518,7 +519,10 @@ function notifyOwner(
         shown.onclick = () => {
           window.focus();
           shown.close();
-          if (!trying) touched(note.tag);
+          if (trying) return;
+          // A decision opens its own page, and the office stays (ADR 0175).
+          const page = callPage(note.tag);
+          if (!page || window.open(page, "_blank") === null) touched(note.tag);
         };
       } catch (error) {
         // A browser that shows them only through a worker, and has none.

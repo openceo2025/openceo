@@ -62,6 +62,8 @@ export const LINES = {
     needed: "{name}が社長の操作を待っています",
     /** {name} — a decision they asked for (ADR 0153). */
     decision: "{name}が決めてほしいことがあります",
+    /** Under it: touching it opens the decision's page (ADR 0175). */
+    decisionBody: "押すと、判断ページが開きます。",
     /** {name} — the report's own title: 朝の報告（12/07 08:00）(ADR 0153). */
     digest: "{name}",
     /** An account waiting for the owner's own check (ADR 0154). */
@@ -406,15 +408,19 @@ export const LINES = {
   },
   /** A decision an employee asked the owner for (ADR 0153). */
   decision: {
-    /** {name} {question} {deadline} {fallback} */
-    ask: "{name}が決めてほしいこと：\n{question}\n\n期限 {deadline}（答えがなければ「{fallback}」で進みます）",
+    /** {name} {question} {deadline} {unanswered} */
+    ask: "{name}が決めてほしいこと：\n{question}\n\n期限 {deadline}（{unanswered}）",
+    /** {fallback} — what becomes of a small one left unanswered. */
+    fallsBack: "答えがなければ「{fallback}」で進みます",
+    /** What becomes of one that leads outside (ADR 0175). */
+    waits: "過ぎても、答えがあるまで止めて待ちます",
     /**
      * With what it is about (ADR 0171).
      * {project} {name} {question} {background} {recommend} {passed}
-     * {deadline} {fallback}
+     * {deadline} {unanswered}
      */
     askWith:
-      "【{project}】{name}が決めてほしいこと：\n{question}\n\n{background}{recommend}{passed}\n\n期限 {deadline}（答えがなければ「{fallback}」で進みます）",
+      "【{project}】{name}が決めてほしいこと：\n{question}\n\n{background}{recommend}{passed}\n\n期限 {deadline}（{unanswered}）",
     /** {option} */
     recommend: "\nおすすめ：{option}",
     /** {why} */
@@ -427,6 +433,19 @@ export const LINES = {
     answered: "「{option}」と伝えました。",
     /** {error} */
     failed: "伝えられませんでした：{error}",
+  },
+  /** Decisions that went on with their default, unanswered (ADR 0175). */
+  defaulted: {
+    title: "既定で進めた判断",
+    head: "期限までに答えがなかったので、既定で進めた判断です。公開・お金・取り消せないものは、ここに入らず、答えを待っています。変えたいときは、その社員に話してください。",
+    empty:
+      "既定で進めた判断はまだありません。小さい判断だけが、期限が来ると既定で進みます。公開・お金・取り消せないものは、答えがあるまで待ちます。",
+    /** {at} {name} {project} {question} {answer} */
+    row: "・{at} {name}{project}：{question} → 「{answer}」",
+    /** {project} */
+    project: "［{project}］",
+    /** {name} {at} */
+    open: "開く：{name} {at}",
   },
   /** What was kept from the owner's desk (ADR 0171). */
   kept: {

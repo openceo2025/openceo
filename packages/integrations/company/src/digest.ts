@@ -49,6 +49,12 @@ export interface DigestInput {
     readonly name: string;
     readonly line: string;
   }[];
+  /** Decisions that went on with their default, unanswered (ADR 0175). */
+  readonly defaulted: readonly {
+    readonly name: string;
+    readonly question: string;
+    readonly answer: string;
+  }[];
   /** Who is stopped, why, and when back ("" when unknown). */
   readonly stopped: readonly {
     readonly name: string;
@@ -82,13 +88,24 @@ export function digestLines(input: DigestInput): {
   counts: [number, number, number];
 } {
   const moved = [
+    // First: the owner has not said a word about these.
+    ...input.defaulted.map(
+      (one) =>
+        `${one.name}「${short(one.question)}」は既定の「${short(one.answer)}」`,
+    ),
     ...input.requests.map((one) => `${one.name}「${short(one.said)}」`),
     ...input.work.map((one) => `${one.name}「${short(one.said)}」`),
     ...input.progress.map((one) => `${one.name}「${short(one.line, 24)}」`),
   ];
   const movedCount =
-    input.requests.length + input.work.length + input.progress.length;
+    input.defaulted.length +
+    input.requests.length +
+    input.work.length +
+    input.progress.length;
   const parts = [
+    input.defaulted.length
+      ? `既定で進めた判断${String(input.defaulted.length)}件`
+      : "",
     input.requests.length ? `依頼${String(input.requests.length)}件` : "",
     input.work.length ? `作業${String(input.work.length)}件` : "",
     input.progress.length ? `自律${String(input.progress.length)}件` : "",

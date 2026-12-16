@@ -232,6 +232,13 @@ export interface DecisionView {
   readonly options: readonly string[];
   readonly defaultOption: number;
   readonly deadline: string;
+  /** When it reached the owner, UTC ISO: its calls count from here. */
+  readonly since?: string;
+  /**
+   * It waits for the answer past its deadline (ADR 0175): it leads to
+   * publishing, money or what cannot be undone, or nobody recorded whether.
+   */
+  readonly waits?: boolean;
   /** Which project it is about, and what it is about (ADR 0171). */
   readonly project?: string;
   readonly background?: string;
@@ -241,6 +248,18 @@ export interface DecisionView {
   readonly images?: number;
   /** Why the secretary passed it, in one line. */
   readonly passedWhy?: string;
+}
+
+/** A decision that went on with its default, unanswered (ADR 0175). */
+export interface DefaultedView {
+  readonly id: string;
+  readonly name: string;
+  readonly project: string;
+  readonly question: string;
+  /** The answer it went on with. */
+  readonly answer: string;
+  /** When, UTC ISO. */
+  readonly at: string;
 }
 
 /** An account that waits for the owner's own check (ADR 0154). */
@@ -411,6 +430,10 @@ export interface CompanyView {
   readonly restart?: { readonly reserved: boolean };
   /** Decisions employees asked the owner for, still open (ADR 0153). */
   readonly decisions?: readonly DecisionView[];
+  /** The newest that went on with their default, newest first (ADR 0175). */
+  readonly defaulted?: readonly DefaultedView[];
+  /** The owner's clock; calls about decisions are quiet at night on it. */
+  readonly timeZone?: string;
   /** Accounts nobody touches until the owner passes their check (ADR 0154). */
   readonly accountHolds?: readonly AccountHoldView[];
   /** The morning or evening report the owner has not read (ADR 0153). */

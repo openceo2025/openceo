@@ -6,6 +6,8 @@ import {
   decisionFrom,
   defaultWords,
   dueDecisions,
+  waitWords,
+  waitingPastDeadline,
   ownerAnswerWords,
   returnedWords,
   sameQuestion,
@@ -123,6 +125,7 @@ const decision: OwnerDecision = {
   deadline: "2026-11-07T02:00:00.000Z",
   at: "2026-11-07T00:00:00.000Z",
   status: "open",
+  outward: false,
 };
 
 test("only decisions the owner has, past their deadline, are due", () => {
@@ -145,6 +148,33 @@ test("only decisions the owner has, past their deadline, are due", () => {
   assert.deepEqual(dueDecisions([waiting], late), []);
   assert.equal(withOwner({ ...decision, triage: "passed" }), true);
   assert.equal(withOwner({ ...decision, status: "withdrawn" }), false);
+});
+
+test("only a small decision takes its default; one that leads outside, or does not say, waits on (ADR 0175)", () => {
+  const late = new Date("2026-11-08T00:00:00.000Z");
+  const unsaid: OwnerDecision = { ...decision, id: "d3" };
+  delete (unsaid as { outward?: boolean }).outward;
+  const list: OwnerDecision[] = [
+    decision,
+    { ...decision, id: "d2", outward: true },
+    unsaid,
+    { ...decision, id: "d4", outward: true, triage: "pending" },
+    { ...decision, id: "d5", outward: true, status: "answered" },
+  ];
+  assert.deepEqual(
+    dueDecisions(list, late).map((one) => one.id),
+    ["d1"],
+  );
+  assert.deepEqual(
+    waitingPastDeadline(list, late).map((one) => one.id),
+    ["d2", "d3"],
+  );
+  assert.deepEqual(waitingPastDeadline(list, now), []);
+  const words = waitWords(list[1]!, "11/07 11:00");
+  assert.match(words, /^（OpenCEO から）期限（11\/07 11:00）/u);
+  assert.match(words, /既定では進めず、社長の答えがあるまで待ちます/u);
+  assert.match(words, /ほかの仕事は続けてください/u);
+  assert.match(waitWords(unsaid, ""), /記録がないため/u);
 });
 
 test("the same question written again is the same question (ADR 0171)", () => {

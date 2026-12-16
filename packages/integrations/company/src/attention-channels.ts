@@ -15,7 +15,7 @@
 
 import { spawn } from "node:child_process";
 
-import type { AttentionNote } from "./attention.ts";
+import { callPage, type AttentionNote } from "./attention.ts";
 
 export interface AttentionChannel {
   readonly name: string;
@@ -24,10 +24,13 @@ export interface AttentionChannel {
 
 /**
  * The office's address with the call in it (CO-076): the office opens the
- * talk the call is about. "" stays "".
+ * talk the call is about. A decision goes straight to the page it is
+ * answered on (ADR 0175). "" stays "".
  */
 export function callLink(office: string, note: AttentionNote): string {
   if (!office) return "";
+  const page = callPage(note.key);
+  if (page) return new URL(page, office).href;
   const at = office.split("#")[0] ?? office;
   return `${at}#call=${encodeURIComponent(note.key)}`;
 }
@@ -70,7 +73,7 @@ export function toastXml(note: AttentionNote, office: string): string {
     note.urgent
       ? `<audio src="ms-winsoundevent:Notification.Reminder"/>`
       : `<audio src="ms-winsoundevent:Notification.Default"/>`,
-    `<actions><action content="オフィスを開く" activationType="protocol" arguments="${open}"/></actions>`,
+    `<actions><action content="${note.kind === "decision" ? "判断ページを開く" : "オフィスを開く"}" activationType="protocol" arguments="${open}"/></actions>`,
     `</toast>`,
   ].join("");
 }

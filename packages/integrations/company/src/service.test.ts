@@ -4204,6 +4204,142 @@ test("a decision is a card the owner answers with one press; a default comes as 
   }
 });
 
+test("past its deadline a small decision takes its default and is listed; one that leads outside, or does not say, waits for the owner, said once (ADR 0175)", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  bridge.events = [
+    { kind: "message_completed", text: "分かりました。" },
+    { kind: "lifecycle", status: "completed" },
+  ];
+  bridge.final = { status: "completed", text: "分かりました。" };
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const store = new CompanyStore(dir);
+  let at = new Date("2026-10-19T03:00:00.000Z");
+  const start = (): CompanyService =>
+    new CompanyService({
+      store,
+      bridge,
+      constitution: null,
+      settleMs: 1,
+      now: () => at,
+      timeZone: "Asia/Tokyo",
+    });
+  let service = start();
+  try {
+    const sora = await service.hire(hireSora);
+    const nao = await service.hire({ ...hireSora, name: "ナオ" });
+    const base = {
+      turnId: "t0",
+      options: ["はい", "いいえ"],
+      defaultOption: 1,
+      at: "2026-10-19T01:00:00.000Z",
+      deadline: "2026-10-19T02:00:00.000Z",
+      status: "open",
+      project: "記事",
+    };
+    await store.saveCompanyRecord("decisions", {
+      decisions: [
+        {
+          ...base,
+          id: "small",
+          employeeId: sora.id,
+          question: "題は案Aにしますか？",
+          outward: false,
+          triage: "passed",
+          passedAt: "2026-10-19T01:30:00.000Z",
+        },
+        {
+          ...base,
+          id: "publish",
+          employeeId: sora.id,
+          question: "記事を公開してよいですか？",
+          outward: true,
+          triage: "passed",
+        },
+        // Kept from before the record said whether it leads outside.
+        {
+          ...base,
+          id: "unsaid",
+          employeeId: nao.id,
+          question: "続けてよいですか？",
+        },
+      ],
+    });
+    const before = await service.view();
+    assert.deepEqual(
+      before.decisions?.map((one) => [one.id, one.waits, one.since]),
+      [
+        ["small", false, "2026-10-19T01:30:00.000Z"],
+        ["publish", true, "2026-10-19T01:00:00.000Z"],
+        ["unsaid", true, "2026-10-19T01:00:00.000Z"],
+      ],
+    );
+    assert.deepEqual(before.defaulted, []);
+
+    // Each employee is told one thing at a time, when they are free.
+    for (let round = 0; round < 5; round += 1) {
+      await service.runRoutines();
+      await service.idle();
+    }
+    // Started again, nothing is told twice.
+    service = start();
+    at = new Date(at.getTime() + 26 * 3600_000);
+    for (let round = 0; round < 3; round += 1) {
+      await service.runRoutines();
+      await service.idle();
+    }
+    const told = async (id: string, text: string): Promise<number> =>
+      (await store.turnsOf(id)).filter((one) => one.said.includes(text)).length;
+    assert.equal(await told(sora.id, "既定の「いいえ」で進めてください"), 1);
+    assert.equal(await told(sora.id, "社長の答えがあるまで待ちます"), 1);
+    assert.equal(await told(nao.id, "社長の答えがあるまで待ちます"), 1);
+    assert.equal(await told(nao.id, "既定の"), 0);
+
+    const after = await service.view();
+    assert.deepEqual(
+      after.decisions?.map((one) => one.id),
+      ["publish", "unsaid"],
+    );
+    assert.deepEqual(after.defaulted, [
+      {
+        id: "small",
+        name: sora.name,
+        project: "記事",
+        question: "題は案Aにしますか？",
+        answer: "いいえ",
+        at: "2026-10-19T03:00:00.000Z",
+      },
+    ]);
+    const page = String((await service.reportPage("publish", "")).body);
+    assert.match(page, /過ぎても、答えがあるまで止めて待ちます/u);
+    assert.doesNotMatch(page, /答えがなければ、これで進みます/u);
+    assert.match(
+      String((await service.reportPage("small", "")).body),
+      /既定の「いいえ」で進んでいます/u,
+    );
+
+    // The owner answers long after the deadline: it arrives as their words.
+    await service.answerDecision("publish", { option: 0 });
+    const answered = await settledTurn(
+      store,
+      sora.id,
+      (one) => one.said.startsWith("社長の答え") && one.status === "completed",
+    );
+    assert.match(
+      answered?.said ?? "",
+      /記事を公開してよいですか？」に）: はい/u,
+    );
+    assert.ok(answered && ownersOwnTurn(answered));
+    assert.deepEqual(
+      (await service.view()).decisions?.map((one) => one.id),
+      ["unsaid"],
+    );
+  } finally {
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 /** A company on the owner's clock in Tokyo, at noon, with a clock to move. */
 async function autonomyCompany(start = "2026-10-19T03:00:00.000Z") {
   const bridge = new LimitBridge();

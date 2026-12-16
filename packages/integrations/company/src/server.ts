@@ -455,6 +455,9 @@ export async function reportResponse(
   rest: string,
 ): Promise<Response> {
   const access = await accessOf(request);
+  // A notification opens a decision's page by itself (ADR 0175): a browser
+  // not paired yet is shown the way to the office, where it is paired.
+  if (access instanceof SignInNeeded && rest === "") return signInPage(access);
   if (access instanceof ServiceRefusal) return plainPage(access);
   try {
     const served = await companyService().reportPage(id, rest);
@@ -475,6 +478,21 @@ export async function reportResponse(
       new ServiceRefusal("OpenCEO の内部でうまくいきませんでした。", 500),
     );
   }
+}
+
+function signInPage(error: SignInNeeded): Response {
+  return new Response(
+    `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenCEO</title></head><body style="font:16px/1.7 system-ui,sans-serif;margin:24px"><p>${error.message}</p><p><a href="/">OpenCEO を開いてつなぐ</a></p></body></html>`,
+    {
+      status: error.status,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'",
+      },
+    },
+  );
 }
 
 function plainPage(error: ServiceRefusal): Response {

@@ -71,13 +71,8 @@ export {
   lastRoomRow,
   roomExtraOf,
 } from "./limits.ts";
-export {
-  attentionCalls,
-  calledSoFar,
-  reminderMinutes,
-  worksThePc,
-} from "./attention.ts";
-export type { AttentionCall, CallKind } from "./attention.ts";
+export { attentionCalls, callPage, nextCall, worksThePc } from "./attention.ts";
+export type { AttentionCall, CallKind, Called } from "./attention.ts";
 export { DEFAULT_AUTONOMY, intervalText } from "./autonomy.ts";
 export type {
   AttentionView,
@@ -98,6 +93,7 @@ export type {
   AutonomyChange,
   AutonomyView,
   DecisionView,
+  DefaultedView,
   AccountHoldView,
   DigestView,
   ScheduleView,

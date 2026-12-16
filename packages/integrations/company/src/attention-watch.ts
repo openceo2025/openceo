@@ -5,19 +5,13 @@
  */
 
 import {
-  calledSoFar,
+  nextCall,
   noteFor,
-  reminderMinutes,
   type AttentionCall,
   type AttentionNote,
+  type Called,
 } from "./attention.ts";
 import type { AttentionChannel } from "./attention-channels.ts";
-
-interface Called {
-  readonly first: number;
-  /** How many calls were made. */
-  sent: number;
-}
 
 export class AttentionWatch {
   private readonly calls: () => Promise<readonly AttentionCall[]>;
@@ -70,20 +64,14 @@ export class AttentionWatch {
       this.started = true;
       const due: AttentionNote[] = [];
       for (const call of calls) {
-        const known = this.called.get(call.key);
-        if (!known) {
-          this.called.set(
-            call.key,
-            first ? calledSoFar(call, now) : { first: now, sent: 1 },
-          );
-          if (!first) due.push(noteFor(call, 1));
-          continue;
-        }
-        const at = reminderMinutes(call)[known.sent];
-        if (at !== undefined && now - known.first >= at * 60_000) {
-          known.sent += 1;
-          due.push(noteFor(call, known.sent));
-        }
+        const { called, count } = nextCall(
+          call,
+          this.called.get(call.key),
+          now,
+          first,
+        );
+        this.called.set(call.key, called);
+        if (count > 0) due.push(noteFor(call, count));
       }
       if (due.length > 0) {
         const channels = await this.channels();
