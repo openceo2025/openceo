@@ -11709,6 +11709,67 @@
         "packages/integrations/company/src/service.test.ts ADR 0173 tests",
         "packages/integrations/company/src/colleague-mcp.test.ts, packages/domain/src/look-stock.test.ts, apps/web/src/office/data/looks.test.ts"
       ]
+    },
+    {
+      "id": "CO-163",
+      "status": "done",
+      "priority": 400,
+      "milestone": "M4",
+      "agent_suitability": "low_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-163"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0088-the-owners-notes-of-10-18.md",
+        "docs/decisions/0103-desks-for-fifty-and-names-at-their-feet.md",
+        "docs/decisions/0122-seats-moved-by-drag.md",
+        "docs/decisions/0149-a-longer-room.md",
+        "docs/decisions/0174-seats-nobody-sits-in-are-free.md"
+      ],
+      "title": "A seat nobody sits in now is free to move to, and a gone employee's seat is not kept",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-162"],
+      "outcome": "Moving a seat no longer turns red over floor that looks empty. The office counts as taken only the seats people sit in now (and the tile above a room seat somebody sits in), not the first room seats as many as there are people. A seat saved for somebody who has gone is dropped from the view and the room-size check, and letting somebody go removes their seat from the layout.",
+      "scope": [
+        "standingTiles in the office counts the seats people sit in now, not roomSeats sliced by the number of people",
+        "The view's layout and the room-shrink check ignore seat keys of people who are not employed",
+        "Dismissing an employee removes their seat key from layout.json"
+      ],
+      "non_goals": [
+        "No rewrite of layout.json already saved: ghost keys are ignored when read",
+        "No change to which tiles a seat needs (floor and a desk tile beside it)",
+        "No change to the seats a new employee is given"
+      ],
+      "invariants": [],
+      "acceptance_criteria": [
+        "The room seat somebody was moved away from can be chosen for another person",
+        "The seat of somebody who left, and a tile under a seat key kept in a gone person's name, can be chosen",
+        "Somebody's present seat and the tile above a room seat somebody sits in are still refused",
+        "The view shows no seat of a gone employee, the room may be made shorter despite one, and dismissing removes the seat key",
+        "Existing tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-16 the owner reported that dragging a seat turned red over floor that was plainly empty, and asked whether old seat information remained.",
+        "apps/web/src/office/engine/company.test.ts CO-163 tests",
+        "packages/integrations/company/src/service.test.ts CO-163 test"
+      ]
     }
   ]
 }

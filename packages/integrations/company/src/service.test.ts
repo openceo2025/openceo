@@ -7956,6 +7956,44 @@ test("a seat is kept where the owner moved it (ADR 0088)", async () => {
   }
 });
 
+test("the seat of somebody who is gone is not kept, nor shown, nor in the room's way (CO-163, ADR 0174)", async () => {
+  const { service, store, cleanup } = await company(new ScriptedBridge());
+  try {
+    const sora = await service.hire(hireSora);
+    const kei = await service.hire({ ...hireSora, name: "ケイ" });
+    await service.setRoomSize({ extra: 1 });
+    await service.moveFurniture({ key: `seat:${sora.id}`, x: 4, y: 12 });
+    await service.moveFurniture({ key: `seat:${kei.id}`, x: 4, y: 30 });
+    // A seat left in the name of somebody who is no longer here, as a layout
+    // saved before this change may hold.
+    const ghost = "seat:00000000-0000-4000-8000-000000000000";
+    await store.saveLayout({
+      ...(await store.layout()),
+      [ghost]: { x: 6, y: 32 },
+      toolbox: { x: 2, y: 9 },
+    });
+    assert.deepEqual((await service.view()).layout, {
+      [`seat:${sora.id}`]: { x: 4, y: 12 },
+      [`seat:${kei.id}`]: { x: 4, y: 30 },
+      toolbox: { x: 2, y: 9 },
+    });
+    await service.dismiss(kei.id, { confirm: true });
+    // Letting somebody go takes their seat from the layout too.
+    assert.equal((await store.layout())[`seat:${kei.id}`], undefined);
+    assert.deepEqual((await service.view()).layout, {
+      [`seat:${sora.id}`]: { x: 4, y: 12 },
+      toolbox: { x: 2, y: 9 },
+    });
+    // Nobody here sits in the added rows: the room may be shorter, the
+    // ghost's seat there notwithstanding.
+    assert.deepEqual(await service.setRoomSize({ extra: 0 }), {
+      roomExtra: 0,
+    });
+  } finally {
+    await cleanup();
+  }
+});
+
 test("the child's room refuses every setting, and says so on its view", async () => {
   const { service, store, profile, cleanup } = await childCompany(
     new ScriptedBridge(),
