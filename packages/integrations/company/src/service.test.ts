@@ -5844,6 +5844,257 @@ test("each agency is offered the default and the models its tool listed", async 
   }
 });
 
+// ------------------------------- hiring on the owner's words (ADR 0173)
+
+/** Runs that stay open, with the models Mind Atlas found. */
+class HeldModelBridge extends HeldBridge {
+  async modelOptions() {
+    return await new ModelBridge().modelOptions();
+  }
+}
+
+async function hiringCompany() {
+  const bridge = new HeldModelBridge();
+  bridge.final = { status: "completed", text: "迎えました。" };
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const store = new CompanyStore(dir);
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    colleagueServer: {
+      command: "node",
+      args: ["colleague-mcp.js"],
+      origin: "http://127.0.0.1:3000",
+    },
+  });
+  return {
+    bridge,
+    store,
+    service,
+    cleanup: async () => {
+      bridge.release();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+interface HireAnswer {
+  hired: boolean;
+  reason?: string;
+  employee?: {
+    name: string;
+    model: string;
+    effort: string;
+    access: string;
+    posting: string;
+    team?: string;
+  };
+  asked?: number;
+  hired_on_these_words?: number;
+  remaining?: number;
+  owner_requests?: { owner_request: string; people: number }[];
+}
+
+test("an employee hires on the owner's words, as many as they said and no more (ADR 0173)", async () => {
+  const { bridge, store, service, cleanup } = await hiringCompany();
+  try {
+    const sora = await service.hire(hireSora);
+    await service.saveTeams({
+      basedOn: "",
+      teams: [{ name: "調査チーム", members: [sora.id], leaders: [sora.id] }],
+    });
+    const asked = await service.talk(sora.id, {
+      text: "調査チームに２人追加して。モデルは Opus 5.5、本気度は high で",
+    });
+    const token = tokenOf(bridge.started[0]);
+    const hire = async (args: Record<string, unknown>) =>
+      (await service.useTool(token, {
+        tool: "hire_colleague",
+        args,
+      })) as HireAnswer;
+    const opus = {
+      agency: "anthropic-plan",
+      model: "claude-opus-5-5",
+      effort: "high",
+    };
+
+    // What cannot be hired says why, and hires nobody.
+    assert.match(
+      (await hire({ agency: "anthropic-plan" })).reason ?? "",
+      /model（モデル）を、社長の言葉どおりに/u,
+    );
+    assert.match(
+      (await hire({ ...opus, agency: "somebody" })).reason ?? "",
+      /agency（派遣元）は/u,
+    );
+    assert.match(
+      (await hire({ ...opus, model: "claude-nobody-9" })).reason ?? "",
+      /モデルの一覧にありません/u,
+    );
+    assert.match(
+      (await hire({ ...opus, effort: "frantic" })).reason ?? "",
+      /考える深さは/u,
+    );
+    assert.match(
+      (await hire({ ...opus, team: "ないチーム" })).reason ?? "",
+      /というチームはありません/u,
+    );
+    assert.match(
+      (await hire({ ...opus, name: "ソラ" })).reason ?? "",
+      /もういます/u,
+    );
+    assert.equal((await store.employees()).length, 1);
+
+    // The first: a free candidate name, a free look, into the team.
+    const first = await hire({ ...opus, team: "調査チーム" });
+    assert.equal(first.hired, true);
+    assert.deepEqual(first.employee, {
+      name: "ユイ",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+      model: "claude-opus-5-5",
+      effort: "high",
+      access: "careful",
+      posting: "forbidden",
+      team: "調査チーム",
+    });
+    assert.deepEqual(
+      [first.asked, first.hired_on_these_words, first.remaining],
+      [2, 1, 1],
+    );
+    const yui = (await store.employees()).find((one) => one.name === "ユイ");
+    assert.ok(yui);
+    assert.match(yui.look, /^look-\d{5}$/u);
+    // The least without asking, and no posting: only the owner's screen widens.
+    assert.equal((await store.access())[yui.id], "careful");
+    const row = (await service.permissionsView()).employees.find(
+      (one) => one.id === yui.id,
+    );
+    assert.equal(row?.access, "careful");
+    assert.equal(row?.postingLevel, "forbidden");
+    const team = (await service.teams()).teams.teams[0];
+    assert.deepEqual(team?.members, [sora.id, yui.id]);
+    assert.deepEqual(team?.leaders, [sora.id]);
+    assert.match(
+      (await store.companyLog()).at(-1)?.text ?? "",
+      /^ユイ を迎えました（社長の依頼で）: .*モデル claude-opus-5-5、本気度 high、チーム「調査チーム」。作業中の確認は「慎重」、外への発信は「禁止」.*社長の言葉（.* UTC）: 「調査チームに２人追加して。.*（この言葉の 2 人のうち 1 人目）$/u,
+    );
+
+    // The second, by name; then the owner's number is used up.
+    const second = await hire({ ...opus, name: "ミナト" });
+    assert.equal(second.hired, true);
+    assert.equal(second.employee?.name, "ミナト");
+    assert.equal(second.employee?.team, undefined);
+    assert.equal(second.remaining, 0);
+    assert.notEqual(
+      (await store.employees()).find((one) => one.name === "ミナト")?.look,
+      yui.look,
+    );
+    const third = await hire(opus);
+    assert.equal(third.hired, false);
+    assert.match(third.reason ?? "", /2 人までで、もう 2 人を迎えています/u);
+    assert.equal((await store.employees()).length, 3);
+
+    // Once the owner's request has ended, nobody is hired.
+    bridge.release();
+    await asked.done;
+    const after = await hire(opus);
+    assert.equal(after.hired, false);
+    assert.match(after.reason ?? "", /社長がこの会話で/u);
+    assert.equal((await store.employees()).length, 3);
+    await service.idle();
+  } finally {
+    await cleanup();
+  }
+});
+
+test("words that name no number hire nobody; an earlier request of the owner's to them can be named (ADR 0173)", async () => {
+  const { bridge, store, service, cleanup } = await hiringCompany();
+  try {
+    const sora = await service.hire(hireSora);
+    const aoi = await service.hire({ ...hireSora, name: "アオイ" });
+    const opus = { agency: "anthropic-plan", model: "claude-opus-5-5" };
+
+    const earlier = await service.talk(sora.id, {
+      text: "秘書をもうひとり迎えて。Opus 5.5 で",
+    });
+    bridge.release();
+    await earlier.done;
+
+    // A later conversation whose words ask for nobody.
+    const later = await service.talk(sora.id, { text: "再起動していいよ" });
+    const token = tokenOf(bridge.started[1]);
+    const hire = async (as: string, args: Record<string, unknown>) =>
+      (await service.useTool(as, {
+        tool: "hire_colleague",
+        args,
+      })) as HireAnswer;
+    const none = await hire(token, opus);
+    assert.equal(none.hired, false);
+    assert.match(none.reason ?? "", /迎える人数.*がそろっていません/u);
+    assert.deepEqual(
+      none.owner_requests?.map((one) => [one.owner_request, one.people]),
+      [
+        [later.turn.id, 0],
+        [earlier.turn.id, 1],
+      ],
+    );
+    assert.equal((await store.employees()).length, 2);
+
+    // Somebody else cannot hire on the owner's words to ソラ.
+    const other = await service.talk(aoi.id, { text: "やあ" });
+    const aoiToken = tokenOf(bridge.started[2]);
+    const stolen = await hire(aoiToken, {
+      ...opus,
+      owner_request: earlier.turn.id,
+    });
+    assert.equal(stolen.hired, false);
+    assert.match(stolen.reason ?? "", /頼んだ言葉が見つかりません/u);
+    assert.match(
+      (await hire(token, { ...opus, owner_request: "no-such-turn" })).reason ??
+        "",
+      /頼んだ言葉が見つかりません/u,
+    );
+    assert.equal((await store.employees()).length, 2);
+
+    // Named, the earlier words hire the one they asked for, once.
+    const hired = await hire(token, {
+      ...opus,
+      owner_request: earlier.turn.id,
+    });
+    assert.equal(hired.hired, true);
+    assert.equal(hired.employee?.effort, "");
+    assert.deepEqual([hired.asked, hired.remaining], [1, 0]);
+    const again = await hire(token, {
+      ...opus,
+      owner_request: earlier.turn.id,
+    });
+    assert.match(again.reason ?? "", /1 人までで、もう 1 人を迎えています/u);
+    assert.equal((await store.employees()).length, 3);
+
+    bridge.release();
+    await later.done;
+    await other.done;
+    await service.idle();
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the child's room hires nobody (ADR 0091, 0173)", async () => {
+  const { service, cleanup } = await childCompany(new ScriptedBridge());
+  try {
+    await assert.rejects(
+      service.useTool("x".repeat(64), { tool: "hire_colleague", args: {} }),
+      /この部屋では/u,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 test("6.2 Sol and Astra can be hired, saved and passed unchanged to the CLI route", async () => {
   const bridge = new ModelBridge();
   bridge.events = [{ kind: "lifecycle", status: "completed" }];
@@ -11059,6 +11310,7 @@ test("a run is offered the tools and brief its role uses (CO-139)", async () => 
     ).done;
     const member = offOf(0);
     assert.ok(member.includes("set_team"));
+    assert.ok(member.includes("hire_colleague"));
     assert.ok(member.includes("add_project"));
     assert.ok(member.includes("publisher_publish"));
     assert.ok(
@@ -11095,6 +11347,7 @@ test("a run is offered the tools and brief its role uses (CO-139)", async () => 
     ).done;
     const leader = offOf(2);
     assert.ok(!leader.includes("set_team"));
+    assert.ok(!leader.includes("hire_colleague"));
     assert.ok(leader.includes("publisher_publish"));
   } finally {
     await cleanup();

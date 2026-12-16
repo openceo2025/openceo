@@ -11641,6 +11641,74 @@
         "packages/integrations/company/src/service.test.ts ADR 0171 tests",
         "packages/integrations/company/src/sorting.test.ts, decisions.test.ts, brief.test.ts"
       ]
+    },
+    {
+      "id": "CO-162",
+      "status": "done",
+      "priority": 400,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-162"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0079-models-access-and-erasing.md",
+        "docs/decisions/0100-conversation-publisher-authority.md",
+        "docs/decisions/0111-teams-and-team-leaders.md",
+        "docs/decisions/0153-a-company-that-keeps-moving.md",
+        "docs/decisions/0173-hiring-on-the-owners-words.md"
+      ],
+      "title": "An employee the owner asked hires colleagues on the owner's words, no more than the number they said",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-160"],
+      "outcome": "When the owner asks an employee in conversation to add people (how many, which model, how hard they think), that employee hires them one at a time with hire_colleague through the same door as the owner's screen. The server finds the owner's own words to that employee, requires them to ask for people and to say a number, and refuses to hire more than that number on them. Whoever arrives asks before every change and may not post until the owner's screen widens it, and the company's conversation records each hire with the owner's words.",
+      "scope": [
+        "hire_colleague in the colleague tools: agency, model, tool, effort, team, name, owner_request; offered to the secretary and team leaders, refused in the child's room",
+        "The owner's words are found as for a post (this conversation, the conversation the work came from, or a named request of the last day) and must be words said to the caller",
+        "The number of people is read from the words and hires are counted against the owner's turn in hires.json, one call at a time",
+        "Access careful and posting forbidden for whoever is hired this way; no argument widens either",
+        "A free candidate name and a free look from the stock are chosen by the server; the stock's ids are kept in the domain and held equal to the office's by a test",
+        "The employee brief and the tool description say when and how to hire"
+      ],
+      "non_goals": [
+        "No change to the owner's hiring screen or its defaults",
+        "No check that the model, effort or team are the ones the owner said: the record in the company's conversation is how the owner checks",
+        "No check of plan limits or payment",
+        "No writing of the organization table by the tool",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "While the owner's request runs, the asked employee hires up to the number the owner's words say and is refused beyond it",
+        "Words without a number of people, a colleague's words, another employee's owner request and an ended request hire nobody",
+        "A hired employee has access careful and posting forbidden, joins the named team as a member and is written to the company's conversation with the owner's words",
+        "The child's room neither offers nor answers the tool",
+        "Existing tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-16 the owner asked an employee to add six people to two teams and had to be sent to the hiring screen; the owner adopted the practice to hire on their words and asked for the tool.",
+        "packages/integrations/company/src/hiring.test.ts",
+        "packages/integrations/company/src/service.test.ts ADR 0173 tests",
+        "packages/integrations/company/src/colleague-mcp.test.ts, packages/domain/src/look-stock.test.ts, apps/web/src/office/data/looks.test.ts"
+      ]
     }
   ]
 }

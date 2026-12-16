@@ -74,6 +74,7 @@ import {
   TOOL_LABELS,
   agencyOf,
   cleanName,
+  freeLook,
   isAgencyKind,
   isLocalAgency,
   isToolKind,
@@ -83,6 +84,13 @@ import {
   type EmployeeState,
   type MemoryEntry,
 } from "@openceo/domain";
+import {
+  NARROWEST_ACCESS,
+  asksToHire,
+  freeName,
+  hireRecordsFrom,
+  peopleAsked,
+} from "./hiring.ts";
 import { runTokens, threadTotalsOf, type ThreadTotals } from "./run-usage.ts";
 import { windowsRunProcesses, type RunProcessesPort } from "./run-processes.ts";
 
@@ -8131,6 +8139,231 @@ export class CompanyService {
     };
   }
 
+  // -------------------------------------- hiring on the owner's words (0173)
+
+  /** One hire at a time, so the count is checked against the newest. */
+  private hireWrites: Promise<unknown> = Promise.resolve();
+
+  /**
+   * An employee the owner asked hires one colleague (ADR 0173), through the
+   * same door as the owner's screen (`hire`), so the room's limit, the model
+   * list and the effort levels are checked as there.
+   *
+   * Only the employee the owner spoke to, while that request runs, and only
+   * on the owner's own words: this conversation's, the conversation their
+   * work came from, or an earlier one of the last day they name with
+   * `owner_request`. The words must ask for somebody to join and say how
+   * many, and no more than that are hired on them, counted across calls.
+   * Whoever arrives may do the least without asking (careful) and may not
+   * post; only the owner's screen widens either. The company's conversation
+   * says who was hired, on what, and on which words.
+   */
+  private async hireColleagueFor(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const write = this.hireWrites.then(() =>
+      this.hireColleagueOnce(token, args),
+    );
+    this.hireWrites = write.catch(() => undefined);
+    return await write;
+  }
+
+  private async hireColleagueOnce(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const caller = await this.requireEmployee(await this.requireCaller(token));
+    const latest = await this.store.latestTurn(caller.id);
+    if (!latest || !(await this.ownerAsked(caller.id))) {
+      return {
+        hired: false,
+        reason:
+          "社員を迎えられるのは、社長がこの会話で、人数・モデル・本気度をはっきり頼んだときだけです。社長に提案してください。",
+      };
+    }
+    // The owner's recent words to them, to name one with owner_request.
+    const requests = async () =>
+      (await this.ownerTurns(caller.id)).map((one) => ({
+        owner_request: one.id,
+        said: one.said.slice(0, 300),
+        at: one.startedAt,
+        people: asksToHire(one.said) ? peopleAsked(one.said) : 0,
+      }));
+    let words: OwnerWords | undefined;
+    try {
+      words = await this.ownerWordsFor(
+        caller.id,
+        latest,
+        args["owner_request"],
+      );
+    } catch {
+      words = undefined;
+    }
+    // Only the employee the owner spoke to: not work handed on from another.
+    const spoken = words ? await this.store.turn(words.turnId) : null;
+    if (!words || spoken?.employeeId !== caller.id) {
+      return {
+        hired: false,
+        reason:
+          "社長があなたに社員を迎えるよう頼んだ言葉が見つかりません。24時間以内の社長の言葉なら、owner_requests から選んで owner_request に渡してください。同僚の言葉や、あなた自身の言葉では迎えられません。",
+        owner_requests: await requests(),
+      };
+    }
+    const quote = `「${words.said.slice(0, 200)}${words.said.length > 200 ? "…" : ""}」`;
+    const asked = asksToHire(words.said) ? peopleAsked(words.said) : 0;
+    if (asked === 0) {
+      return {
+        hired: false,
+        reason: `この社長の言葉には、迎える人数（「2人」など）と、迎える・追加するという頼みがそろっていません: ${quote}。頼まれた言葉がほかにあれば、owner_requests から選んで owner_request に渡してください。なければ、人数・モデル・本気度を社長に聞いてください。`,
+        owner_requests: await requests(),
+      };
+    }
+    const hires = hireRecordsFrom(await this.store.companyRecord("hires"));
+    const used = hires.filter((one) => one.turnId === words.turnId).length;
+    if (used >= asked) {
+      return {
+        hired: false,
+        reason: `この社長の言葉で迎えられるのは ${String(asked)} 人までで、もう ${String(used)} 人を迎えています。これ以上は、社長に頼まれてからです。`,
+        asked,
+        hired_on_these_words: used,
+      };
+    }
+    const agency = args["agency"];
+    if (!isAgencyKind(agency)) {
+      return {
+        hired: false,
+        reason: `agency（派遣元）は ${AGENCY_KINDS.join("、")} のどれかです。社長の言葉どおりに選んでください。`,
+      };
+    }
+    const tool = args["tool"] ?? agencyOf(agency).tools[0];
+    const model = typeof args["model"] === "string" ? args["model"].trim() : "";
+    if (!model) {
+      return {
+        hired: false,
+        reason:
+          "model（モデル）を、社長の言葉どおりに書いてください。既定のモデルでは迎えません。",
+      };
+    }
+    const effort =
+      typeof args["effort"] === "string" ? args["effort"].trim() : "";
+    const everybody = await this.store.employees();
+    const taken = everybody.map((one) => one.name);
+    const given = args["name"];
+    const name =
+      given === undefined || given === null || given === ""
+        ? freeName(taken)
+        : cleanName(given);
+    if (!name) {
+      return {
+        hired: false,
+        reason:
+          given === undefined || given === null || given === ""
+            ? "候補の名前がもう残っていません。name に、いまの社員と重ならない名前を書いてください。"
+            : "name（名前）は1〜20文字で書いてください。",
+      };
+    }
+    if (taken.includes(name)) {
+      return {
+        hired: false,
+        reason: `「${name}」という社員は、もういます。同じ名前では迎えません。name を変えるか、省いてください。`,
+      };
+    }
+    const wantedTeam =
+      typeof args["team"] === "string" ? args["team"].trim() : "";
+    if (
+      wantedTeam &&
+      !(await this.store.teams()).teams.some((one) => one.name === wantedTeam)
+    ) {
+      return {
+        hired: false,
+        reason: `「${wantedTeam}」というチームはありません。先に set_team で作るか、名前を確かめてください。まだだれも迎えていません。`,
+      };
+    }
+    let hired: EmployeeView;
+    try {
+      hired = await this.hire({
+        name,
+        look: freeLook(everybody.map((one) => one.look)),
+        agency,
+        tool,
+        model,
+        effort,
+        // The least there is (ADR 0173): only the owner's screen widens it.
+        access: NARROWEST_ACCESS,
+      });
+    } catch (error) {
+      if (error instanceof ServiceRefusal)
+        return { hired: false, reason: error.message };
+      throw error;
+    }
+    const at = this.now().toISOString();
+    await this.store.saveCompanyRecord("hires", {
+      hires: [
+        ...hires,
+        {
+          turnId: words.turnId,
+          employeeId: hired.id,
+          name: hired.name,
+          by: caller.id,
+          at,
+        },
+      ],
+    });
+    // Into the team, as a member: its leaders and its words stay.
+    let joined = "";
+    let teamProblem = "";
+    if (wantedTeam) {
+      const current = await this.store.teams();
+      const team = current.teams.find((one) => one.name === wantedTeam);
+      const teams = team
+        ? teamsFrom(
+            current.teams.map((one) =>
+              one === team
+                ? { ...one, members: [...one.members, hired.id] }
+                : one,
+            ),
+            [...everybody.map((one) => one.id), hired.id],
+            at,
+            () => globalThis.crypto.randomUUID(),
+          )
+        : "チームがなくなっていました。";
+      if (typeof teams === "string") teamProblem = teams;
+      else {
+        await this.store.saveTeams(teams);
+        await this.refreshDirectory();
+        joined = wantedTeam;
+      }
+    }
+    const count = used + 1;
+    await this.store.appendLog({
+      from: caller.id,
+      to: EVERYBODY,
+      text: `${hired.name} を迎えました（社長の依頼で）: ${hired.agencyLabel}、${hired.toolLabel}、モデル ${hired.model}、本気度 ${hired.effort || "既定"}${joined ? `、チーム「${joined}」` : ""}。作業中の確認は「慎重」、外への発信は「${POSTING_LEVEL_LABELS[DEFAULT_POSTING_LEVEL]}」で、広げられるのは社長の画面だけです。社長の言葉（${words.at.slice(0, 16).replace("T", " ")} UTC）: ${quote}（この言葉の ${String(asked)} 人のうち ${String(count)} 人目）`,
+    });
+    return {
+      hired: true,
+      employee: {
+        name: hired.name,
+        agency: hired.agency,
+        tool: hired.tool,
+        model: hired.model,
+        effort: hired.effort,
+        access: NARROWEST_ACCESS,
+        posting: DEFAULT_POSTING_LEVEL,
+        ...(joined ? { team: joined } : {}),
+      },
+      ...(teamProblem
+        ? {
+            team_problem: `迎えましたが、チームには入れられませんでした（${teamProblem}）。set_team で入れてください。`,
+          }
+        : {}),
+      asked,
+      hired_on_these_words: count,
+      remaining: asked - count,
+    };
+  }
+
   /** An employee reads the whole organization table (`read_org_table`). */
   private async readOrgTableFor(
     token: unknown,
@@ -10647,6 +10880,7 @@ export class CompanyService {
         "read_org_table",
         "edit_org_table",
         "set_team",
+        "hire_colleague",
         "open_preview",
         "publish_report",
         "reserve_foundation",
@@ -10781,6 +11015,8 @@ export class CompanyService {
         return await this.editOrgTableFor(token, args);
       case "set_team":
         return await this.setTeamFor(token, args);
+      case "hire_colleague":
+        return await this.hireColleagueFor(token, args);
       case "assign_work":
         return await this.assignWork(token, args);
       case "list_practices": {

@@ -144,6 +144,8 @@ test("the colleague tools call the company with the run's token and pass the ans
         "read_org_table",
         "edit_org_table",
         "set_team",
+        // Hiring on the owner's words (ADR 0173).
+        "hire_colleague",
         "assign_work",
         "note_my_duty",
         "forget_my_duty",
@@ -291,6 +293,7 @@ test("the child's room offers only the tools that work on its one folder", async
       "read_org_table",
       "edit_org_table",
       "set_team",
+      "hire_colleague",
     ]) {
       const refused = await ask("tools/call", {
         name,

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { HIRE_LOOK_STOCK } from "@openceo/domain";
+
 import {
   LOOK_DISTANCE,
   LOOK_STOCK,
@@ -10,6 +12,13 @@ import {
 } from "./looks.ts";
 
 const partsOf = (id: string) => id.slice("look-".length).split("");
+
+test("the server's copy of the stock is this stock (ADR 0173)", () => {
+  // The server picks a look when an employee hires on the owner's words. It
+  // cannot read this file, so the domain keeps the ids; they must be the
+  // looks the office can draw.
+  assert.deepEqual(HIRE_LOOK_STOCK, LOOK_STOCK);
+});
 
 test("the stock holds its number of looks, none the same", () => {
   assert.equal(LOOK_STOCK.length, LOOK_STOCK_SIZE);

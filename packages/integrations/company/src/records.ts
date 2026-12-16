@@ -358,7 +358,8 @@ export type RecordName =
   | "routines"
   | "account-holds"
   | "toolkit"
-  | "sorting";
+  | "sorting"
+  | "hires";
 
 /** Telling whoever assigned work that it ended, until it is told. */
 export interface WorkNotice {

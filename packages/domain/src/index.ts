@@ -282,6 +282,14 @@ export {
 export type { UtcTimestamp } from "./values/timestamp.ts";
 
 export {
+  HIRE_LOOK_DISTANCE,
+  HIRE_LOOK_STOCK,
+  HIRE_LOOK_STOCK_SIZE,
+  LOOK_PART_SIZES,
+  freeLook,
+} from "./look-stock.ts";
+
+export {
   AGENCIES,
   AGENCY_KINDS,
   CANDIDATE_NAMES,

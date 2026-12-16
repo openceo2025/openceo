@@ -236,6 +236,7 @@ export const COMPANY_SHAPE_TOOLS: ReadonlySet<string> = new Set([
   "set_role",
   "edit_org_table",
   "set_team",
+  "hire_colleague",
 ]);
 
 /** Publisher's tools and the posting records: for posting work only. */
