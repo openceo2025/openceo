@@ -19,6 +19,7 @@ export type CallKind =
   | "question"
   | "reply"
   | "fallen"
+  | "credit"
   | "needed"
   | "missed"
   | "decision"
@@ -179,6 +180,15 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
         "signin",
         working || (turn?.computerUse === true && turn.status === "failed"),
       );
+    // Their agency's money ran out (ADR 0178): one call for the failure that
+    // says so, until the owner has read it. Nothing else wakes them, so no
+    // more failures come to call again.
+    if (employee.outOfCredit && turn && turn.status === "failed") {
+      const read =
+        (employee.lastTurnSeen === true && !turn.from) ||
+        (inbox ?? []).some((entry) => entry.turn.id === turn.id && entry.seen);
+      if (!read) call("credit", turn.id, false, turn);
+    }
     // They said the owner must act for the work to go on (ADR 0104), and
     // it is not out of date (CO-108).
     const needed = (employee.pending ?? []).find(
@@ -202,7 +212,8 @@ export function attentionCalls(view: CompanyView): AttentionCall[] {
     }
     // A scheduled run that could not start (CO-120, ADR 0139). Not while
     // they sleep: a plan's limit carries the run on by itself (ADR 0110).
-    if (!employee.resting)
+    // Nor out of credit: the one credit call says it (ADR 0178).
+    if (!employee.resting && !employee.outOfCredit)
       for (const one of missedStarts(employee))
         // It never began, so it works nothing.
         call("missed", one.id, false, one.turn, {
@@ -491,6 +502,7 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
     question: `${call.name}が質問しています`,
     reply: `【返信あり】${call.name}から返事があります`,
     fallen: `${call.name}が倒れています（ログインが切れました）`,
+    credit: `${call.name}の派遣元の残高が切れています`,
     needed: `${call.name}が社長の操作を待っています`,
     missed: `${call.name}の予定が始まれませんでした`,
     decision: `${call.name}が決めてほしいことがあります`,
@@ -544,11 +556,13 @@ export function noteFor(call: AttentionCall, count: number): AttentionNote {
         ? "PC やブラウザを使う作業の途中で、社長の返事を待っています。開くと、この件の話が出ます。"
         : call.kind === "fallen"
           ? "開いて、起こしてください。"
-          : call.kind === "missed"
-            ? "予定の時刻に起動できず、この回は何もしていません。開くと、この件の話が出ます。"
-            : call.kind === "decision"
-              ? "開くと、問いと答えのボタンが出ます。"
-              : "開くと、この件の話が出ます。"
+          : call.kind === "credit"
+            ? "入金するか、社員管理でモデルを変えてください。それまで自動では起こしません。"
+            : call.kind === "missed"
+              ? "予定の時刻に起動できず、この回は何もしていません。開くと、この件の話が出ます。"
+              : call.kind === "decision"
+                ? "開くと、問いと答えのボタンが出ます。"
+                : "開くと、この件の話が出ます。"
     }`,
     // Why it could not start stays on this PC with the owner's words.
     detail: [
