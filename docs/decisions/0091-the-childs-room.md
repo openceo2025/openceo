@@ -2,7 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-10-19
-- Relates to: [0057](0057-phone-on-the-home-wifi.md)、[0063](0063-company-conversation.md)、[0064](0064-real-work-with-approvals.md)、[0080](0080-assignments-leave-and-a-quieter-room.md)、[0089](0089-spaces-for-projects-and-people.md)、[0090](0090-the-owners-notes-of-10-19.md)
+- Relates to: [0057](0057-phone-on-the-home-wifi.md)、[0063](0063-company-conversation.md)、[0064](0064-real-work-with-approvals.md)、[0080](0080-assignments-leave-and-a-quieter-room.md)、[0089](0089-spaces-for-projects-and-people.md)、[0090](0090-the-owners-notes-of-10-19.md)、[0179](0179-rooms-in-one-company-and-a-lobby.md)
+- 2026-12-17: [0179](0179-rooms-in-one-company-and-a-lobby.md) で、この部屋は会社の部屋の1つ（「離れ」）として社長のロビーに並ぶことになりました。この ADR の分離（記録・プロセス・道具・ブリッジ、子どもに会社と Mind Atlas を見せない）はそのままです。
 
 ## Context
 
