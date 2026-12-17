@@ -11829,6 +11829,63 @@
         "Existing pages and replies without a record call nobody anew"
       ],
       "evidence": []
+    },
+    {
+      "id": "CO-166",
+      "status": "done",
+      "priority": 402,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-166"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0112-token-efficiency-first-steps.md",
+        "docs/decisions/0113-a-brief-that-stays-the-same-and-words-kept-once.md",
+        "docs/decisions/0129-every-turn-leaves-a-state.md",
+        "docs/decisions/0176-conversations-keep-their-session.md"
+      ],
+      "title": "Hold that a conversation resumes its provider session on Claude, DeepSeek and Codex",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "Tests hold, for Claude Code on the plan, Claude Code on DeepSeek and Codex, that an employee's next conversation asks Mind Atlas to resume the session the first one ended in, is told only its new words, keeps the session and records the run as resumed; that the request reaches Mind Atlas under the names its bridge reads; and that the session is read back from the run's end or manifest. The measured token use and the resume rate on real data are recorded in ADR 0176.",
+      "scope": [
+        "packages/integrations/company/src/session-carry.test.ts",
+        "ADR 0176 with the measurement of 2026-12-10 to 12-17"
+      ],
+      "non_goals": [
+        "No change to when a session is resumed or begun again",
+        "Work runs stay in sessions of their own (ADR 0112)",
+        "No change to Mind Atlas; its own resume is held by its verify:agent-runtime",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-018"],
+      "acceptance_criteria": [
+        "On each of the three routes the second and third conversations are sent with sessionMode resume and the first run's session, and their prompt is only the owner's words",
+        "The resumed request's body carries sessionMode and session as Mind Atlas reads them",
+        "Making OpenCEO stop asking to resume, or sending every run as new, turns the tests red",
+        "Existing tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-17 real data: every run OpenCEO asked to resume was resumed by Mind Atlas (action resume, fellBack false) on Claude, DeepSeek and Codex",
+        "packages/integrations/company/src/session-carry.test.ts"
+      ]
     }
   ]
 }
