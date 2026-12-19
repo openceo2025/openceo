@@ -588,6 +588,11 @@ const TOOLS = [
           description:
             "Their name, 1-20 characters, not one a colleague has. Left out: a free candidate name.",
         },
+        room: {
+          type: "string",
+          description:
+            "The room they join, by its name, as the owner said. Left out: the company's first room.",
+        },
         owner_request: {
           type: "string",
           description:

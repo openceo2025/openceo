@@ -305,6 +305,14 @@ export class CompanyClient {
     });
   }
 
+  /** The owner moves an employee to another room (ADR 0179). */
+  moveToRoom(employeeId: string, room: string): Promise<EmployeeView> {
+    return this.call<EmployeeView>(
+      `/employees/${encodeURIComponent(employeeId)}/room`,
+      { method: "POST", body: { room } },
+    );
+  }
+
   /** The company's practices and proposals (ADR 0067). */
   improvements(): Promise<ImprovementsView> {
     return this.call<ImprovementsView>("/improvements");

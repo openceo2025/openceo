@@ -211,6 +211,15 @@ import {
   withSecretary,
 } from "./organization.ts";
 import {
+  DEFAULT_ROOM,
+  isRoomId,
+  roomMark,
+  roomOfMark,
+  roomsFrom,
+  type Room,
+  type Rooms,
+} from "./rooms.ts";
+import {
   microUsdOf,
   parseUsd,
   usageView,
@@ -1037,6 +1046,23 @@ export class CompanyService {
 
   // ------------------------------------------------------------- reading
 
+  /**
+   * The company's rooms (ADR 0179): the one it always had, until the owner
+   * makes another. The child's room has no others, whatever its folder holds
+   * (ADR 0091).
+   */
+  private async rooms(): Promise<Rooms> {
+    const [file, organization, settings] = await Promise.all([
+      this.child ? null : this.store.savedRooms(),
+      this.store.organization(),
+      this.store.settings(),
+    ]);
+    return roomsFrom(file?.state === "kept" ? file.rooms : null, {
+      organization,
+      roomExtra: settings.roomExtra ?? 0,
+    });
+  }
+
   async view(): Promise<CompanyView> {
     const company = await this.store.company();
     const [profiles, bridge] = await Promise.all([
@@ -1058,12 +1084,14 @@ export class CompanyService {
     }
     // What the secretary or a rule keeps from the owner's desk (ADR 0171).
     const sorting = this.child ? null : await this.sortingRecord();
+    const { rooms } = await this.rooms();
     for (const profile of profiles) {
       employees.push(
         await this.employeeView(profile, {
           profiles,
           turns,
           all,
+          rooms,
           ...(sorting ? { sorting } : {}),
         }),
       );
@@ -1075,6 +1103,9 @@ export class CompanyService {
     return {
       name: company.name,
       employees,
+      ...(rooms.length > 1
+        ? { rooms: rooms.map(({ id, name }) => ({ id, name })) }
+        : {}),
       ...(!this.child
         ? {
             teams: teams.map(({ id, name, members }) => ({
@@ -1347,6 +1378,7 @@ export class CompanyService {
       >;
       readonly all?: ReadonlyMap<string, readonly TurnView[]>;
       readonly sorting?: Sorting;
+      readonly rooms?: readonly Room[];
     },
   ): Promise<EmployeeView> {
     const [reach, tokens, memory, newest, organization] = await Promise.all([
@@ -1385,8 +1417,10 @@ export class CompanyService {
         ? { what: (queuedWork?.request ?? "").slice(0, 80) }
         : null;
     const autonomy = this.child ? null : await this.autonomyView(profile.id);
+    const rooms = company?.rooms ?? (await this.rooms()).rooms;
     return {
       id: profile.id,
+      ...(rooms.length > 1 ? { room: roomOfMark(rooms, profile.room) } : {}),
       ...(autonomy ? { autonomy } : {}),
       ...(startingWork ? { startingWork } : {}),
       ...(this.publicationReviews
@@ -3360,6 +3394,7 @@ export class CompanyService {
   async hire(body: unknown): Promise<EmployeeView> {
     this.refuseInChildRoom();
     const request = parseHire(body);
+    const room = await this.requireRoom(request.room ?? DEFAULT_ROOM);
     // At most fifty a room at once, each with a desk (ADR 0103, ADR 0149).
     // Those on leave are still employed; those let go are not.
     const most = employeesFor((await this.store.settings()).roomExtra ?? 0);
@@ -3394,6 +3429,7 @@ export class CompanyService {
       tool: request.tool,
       model: request.model ?? "",
       effort: request.effort ?? "",
+      ...roomMark(room.id),
     });
     await this.store.remember(profile.id, {
       kind: "note",
@@ -8340,9 +8376,22 @@ export class CompanyService {
         reason: `「${wantedTeam}」というチームはありません。先に set_team で作るか、名前を確かめてください。まだだれも迎えていません。`,
       };
     }
+    const { rooms } = await this.rooms();
+    const wantedRoom =
+      typeof args["room"] === "string" ? args["room"].trim() : "";
+    const room = wantedRoom
+      ? rooms.find((one) => one.name === wantedRoom)
+      : rooms.find((one) => one.id === DEFAULT_ROOM);
+    if (!room) {
+      return {
+        hired: false,
+        reason: `「${wantedRoom}」という部屋はありません。いまある部屋: ${rooms.map((one) => one.name).join("、")}。まだだれも迎えていません。`,
+      };
+    }
     let hired: EmployeeView;
     try {
       hired = await this.hire({
+        ...roomMark(room.id),
         name,
         look: freeLook(everybody.map((one) => one.look)),
         agency,
@@ -8399,7 +8448,7 @@ export class CompanyService {
     await this.store.appendLog({
       from: caller.id,
       to: EVERYBODY,
-      text: `${hired.name} を迎えました（社長の依頼で）: ${hired.agencyLabel}、${hired.toolLabel}、モデル ${hired.model}、本気度 ${hired.effort || "既定"}${joined ? `、チーム「${joined}」` : ""}。作業中の確認は「慎重」、外への発信は「${POSTING_LEVEL_LABELS[DEFAULT_POSTING_LEVEL]}」で、広げられるのは社長の画面だけです。社長の言葉（${words.at.slice(0, 16).replace("T", " ")} UTC）: ${quote}（この言葉の ${String(asked)} 人のうち ${String(count)} 人目）`,
+      text: `${hired.name} を迎えました（社長の依頼で）: ${hired.agencyLabel}、${hired.toolLabel}、モデル ${hired.model}、本気度 ${hired.effort || "既定"}${rooms.length > 1 ? `、部屋「${room.name}」` : ""}${joined ? `、チーム「${joined}」` : ""}。作業中の確認は「慎重」、外への発信は「${POSTING_LEVEL_LABELS[DEFAULT_POSTING_LEVEL]}」で、広げられるのは社長の画面だけです。社長の言葉（${words.at.slice(0, 16).replace("T", " ")} UTC）: ${quote}（この言葉の ${String(asked)} 人のうち ${String(count)} 人目）`,
     });
     return {
       hired: true,
@@ -8411,6 +8460,7 @@ export class CompanyService {
         effort: hired.effort,
         access: NARROWEST_ACCESS,
         posting: DEFAULT_POSTING_LEVEL,
+        ...(rooms.length > 1 ? { room: room.name } : {}),
         ...(joined ? { team: joined } : {}),
       },
       ...(teamProblem
@@ -9884,6 +9934,58 @@ export class CompanyService {
         : "社長があなたを復職させました。",
     });
     return await this.employeeView(profile);
+  }
+
+  /** The room `id` names, or a refusal that the owner can read (ADR 0179). */
+  private async requireRoom(id: string): Promise<Room> {
+    const found = (await this.rooms()).rooms.find((room) => room.id === id);
+    if (!found) throw new ServiceRefusal("その部屋は見つかりません。", 404);
+    return found;
+  }
+
+  /**
+   * The owner moves somebody to another room (ADR 0179). They stay who they
+   * are: their memory, own folder, schedules and work come along. The room's
+   * secretary is named to somebody else first, so no room is left without
+   * one by accident.
+   */
+  async moveToRoom(employeeId: string, body: unknown): Promise<EmployeeView> {
+    this.refuseInChildRoom();
+    const profile = await this.requireEmployee(employeeId);
+    const wanted = ((body ?? {}) as Record<string, unknown>)["room"];
+    if (typeof wanted !== "string")
+      throw new ServiceRefusal("移る先の部屋を選んでください。");
+    const to = await this.requireRoom(wanted);
+    const { rooms } = await this.rooms();
+    const from = rooms.find(
+      (room) => room.id === roomOfMark(rooms, profile.room),
+    )!;
+    if (from.id === to.id) return await this.employeeView(profile);
+    if (from.secretary === profile.id) {
+      throw new ServiceRefusal(
+        `${profile.name} は「${from.name}」の秘書です。先に、ほかの人を秘書にしてください。`,
+        409,
+      );
+    }
+    if (await this.busy(profile.id)) {
+      throw new ServiceRefusal(
+        `${profile.name} はいま仕事中です。終わってから移してください。`,
+        409,
+      );
+    }
+    const moved = await this.store.updateProfile(profile.id, { room: to.id });
+    if (!moved) throw new ServiceRefusal("その社員は見つかりません。", 404);
+    await this.store.appendLog({
+      from: OWNER_SPEAKER,
+      to: EVERYBODY,
+      text: `（${profile.name} が「${from.name}」から「${to.name}」へ異動しました）`,
+    });
+    await this.store.remember(profile.id, {
+      kind: "note",
+      text: `社長があなたを「${from.name}」から「${to.name}」へ異動させました。記憶と控え室と仕事は、そのまま持っていきます。`,
+    });
+    await this.refreshDirectory();
+    return await this.employeeView(moved);
   }
 
   /**
@@ -12207,6 +12309,9 @@ function parseHire(body: unknown): HireRequest {
       "承認のしかたは 慎重・標準・任せる から選んでください。",
     );
   }
+  const room = raw["room"];
+  if (room !== undefined && !isRoomId(room))
+    throw new ServiceRefusal("入る部屋を選んでください。");
   return {
     name,
     look,
@@ -12215,6 +12320,7 @@ function parseHire(body: unknown): HireRequest {
     model,
     effort,
     ...(access ? { access } : {}),
+    ...(room ? { room } : {}),
   };
 }
 

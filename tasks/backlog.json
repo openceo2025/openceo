@@ -11993,6 +11993,61 @@
         "Existing tests and gate pass"
       ],
       "evidence": ["packages/integrations/company/src/rooms.test.ts"]
+    },
+    {
+      "id": "CO-172",
+      "status": "done",
+      "priority": 405,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-172"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Which room an employee is in: hired into one, moved by the owner",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-171"],
+      "outcome": "Each employee is in one room. No mark is the default room, which is written as no mark. The owner moves somebody from the office; their memory, own folder and work come along, and the company's conversation says so. Somebody can be hired into a room, by the owner's screen or on the owner's words.",
+      "scope": [
+        "profile.json's room, CompanyView.rooms and EmployeeView.room when there is more than one room",
+        "POST /api/company/employees/[id]/room, answered to the owner only",
+        "hire and hire_colleague take a room",
+        "The office's employee menu offers another room"
+      ],
+      "non_goals": [
+        "Seats, length and how many fit are still counted for the company (R1-3)",
+        "Teams of the old room (R1-4)",
+        "The office still draws everybody in one room (R1-7)"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "Tests cover the mark, moving, hiring and the refusals",
+        "A company of one room is given the same view and writes the same files",
+        "Gate passes"
+      ],
+      "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
     }
   ]
 }

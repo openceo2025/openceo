@@ -254,6 +254,7 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
         window.open(path, "_blank", "noopener");
       },
       setLeave: (employeeId, onLeave) => client.setLeave(employeeId, onLeave),
+      moveToRoom: (employeeId, room) => client.moveToRoom(employeeId, room),
       dismiss: (employeeId) => client.dismiss(employeeId),
       stop: (employeeId) => client.stop(employeeId),
       setModel: (employeeId, model) => client.setModel(employeeId, model),

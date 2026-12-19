@@ -204,6 +204,24 @@ export function roomsFrom(
   };
 }
 
+/**
+ * The room a mark names. No mark, and a mark of a room that is no longer
+ * listed, are the default room, so nobody and nothing is ever in no room.
+ */
+export function roomOfMark(
+  rooms: readonly Pick<Room, "id">[],
+  mark: string | undefined,
+): string {
+  return mark !== undefined && rooms.some((room) => room.id === mark)
+    ? mark
+    : DEFAULT_ROOM;
+}
+
+/** The mark to write for `room`: the default room's things carry none. */
+export function roomMark(room: string): { room?: string } {
+  return room === DEFAULT_ROOM ? {} : { room };
+}
+
 /** What `rooms.json` was found to be. */
 export type RoomsFile =
   | { readonly state: "none" }

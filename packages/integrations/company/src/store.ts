@@ -46,6 +46,8 @@ import {
   type RunUsageRecord,
   type SessionRecord,
   type WorkNotice,
+  type ProfilePatch,
+  patchedProfile,
 } from "./records.ts";
 import {
   isPostingProfileVersion,
@@ -111,7 +113,13 @@ import {
 } from "./organization.ts";
 import { orgTableFrom, type OrgTable } from "./org-table.ts";
 import { isArtifactSetting, type ArtifactSetting } from "./room-settings.ts";
-import { savedRoomsFrom, type RoomsFile, type SavedRooms } from "./rooms.ts";
+import {
+  isRoomId,
+  roomMark,
+  savedRoomsFrom,
+  type RoomsFile,
+  type SavedRooms,
+} from "./rooms.ts";
 import { NO_TEAMS, keptTeams, type Teams } from "./teams.ts";
 import {
   allocateTeamColours,
@@ -346,11 +354,11 @@ export class CompanyStore implements CompanyRecords {
 
   async updateProfile(
     id: string,
-    patch: { name?: string; effort?: string; model?: string },
+    patch: ProfilePatch,
   ): Promise<HiredEmployee | null> {
     const found = await this.employee(id);
     if (!found) return null;
-    const next = { ...found, ...patch } as HiredEmployee;
+    const next = patchedProfile(found, patch);
     await writeJson(join(this.employeeDir(id), "profile.json"), next);
     return next;
   }
@@ -1474,6 +1482,7 @@ function profileFrom(raw: Record<string, unknown>): HiredEmployee | null {
     model: text("model") ?? "",
     effort: text("effort") ?? "",
     hiredAt,
+    ...(isRoomId(raw["room"]) ? roomMark(raw["room"]) : {}),
   };
 }
 

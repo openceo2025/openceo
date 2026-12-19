@@ -38,7 +38,15 @@ export interface PublicationBinding {
  * token count nobody reported is `null`, and an employee who cannot be reached
  * says why in `reason` instead of looking idle.
  */
+/** One room of the company, as the office lists it (ADR 0179). */
+export interface RoomView {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface EmployeeView {
+  /** The room they work in, when the company has more than one (ADR 0179). */
+  readonly room?: string;
   readonly questions?: readonly AnswerThread[];
   readonly scheduleDigests?: readonly ScheduleDigest[];
   readonly publicationReviews?: readonly (Omit<PublicationReview, "receipt"> & {
@@ -351,6 +359,12 @@ export interface PermissionsView {
 export interface CompanyView {
   readonly name: string;
   readonly employees: readonly EmployeeView[];
+  /**
+   * The company's rooms, in the owner's order (ADR 0179). Only when there is
+   * more than one: a company of one room is shown as it always was, and so is
+   * the child's room.
+   */
+  readonly rooms?: readonly RoomView[];
   /** The normal team records plus stable display colours; absent in the child's room. */
   readonly teams?: readonly (Pick<Team, "id" | "name" | "members"> &
     TeamColour)[];
@@ -685,6 +699,8 @@ export interface HireRequest {
   readonly effort?: string;
   /** How much they may do without asking in work (ADR 0079). */
   readonly access?: "careful" | "standard" | "trusted";
+  /** The room they join, by id (ADR 0179). Absent: the default room. */
+  readonly room?: string;
 }
 
 /** The models an employee from one agency may run on (ADR 0079). */

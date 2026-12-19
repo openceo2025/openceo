@@ -71,6 +71,7 @@ export {
   lastRoomRow,
   roomExtraOf,
 } from "./limits.ts";
+export { DEFAULT_ROOM, MAX_ROOMS, ROOM_NAME_LIMIT } from "./rooms.ts";
 export { attentionCalls, callPage, nextCall, worksThePc } from "./attention.ts";
 export type { AttentionCall, CallKind, Called } from "./attention.ts";
 export { DEFAULT_AUTONOMY, intervalText } from "./autonomy.ts";
@@ -96,6 +97,7 @@ export type {
   DefaultedView,
   AccountHoldView,
   DigestView,
+  RoomView,
   ScheduleView,
   ServiceError,
   TalkRequest,

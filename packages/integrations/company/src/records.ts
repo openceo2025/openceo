@@ -33,7 +33,7 @@ import {
   type Role,
 } from "./organization.ts";
 import type { OrgTable } from "./org-table.ts";
-import type { RoomsFile, SavedRooms } from "./rooms.ts";
+import { roomMark, type RoomsFile, type SavedRooms } from "./rooms.ts";
 import { lastRoomRow } from "./limits.ts";
 import { NO_TEAMS, keptTeams, type Teams } from "./teams.ts";
 import { allocateTeamColours, type TeamColourSlots } from "./team-colours.ts";
@@ -462,6 +462,25 @@ export function isRestNote(value: unknown): value is RestNote {
 }
 
 import type { PostingProfileVersion } from "./account-experience.ts";
+/** What may change in an employee's profile; everything else stays. */
+export interface ProfilePatch {
+  readonly name?: string;
+  readonly effort?: string;
+  readonly model?: string;
+  /** A room's id (ADR 0179); the default room is kept as no mark at all. */
+  readonly room?: string;
+}
+
+export function patchedProfile(
+  profile: HiredEmployee,
+  patch: ProfilePatch,
+): HiredEmployee {
+  const { room, ...rest } = patch;
+  const { room: was, ...kept } = profile;
+  const next = room === undefined ? (was ? { room: was } : {}) : roomMark(room);
+  return { ...kept, ...rest, ...next };
+}
+
 export interface CompanyRecords {
   publicationAttempts(): Promise<string[]>;
   notePublicationAttempt(turnId: string): Promise<void>;
@@ -492,10 +511,7 @@ export interface CompanyRecords {
    */
   toolToken(id: string): Promise<string>;
   /** Changes the name or effort of an employee; the rest stays (ADR 0078). */
-  updateProfile(
-    id: string,
-    patch: { name?: string; effort?: string; model?: string },
-  ): Promise<HiredEmployee | null>;
+  updateProfile(id: string, patch: ProfilePatch): Promise<HiredEmployee | null>;
   /** How much each employee may do without asking, by id (ADR 0078). */
   access(): Promise<Record<string, AccessLevel>>;
   setAccess(id: string, level: AccessLevel): Promise<void>;
@@ -817,11 +833,11 @@ export class MemoryRecords implements CompanyRecords {
 
   async updateProfile(
     id: string,
-    patch: { name?: string; effort?: string; model?: string },
+    patch: ProfilePatch,
   ): Promise<HiredEmployee | null> {
     const found = this.people.get(id);
     if (!found) return null;
-    const next = { ...found, ...patch } as HiredEmployee;
+    const next = patchedProfile(found, patch);
     this.people.set(id, next);
     return next;
   }

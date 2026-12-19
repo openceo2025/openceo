@@ -171,6 +171,8 @@ export interface HiredEmployee {
   /** Empty means the tool's default. A dial, never a second person. */
   readonly effort: string;
   readonly hiredAt: string;
+  /** The room they work in (ADR 0179). Absent: the company's default room. */
+  readonly room?: string;
 }
 
 export const NAME_LIMIT = 20;

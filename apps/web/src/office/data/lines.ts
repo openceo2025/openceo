@@ -693,6 +693,15 @@ export const LINES = {
     mark: "再起動予約中（全員が止まったら再起動）",
     unwired: "この画面からは再起動を予約できません。",
   },
+  /** The rooms inside the company, once there is more than one (ADR 0179). */
+  rooms: {
+    move: "部屋を移す",
+    /** {name}, {room} — where they are now. */
+    moveAsk:
+      "{name}はいま「{room}」にいます。どの部屋へ移しますか？　記憶と控え室と仕事は、そのまま持っていきます。",
+    /** {name}, {room} */
+    moved: "{name}は「{room}」へ移りました。",
+  },
   /** The room made longer or shorter by whole rooms (ADR 0149). */
   room: {
     title: "部屋を拡張する",

@@ -389,6 +389,8 @@ export interface CompanyLink {
   stop?(employeeId: string): Promise<TurnView>;
   /** Leave, and back (ADR 0080). */
   setLeave?(employeeId: string, onLeave: boolean): Promise<unknown>;
+  /** Moves an employee to another room of the company (ADR 0179). */
+  moveToRoom?(employeeId: string, room: string): Promise<EmployeeView>;
   /** Lets an employee go; their memory is kept (ADR 0080). */
   dismiss?(employeeId: string): Promise<unknown>;
   /** Changes the model an employee runs on (ADR 0079). */
@@ -3499,6 +3501,15 @@ export function mountOffice(options: MountOptions): OfficeHandle {
             },
           ]
         : []),
+      // Only where there is another room to go to (ADR 0179).
+      ...(settings && company?.moveToRoom && !busy && current.room
+        ? [
+            {
+              label: LINES.rooms.move,
+              action: () => chooseRoomFor(person, current),
+            },
+          ]
+        : []),
       ...(settings && company?.dismiss && !busy
         ? [
             {
@@ -4023,6 +4034,60 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           [CLOSE()],
         ),
       );
+  }
+
+  /** Which room somebody goes to, then their going (ADR 0179). */
+  function chooseRoomFor(person: Person, employee: EmployeeView): void {
+    const move = company?.moveToRoom;
+    if (!move) return;
+    const rooms = companyView?.rooms ?? [];
+    const here = rooms.find((room) => room.id === employee.room);
+    say(
+      person,
+      fill(LINES.rooms.moveAsk, {
+        name: employee.name,
+        room: here?.name ?? "",
+      }),
+      [
+        ...rooms
+          .filter((room) => room.id !== employee.room)
+          .map((room) => ({
+            label: room.name,
+            action: () => {
+              move
+                .call(company, employee.id, room.id)
+                .then((moved) => {
+                  if (companyView) {
+                    applyView({
+                      ...companyView,
+                      employees: companyView.employees.map((one) =>
+                        one.id === moved.id ? moved : one,
+                      ),
+                    });
+                  }
+                  say(
+                    null,
+                    fill(LINES.rooms.moved, {
+                      name: employee.name,
+                      room: room.name,
+                    }),
+                    [CLOSE()],
+                  );
+                })
+                .catch((error: unknown) =>
+                  say(
+                    person,
+                    fill(LINES.company.staffFailed, {
+                      error: messageOf(error),
+                    }),
+                    [CLOSE()],
+                  ),
+                );
+            },
+          })),
+        CLOSE(),
+      ],
+    );
   }
 
   /** Letting somebody go, after asking twice (ADR 0080). */
