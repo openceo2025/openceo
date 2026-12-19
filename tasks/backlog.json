@@ -12723,6 +12723,57 @@
         "packages/integrations/company/src/lobby.test.ts",
         "apps/web/src/office/engine/lobby.test.ts"
       ]
+    },
+    {
+      "id": "CO-187",
+      "status": "done",
+      "priority": 416,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-187"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "What is left of the plans, and how much each room used, in the lobby",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-186"],
+      "outcome": "A board in the lobby says what is left of every plan, the same figures as the strip, that all rooms share them, and how many turns and tokens each room used today and in the last seven days.",
+      "scope": [
+        "usage.ts: roomUsage from the turn measures and their room marks",
+        "service.ts: usage.rooms in a company of more than one room",
+        "office.ts: the board and what it says"
+      ],
+      "non_goals": ["A limit for each room", "Money for each room"],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The rooms' rows add up to the company's turns",
+        "A company of one room says what it said before",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/usage.test.ts",
+        "packages/integrations/company/src/service.test.ts",
+        "apps/web/src/office/engine/lobby.test.ts"
+      ]
     }
   ]
 }

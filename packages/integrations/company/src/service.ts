@@ -235,6 +235,8 @@ import {
   parseUsd,
   usageView,
   employeeUsage,
+  roomUsage,
+  type RoomUsage,
   EMPLOYEE_USAGE_DAYS,
   type EmployeeUsage,
   type UsageView,
@@ -742,6 +744,7 @@ export class CompanyService {
     at: number;
     since: string;
     value: EmployeeUsage[];
+    rooms: RoomUsage[];
   } | null = null;
   /** Requests for the owner's approval, by request id (ADR 0064). */
   private readonly pending = new Map<
@@ -1294,21 +1297,33 @@ export class CompanyService {
           reference: one.source.reference,
           microUsd: Number(one.entries[0]?.amount.minorUnits ?? 0n),
         }));
+      const measures = await this.store.turnMeasures();
+      const { rooms } = await this.rooms();
       this.employeeUse = {
         at: now,
         since,
-        value: employeeUsage(
-          await this.store.turnMeasures(),
-          charges,
-          people,
-          since,
-        ),
+        value: employeeUsage(measures, charges, people, since),
+        // One room has nothing to share the plans with (ADR 0179).
+        rooms:
+          rooms.length > 1
+            ? roomUsage(measures, rooms, DEFAULT_ROOM, {
+                day: nextAt(
+                  { every: "day", time: "00:00" },
+                  new Date(now - 24 * 60 * 60_000),
+                  this.timeZone,
+                ).toISOString(),
+                week: since,
+              })
+            : [],
       };
     }
     return {
       ...view,
       employees: this.employeeUse.value,
       employeesSince: this.employeeUse.since,
+      ...(this.employeeUse.rooms.length > 0
+        ? { rooms: this.employeeUse.rooms }
+        : {}),
     };
   }
 

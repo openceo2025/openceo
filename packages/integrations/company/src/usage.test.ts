@@ -6,6 +6,7 @@ import {
   formatUsd,
   microUsdOf,
   parseUsd,
+  roomUsage,
   usageView,
 } from "./usage.ts";
 
@@ -229,4 +230,71 @@ test("each employee's use over the days: turns and tokens as reported, API money
       spentMicroUsd: 493_455,
     },
   ]);
+});
+
+test("each room's use is counted where the work was done, and adds up to the company's (CO-187)", () => {
+  const turn = (
+    at: string,
+    tokens: number | null,
+    room?: string,
+  ): Parameters<typeof roomUsage>[0][number] => ({
+    at,
+    // The same person, who moved rooms between their turns.
+    employeeId: "kai",
+    runId: null,
+    inputTokens: tokens,
+    outputTokens: tokens === null ? null : 1,
+    ...(room ? { room } : {}),
+  });
+  const rows = roomUsage(
+    [
+      turn("2026-10-01T00:00:00.000Z", 999),
+      turn("2026-10-05T00:00:00.000Z", 100),
+      turn("2026-10-10T01:00:00.000Z", 20),
+      turn("2026-10-10T02:00:00.000Z", 300, "atelier"),
+      turn("2026-10-10T03:00:00.000Z", null, "atelier"),
+      turn("2026-10-06T00:00:00.000Z", 7, "gone"),
+    ],
+    [
+      { id: "main", name: "オフィス" },
+      { id: "atelier", name: "工房" },
+      { id: "new", name: "新しい部屋" },
+    ],
+    "main",
+    { day: "2026-10-09T15:00:00.000Z", week: "2026-10-03T12:00:00.000Z" },
+  );
+  assert.deepEqual(rows, [
+    {
+      room: "main",
+      name: "オフィス",
+      day: { turns: 1, tokens: 21 },
+      week: { turns: 2, tokens: 122 },
+    },
+    {
+      room: "atelier",
+      name: "工房",
+      day: { turns: 2, tokens: 301 },
+      week: { turns: 2, tokens: 301 },
+    },
+    {
+      room: "new",
+      name: "新しい部屋",
+      day: { turns: 0, tokens: 0 },
+      week: { turns: 0, tokens: 0 },
+    },
+    {
+      room: null,
+      name: "",
+      day: { turns: 0, tokens: 0 },
+      week: { turns: 1, tokens: 8 },
+    },
+  ]);
+  // No row for removed rooms when none of them used any.
+  assert.equal(
+    roomUsage([], [{ id: "main", name: "オフィス" }], "main", {
+      day: "",
+      week: "",
+    }).length,
+    1,
+  );
 });

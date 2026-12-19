@@ -1842,6 +1842,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       showDesk(piece, companyView, 0);
       return;
     }
+    if (piece.key === "usage") {
+      showShared(piece);
+      return;
+    }
     say(
       null,
       LINES.lobby.about[piece.key],
@@ -1854,6 +1858,57 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     return company?.moveFurniture
       ? [{ label: LINES.objects.move, action: () => startPieceMove(piece) }]
       : [];
+  }
+
+  /**
+   * What is left of the plans every room shares, and how much each room used
+   * of them (CO-187, ADR 0179).
+   */
+  function showShared(piece: LobbyFurniture): void {
+    const words = LINES.lobby.usage;
+    const usage = companyView?.usage;
+    const rooms = usage?.rooms ?? [];
+    const all = rooms.reduce((sum, one) => sum + one.week.tokens, 0);
+    const used = (one: { turns: number; tokens: number }) =>
+      fill(words.used, { turns: one.turns, tokens: tokensText(one.tokens) });
+    say(
+      null,
+      [
+        LINES.lobby.about.usage,
+        "",
+        ...(usage?.items.map((item) =>
+          fill(words.left, {
+            label: item.label,
+            value: item.value,
+            reset: item.resetAt
+              ? fill(LINES.usage.reset, { at: localTime(item.resetAt) })
+              : "",
+          }),
+        ) ?? [LINES.usage.unknown]),
+        words.rooms,
+        ...(rooms.length === 0
+          ? [words.none]
+          : rooms.map((one) =>
+              fill(words.room, {
+                name: one.room === null ? words.gone : one.name,
+                day: used(one.day),
+                week: used(one.week),
+                share:
+                  all > 0
+                    ? fill(words.share, {
+                        percent: Math.round((one.week.tokens / all) * 100),
+                      })
+                    : "",
+              }),
+            )),
+      ].join("\n"),
+      [
+        { label: words.more, action: () => showUsage() },
+        ...pieceMoves(piece),
+        CLOSE(),
+      ],
+      piece.label,
+    );
   }
 
   /** How many of what waits are listed at once. */
@@ -8995,6 +9050,17 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       const { style } = pane.canvas;
       style.left = `${String(((pane.size.x - camera.x) / VIEW) * 100)}%`;
       style.top = `${String(((pane.size.y - camera.y) / VIEW) * 100)}%`;
+    }
+    // The other pieces say what they are, unless one is being moved.
+    for (const piece of lobby?.furniture ?? []) {
+      if (piece.key === "decisions" || movingPiece?.key === piece.key) continue;
+      positionLabel(
+        `desk:${piece.key}`,
+        piece.label,
+        (piece.x + piece.width / 2) * TILE - camera.x,
+        piece.y * TILE - camera.y,
+        "",
+      );
     }
     const desk = lobby?.furniture.find((one) => one.key === "decisions");
     if (desk && movingPiece?.key !== desk.key) {

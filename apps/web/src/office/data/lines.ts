@@ -751,11 +751,27 @@ export const LINES = {
   /** Every room seen at once (ADR 0179). */
   lobby: {
     /** What is on its floor, by key. */
-    pieces: { counter: "総合窓口", decisions: "判断の机" },
+    pieces: { counter: "総合窓口", decisions: "判断の机", usage: "利用枠" },
     about: {
       counter:
         "総合窓口です。まだだれもいません。部屋のことは、窓か扉を押してその部屋に入り、そこの秘書に話してください。",
       decisions: "いま、社長を待っているものはありません。",
+      usage: "利用枠は、全部の部屋で分け合います。部屋を増やしても増えません。",
+    },
+    /** The plans every room shares, and who used them. */
+    usage: {
+      /** {label}, {value}, {reset} — what is left, by agency. */
+      left: "・{label}：残り {value}{reset}",
+      rooms: "\n部屋ごとに使った量",
+      /** {name}, {day}, {week}, {share} */
+      room: "・{name}：今日 {day}／この7日 {week}{share}",
+      /** {turns}, {tokens} */
+      used: "{turns}回・{tokens}トークン",
+      /** {percent} — of what the whole company used in those days. */
+      share: "（全体の {percent}%）",
+      gone: "もうない部屋",
+      none: "部屋ごとの量は、まだ分かりません。",
+      more: "くわしく（社員ごと・予算）",
     },
     /** What waits for the owner in every room, in one list. */
     desk: {

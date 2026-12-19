@@ -6,7 +6,7 @@
  * the browser bundle never contains the file store or the bridge client.
  */
 export type { ScheduleProgress, ScheduleRunsView } from "./schedule-runs.ts";
-export type { ApiVendor, UsageItem, UsageView } from "./usage.ts";
+export type { ApiVendor, RoomUsage, UsageItem, UsageView } from "./usage.ts";
 export type { Role } from "./organization.ts";
 export type { OrgCell, OrgMerge, OrgTable } from "./org-table.ts";
 export { ORG_LIMITS, cellKey, textGrid } from "./org-table.ts";

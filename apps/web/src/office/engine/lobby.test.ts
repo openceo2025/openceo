@@ -643,3 +643,88 @@ test("a long list on the desk is turned, and one answered meanwhile is not opene
   assert.equal(app.office.currentMap().id, "lobby");
   assert.match(app.find("office__line").textContent, /9件/u);
 });
+
+// ----------------------------------------------- the plans every room shares
+
+test("the usage board says what is left for everybody, and which room used it (CO-187)", async () => {
+  const app = mount();
+  const { floor } = lobbyScene(VIEW.lobby!);
+  const board = () => app.office.tap(floor.x + 14.5, floor.y + 1.5);
+  app.show(VIEW);
+  board();
+  assert.match(app.find("office__line").textContent, /まだ分かりません/u);
+  app.show({
+    ...VIEW,
+    usage: {
+      fetchedAt: "2026-12-19T00:00:00.000Z",
+      items: [
+        {
+          id: "claude-plan-seven-day",
+          label: "Claude 週",
+          kind: "window",
+          percentLeft: 45,
+          value: "45%",
+          resetAt: "",
+          estimated: false,
+          note: "長い説明",
+        },
+      ],
+      rooms: [
+        {
+          room: "main",
+          name: "オフィス",
+          day: { turns: 2, tokens: 900 },
+          week: { turns: 9, tokens: 750_000 },
+        },
+        {
+          room: "works",
+          name: "工房",
+          day: { turns: 0, tokens: 0 },
+          week: { turns: 1, tokens: 250_000 },
+        },
+        {
+          room: null,
+          name: "",
+          day: { turns: 0, tokens: 0 },
+          week: { turns: 1, tokens: 0 },
+        },
+      ],
+    },
+  });
+  board();
+  const said = app.find("office__line").textContent;
+  assert.match(said, /部屋を増やしても増えません/u);
+  assert.match(said, /Claude 週：残り 45%/u);
+  assert.match(
+    said,
+    /オフィス：今日 2回・900トークン／この7日 9回・75万トークン（全体の 75%）/u,
+  );
+  assert.match(said, /工房：今日 0回.*（全体の 25%）/u);
+  assert.match(said, /もうない部屋/u);
+  assert.doesNotMatch(said, /長い説明/u);
+  await app.press("くわしく（社員ごと・予算）");
+  assert.match(app.find("office__line").textContent, /長い説明/u);
+});
+
+test("every piece on the lobby's floor has its name over it, and none is on another (CO-187)", () => {
+  const app = mount();
+  app.show(VIEW);
+  const { furniture } = lobbyScene(VIEW.lobby!);
+  const tiles = furniture.flatMap((one) =>
+    Array.from(
+      { length: one.width },
+      (_one, dx) => `${String(one.x + dx)},${String(one.y)}`,
+    ),
+  );
+  assert.equal(new Set(tiles).size, tiles.length);
+  const names = app
+    .all("office__label")
+    .filter((one) => !one.hidden)
+    .map((one) => one.textContent);
+  for (const one of furniture) {
+    assert.ok(
+      names.some((name) => name.startsWith(one.label)),
+      one.label,
+    );
+  }
+});

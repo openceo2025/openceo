@@ -44,6 +44,8 @@ export interface UsageView {
   /** Each employee's use since `employeesSince` (ADR 0161). */
   readonly employees?: readonly EmployeeUsage[];
   readonly employeesSince?: string;
+  /** Each room's use, in a company of more than one (ADR 0179). */
+  readonly rooms?: readonly RoomUsage[];
 }
 
 /** A provider figure as Mind Atlas's /api/provider-usage reports it. */
@@ -284,6 +286,65 @@ export interface MeasuredTurn {
   readonly runId: string | null;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
+}
+
+/** How much was used over a time: turns, and the tokens the tools reported. */
+export interface UsedOver {
+  readonly turns: number;
+  readonly tokens: number;
+}
+
+/**
+ * One room's use of the plans every room shares (CO-187, ADR 0179). A turn
+ * counts where it was done, so somebody who moved takes none of it along.
+ */
+export interface RoomUsage {
+  /** Null for rooms the owner has removed since. */
+  readonly room: string | null;
+  readonly name: string;
+  /** Since midnight on the owner's clock. */
+  readonly day: UsedOver;
+  /** Over the same last days as `employees`. */
+  readonly week: UsedOver;
+}
+
+/**
+ * Each room's use since `day` and since `week`, in the owner's order, and
+ * removed rooms last where they used any. Every turn measured is in exactly
+ * one row, so the rows add up to the company's use. Pure.
+ */
+export function roomUsage(
+  measures: readonly (MeasuredTurn & { readonly room?: string })[],
+  rooms: readonly { readonly id: string; readonly name: string }[],
+  defaultRoom: string,
+  since: { readonly day: string; readonly week: string },
+): RoomUsage[] {
+  const known = new Set(rooms.map((one) => one.id));
+  const over = (room: string | null, from: string): UsedOver => {
+    const theirs = measures.filter((one) => {
+      const at = one.room ?? defaultRoom;
+      return one.at >= from && (known.has(at) ? at : null) === room;
+    });
+    return {
+      turns: theirs.length,
+      tokens: theirs.reduce(
+        (sum, one) =>
+          sum +
+          Math.max(0, one.inputTokens ?? 0) +
+          Math.max(0, one.outputTokens ?? 0),
+        0,
+      ),
+    };
+  };
+  const rows = [...rooms, { id: null, name: "" }].map(
+    ({ id, name }): RoomUsage => ({
+      room: id,
+      name,
+      day: over(id, since.day),
+      week: over(id, since.week),
+    }),
+  );
+  return rows.filter((one) => one.room !== null || one.week.turns > 0);
 }
 
 /** A ledger charge, only the parts the per-employee figures read. */
