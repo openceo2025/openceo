@@ -436,6 +436,7 @@ import type {
   KeptView,
   RoomView,
   RoomsChangedView,
+  LobbyRoomView,
 } from "./types.ts";
 
 /**
@@ -5231,16 +5232,13 @@ export class CompanyService {
     const { rooms } = await this.rooms();
     const mayHand = await this.handing();
     const caller = await this.requireEmployee(callerId);
+    const own = await this.stationOf(caller);
     const out: ColleagueView[] = [];
     for (const one of await this.store.employees()) {
       if (one.id === callerId) continue;
       // Another room is asked through its secretary (ADR 0179).
-      const home = await this.roomOfEmployee(one);
-      if (
-        home.id !== roomOfMark(rooms, caller.room) &&
-        home.secretary !== one.id
-      )
-        continue;
+      const home = await this.stationOf(one);
+      if (home.id !== own.id && home.secretary !== one.id) continue;
       const latest = await this.store.latestTurn(one.id);
       const busy =
         latest !== null &&
@@ -5273,6 +5271,18 @@ export class CompanyService {
       });
     }
     return out;
+  }
+
+  /**
+   * How every room is now, for whoever is at the lobby's counter (CO-188,
+   * ADR 0179); null for anybody else, who is told of no other room.
+   */
+  async roomsNow(token: unknown): Promise<readonly LobbyRoomView[] | null> {
+    const callerId = await this.callerOf(token);
+    const { rooms, lobby } = await this.rooms();
+    if (!callerId || rooms.length < 2 || lobby.secretary !== callerId)
+      return null;
+    return (await this.view()).lobby?.rooms ?? null;
   }
 
   /**
@@ -8195,7 +8205,7 @@ export class CompanyService {
     reach?: BriefReach,
   ): Promise<string[]> {
     if (this.child) return [];
-    const [{ table, seeded }, teams, { rooms }] = await Promise.all([
+    const [{ table, seeded }, teams, { rooms, lobby }] = await Promise.all([
       this.currentOrgTable(),
       this.store.teams(),
       this.rooms(),
@@ -8207,7 +8217,7 @@ export class CompanyService {
         everybody,
         profile.id,
       ),
-      ...roomsBrief(rooms, everybody, profile.id),
+      ...roomsBrief(rooms, everybody, profile.id, lobby),
       // Only their own room's teams: nobody reaches into another (ADR 0179).
       ...teamsBrief(
         {
@@ -9059,6 +9069,8 @@ export class CompanyService {
     this.refuseInChildRoom();
     const fields = (body ?? {}) as Record<string, unknown>;
     const id = fields["employeeId"];
+    if (fields["room"] === LOBBY)
+      return await this.nameCounter(id === "" ? null : id);
     if (id === null || id === "") {
       const room = await this.requireRoom(fields["room"] ?? DEFAULT_ROOM);
       return await this.nameSecretary(room.id, null);
@@ -9067,7 +9079,51 @@ export class CompanyService {
       throw new ServiceRefusal("秘書にする社員を選んでください。");
     const profile = await this.requireEmployee(id);
     const room = await this.roomOfEmployee(profile);
+    const { lobby } = await this.rooms();
+    if (lobby.secretary === profile.id) {
+      throw new ServiceRefusal(
+        `${profile.name} は総合窓口の秘書です。先に、窓口をほかの人に替えてください。`,
+        409,
+      );
+    }
     return await this.nameSecretary(room.id, profile.id);
+  }
+
+  /**
+   * The owner names who is at the lobby's counter, or nobody (CO-188, ADR
+   * 0179). A room's secretary is asked through that room's window, so it is
+   * somebody else: one person is in one place.
+   */
+  private async nameCounter(id: unknown): Promise<Organization> {
+    const { rooms, lobby } = await this.rooms();
+    if (rooms.length < 2) {
+      throw new ServiceRefusal(
+        "部屋が1つの会社には、総合窓口はありません。",
+        404,
+      );
+    }
+    if (id !== null && typeof id !== "string")
+      throw new ServiceRefusal("総合窓口に立つ社員を選んでください。");
+    const profile = id === null ? null : await this.requireEmployee(id);
+    const theirs = rooms.find((room) => room.secretary === profile?.id);
+    if (profile && theirs) {
+      throw new ServiceRefusal(
+        `${profile.name} は「${theirs.name}」の秘書です。総合窓口には、どの部屋の秘書でもない人を選んでください。`,
+        409,
+      );
+    }
+    if (lobby.secretary !== (profile?.id ?? null)) {
+      await this.changeRooms((now) => {
+        const { secretary: _was, ...rest } = now.lobby ?? {};
+        void _was;
+        return {
+          ...now,
+          lobby: { ...rest, ...(profile ? { secretary: profile.id } : {}) },
+        };
+      });
+      await this.refreshDirectory();
+    }
+    return await this.store.organization();
   }
 
   private async nameSecretary(
@@ -10191,6 +10247,19 @@ export class CompanyService {
   }
 
   /**
+   * Where somebody is asked from and reached (CO-188, ADR 0179): their room,
+   * or the lobby for whoever is at its counter. The lobby is then like a room
+   * of one whose secretary they are, so everybody can ask them, and they can
+   * ask each room through its secretary only. Their records stay their room's.
+   */
+  private async stationOf(profile: HiredEmployee): Promise<Room> {
+    const { rooms, lobby } = await this.rooms();
+    return rooms.length > 1 && lobby.secretary === profile.id
+      ? { id: LOBBY, name: lobby.name, secretary: profile.id, extra: 0 }
+      : await this.roomOfEmployee(profile);
+  }
+
+  /**
    * A work state with the mark of the room it was opened in (ADR 0179),
    * which stays when somebody else writes it or its employee moves.
    */
@@ -10227,12 +10296,17 @@ export class CompanyService {
   private async handing(): Promise<
     (from: HiredEmployee, to: HiredEmployee) => boolean
   > {
-    const [{ rooms }, organization, teams] = await Promise.all([
+    const [{ rooms, lobby }, organization, teams] = await Promise.all([
       this.rooms(),
       this.store.organization(),
       this.store.teams(),
     ]);
+    const counter = rooms.length > 1 ? lobby.secretary : null;
     return (from, to) => {
+      // The counter hands nobody work and is handed none (CO-188): what is
+      // to be done in a room is its secretary's to give out.
+      if (from.id !== to.id && (from.id === counter || to.id === counter))
+        return false;
       const home = roomOfMark(rooms, from.room);
       if (roomOfMark(rooms, to.room) !== home) return false;
       const { roles } = organization;
@@ -10251,8 +10325,8 @@ export class CompanyService {
     caller: HiredEmployee,
     colleague: HiredEmployee,
   ): Promise<Room | null> {
-    const theirs = await this.roomOfEmployee(colleague);
-    const own = await this.roomOfEmployee(caller);
+    const theirs = await this.stationOf(colleague);
+    const own = await this.stationOf(caller);
     return theirs.id === own.id ? null : theirs;
   }
 
@@ -10594,6 +10668,9 @@ export class CompanyService {
     }
     const room = await this.roomOfEmployee(profile);
     if (room.secretary === profile.id) await this.nameSecretary(room.id, null);
+    const { rooms, lobby } = await this.rooms();
+    if (rooms.length > 1 && lobby.secretary === profile.id)
+      await this.nameCounter(null);
     await this.store.remember(profile.id, {
       kind: "note",
       text: "社長があなたを解雇しました。記憶は元社員の記録として残ります。",
@@ -12361,7 +12438,7 @@ ${next.request ?? ""}`
       typeof fields["text"] === "string" &&
       role.title.startsWith(SECRETARY)
     ) {
-      const room = await this.roomOfEmployee(profile);
+      const room = await this.stationOf(profile);
       if (room.secretary !== profile.id)
         return await this.nameSecretary(room.id, profile.id);
     }

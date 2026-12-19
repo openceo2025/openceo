@@ -1,5 +1,6 @@
 import {
   DEFAULT_ROOM,
+  LOBBY,
   type CompanyView,
   type EmployeeView,
   type RoomView,
@@ -31,9 +32,17 @@ export function roomShown(
   );
 }
 
-/** The room somebody works in. */
-export const roomIdOf = (employee: Pick<EmployeeView, "room">): string =>
-  employee.room ?? DEFAULT_ROOM;
+/**
+ * Where somebody is seen: the room they work in, or the lobby for whoever is
+ * at its counter (CO-188). One person is in one place.
+ */
+export const placeIdOf = (
+  view: Pick<CompanyView, "lobby">,
+  employee: Pick<EmployeeView, "id" | "room">,
+): string =>
+  view.lobby?.secretary === employee.id
+    ? LOBBY
+    : (employee.room ?? DEFAULT_ROOM);
 
 /** The company as one room of it: its people, seats, length and teams. */
 export function viewOfRoom(
@@ -42,12 +51,22 @@ export function viewOfRoom(
 ): CompanyView {
   const room = roomShown(view, wanted);
   if (!room) return view;
+  const seen = (place: string) =>
+    view.employees.filter((one) => placeIdOf(view, one) === place);
+  // The lobby is no room: nobody but who is at its counter is in it.
+  if (wanted === LOBBY && view.lobby) {
+    const { secretary: _none, roomExtra: _short, teams: _teams, ...all } = view;
+    void _none;
+    void _short;
+    void _teams;
+    return { ...all, employees: seen(LOBBY), layout: {} };
+  }
   const { roomExtra: _extra, secretary: _secretary, ...rest } = view;
   void _extra;
   void _secretary;
   return {
     ...rest,
-    employees: view.employees.filter((one) => roomIdOf(one) === room.id),
+    employees: seen(room.id),
     layout: room.layout,
     ...(room.extra > 0 ? { roomExtra: room.extra } : {}),
     ...(room.secretary ? { secretary: room.secretary } : {}),

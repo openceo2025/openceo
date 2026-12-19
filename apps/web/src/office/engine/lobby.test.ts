@@ -340,7 +340,12 @@ test("what is one room's to set asks which room first (CO-184)", async () => {
   };
   for (const id of ["secretary", "hire", "roomSize"]) {
     pick(id);
-    assert.deepEqual(app.answers(), ["オフィス", "工房"], id);
+    assert.deepEqual(
+      app.answers(),
+      // The lobby's own post is named here too (CO-188).
+      [...(id === "secretary" ? ["総合窓口"] : []), "オフィス", "工房"],
+      id,
+    );
   }
   pick("secretary");
   await app.press("オフィス");
@@ -727,4 +732,141 @@ test("every piece on the lobby's floor has its name over it, and none is on anot
       one.label,
     );
   }
+});
+
+// ------------------------------------------------- the counter (CO-188)
+
+/** The company with 社員3 at the lobby's counter. */
+const STAFFED: CompanyView = {
+  ...VIEW,
+  lobby: {
+    ...VIEW.lobby!,
+    secretary: "e3",
+    rooms: [
+      windowOf("main", "オフィス", { people: 1 }),
+      windowOf("works", "工房", { people: 1 }),
+    ],
+  },
+};
+
+test("whoever is at the counter stands behind it, and a touch talks to them (CO-188)", async () => {
+  const app = mount();
+  app.show(STAFFED);
+  const { floor } = lobbyScene(STAFFED.lobby!);
+  const map = app.office.currentMap();
+  assert.deepEqual(
+    map.people.map(({ id, x, y, face }) => [
+      id,
+      x - floor.x,
+      y - floor.y,
+      face,
+    ]),
+    [["e3", 8.5, 0.5, "down"]],
+  );
+  // They are whose the counter is, so it does not say its own name too.
+  const words = app.all("office__label").filter((one) => !one.hidden);
+  assert.equal(
+    words.filter((one) => one.textContent.startsWith("社員3・総合窓口")).length,
+    1,
+  );
+  assert.ok(!words.some((one) => one.textContent === "総合窓口"));
+
+  for (const [x, y] of [
+    [8, 0],
+    [7, 1],
+    [9, 1],
+  ] as const) {
+    app.office.tap(floor.x + x + 0.5, floor.y + y + 0.5);
+    assert.match(app.find("office__speaker").textContent, /社員3/u);
+    assert.equal(app.office.currentMap().id, "lobby");
+    app.office.tap(floor.x + 0.5, floor.y + 4.5);
+  }
+});
+
+test("somebody at the counter is in no room as well, and leaves it again (CO-188)", () => {
+  const app = mount({}, "main");
+  app.show(STAFFED);
+  const here = () => app.office.currentMap().people.map((one) => one.id);
+  assert.deepEqual(here(), ["e1"]);
+  app.show(VIEW);
+  assert.deepEqual(here(), ["e1", "e3"]);
+});
+
+test("what they call the owner for opens at the counter (CO-188)", () => {
+  const app = mount({}, "works");
+  app.show({
+    ...STAFFED,
+    employees: STAFFED.employees.map((one) =>
+      one.id === "e3"
+        ? ({
+            ...one,
+            approval: {
+              requestId: "r1",
+              command: "git status",
+              reason: "",
+              changes: [],
+              toolName: "Bash",
+              cwd: "",
+            },
+          } as unknown as EmployeeView)
+        : one,
+    ),
+  });
+  const call = app.find("office__alerts").children[0];
+  assert.ok(call, "their call hangs over every room");
+  call.click();
+  app.office.frame(3000);
+  assert.equal(app.office.currentMap().id, "lobby");
+  assert.match(app.find("office__speaker").textContent, /社員3/u);
+});
+
+test("the owner chooses who is at the counter: no room's secretary (CO-188)", async () => {
+  const asked: unknown[][] = [];
+  const app = mount({
+    setSecretary: (...args) => {
+      asked.push(args);
+      return Promise.resolve({});
+    },
+  });
+  app.show(VIEW);
+  const { floor } = lobbyScene(VIEW.lobby!);
+  app.office.tap(floor.x + 8.5, floor.y + 1.5);
+  assert.deepEqual(app.answers(), ["窓口に立つ人を選ぶ", "動かす"]);
+  await app.press("窓口に立つ人を選ぶ");
+  // 社員1 and 社員2 are their rooms' secretaries.
+  assert.deepEqual(app.answers(), ["社員3"]);
+  await app.press("社員3");
+  assert.deepEqual(asked, [["e3", LOBBY]]);
+  assert.deepEqual(
+    app.office.currentMap().people.map((one) => one.id),
+    ["e3"],
+  );
+
+  // Staffed, the post is changed from the menu: a touch talks to them.
+  app.office.pressB();
+  if (!app.office.menu.open) app.office.pressB();
+  const rows = app.office.menuScreen()?.rows ?? [];
+  app.office.menuPick(rows.findIndex((one) => one.into?.id === "secretary"));
+  await app.press("総合窓口");
+  assert.deepEqual(app.answers(), [
+    "社員3に頼む",
+    "窓口の人を替える",
+    "窓口に人を置かない",
+    "動かす",
+  ]);
+  await app.press("窓口に人を置かない");
+  assert.deepEqual(asked.at(-1), [null, LOBBY]);
+  assert.deepEqual(app.office.currentMap().people, []);
+});
+
+test("nothing is put where somebody stands behind the counter (CO-188)", () => {
+  const scene = lobbyScene(lobbyOf(3));
+  const [counter, desk] = scene.furniture;
+  const put = (piece: typeof counter, x: number, y: number) =>
+    lobbyPlace(scene, piece!, scene.floor.x + x, scene.floor.y + y);
+  assert.equal(desk!.key, "decisions");
+  assert.equal(put(desk, 8, 0), null, "where they stand");
+  assert.equal(put(counter, 5, 0), null, "no room behind it");
+  assert.equal(put(counter, 2, 2), null, "they would stand on the desk");
+  assert.deepEqual(put(counter, 2, 3), { x: 2, y: 3 });
 });

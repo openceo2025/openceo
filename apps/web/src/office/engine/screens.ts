@@ -5,7 +5,7 @@ import {
   isAgencyKind,
   ratesFor,
 } from "@openceo/domain";
-import { OWNER } from "@openceo/integration-company";
+import { LOBBY, OWNER } from "@openceo/integration-company";
 import type {
   CompanyView,
   EmployeeView,
@@ -35,7 +35,7 @@ import {
   scalesFor,
   type ModelShelf,
 } from "./catalogue.ts";
-import { roomIdOf } from "../rooms.ts";
+import { placeIdOf } from "../rooms.ts";
 import { activityLabel, type Person } from "./world.ts";
 
 /**
@@ -333,6 +333,19 @@ export function tokensLabel(total: number | null): string {
  * is listed is who the owner hired. Returns null for a screen the company does
  * not change, which the caller then builds the usual way (the catalogue).
  */
+/**
+ * Where the company's people are listed under: its rooms, and the lobby when
+ * somebody is at its counter. One room has no heading: [null].
+ */
+function placesOf(
+  view: CompanyView | null,
+): readonly ({ readonly id: string; readonly name: string } | null)[] {
+  if (!view?.rooms) return [null];
+  return view.lobby?.secretary
+    ? [{ id: LOBBY, name: view.lobby.name }, ...view.rooms]
+    : view.rooms;
+}
+
 function companyScreen(
   at: Where,
   company: NonNullable<OfficeFacts["companyRoom"]>,
@@ -379,10 +392,16 @@ function companyScreen(
           employees.length === 0
             ? [{ text: TEXT.empty }]
             : // By room, once there is more than one (ADR 0179).
-              (company.view?.rooms ?? [null]).flatMap((room) => [
+              // Whoever is at the lobby's counter is under the lobby.
+              placesOf(company.view).flatMap((room) => [
                 ...(room ? [{ heading: room.name }] : []),
                 ...employees
-                  .filter((one) => !room || roomIdOf(one) === room.id)
+                  .filter(
+                    (one) =>
+                      !room ||
+                      !company.view ||
+                      placeIdOf(company.view, one) === room.id,
+                  )
                   .map((one) => ({
                     label: one.name,
                     value: activityLabel(one.state),

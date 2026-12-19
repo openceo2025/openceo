@@ -7,13 +7,14 @@ import {
 
 import { LINES, WORLD } from "../data/index.ts";
 import { fill } from "./screens.ts";
-import { TILE, VIEW, clamp, type OfficeMap } from "./world.ts";
+import { TILE, VIEW, clamp, type OfficeMap, type Person } from "./world.ts";
 
 /**
  * The lobby as the office draws it (CO-184, ADR 0179): a window for each
  * room of the company along the wall, the door of that room under it, and a
  * floor with the lobby's own furniture. Nobody stands in it for the owner:
- * windows, doors and furniture are touched, as in any room.
+ * windows, doors and furniture are touched, as in any room. Whoever the owner
+ * named to the counter stands behind it (CO-188).
  *
  * Up to six rooms fit on the screen at once; more make the lobby longer, and
  * it scrolls as a long room does (ADR 0149). The floor is the same size
@@ -77,7 +78,10 @@ const inside = (
 ): boolean =>
   x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
 
-export function lobbyScene(lobby: LobbyView): LobbyScene {
+export function lobbyScene(
+  lobby: LobbyView,
+  counter: Person | null = null,
+): LobbyScene {
   const count = lobby.rooms.length;
   // Four are two over two; otherwise up to three side by side.
   const columns = count === 4 ? 2 : Math.max(1, Math.min(3, count));
@@ -119,7 +123,7 @@ export function lobbyScene(lobby: LobbyView): LobbyScene {
       const piece = PIECES[key];
       const kept = lobby.furniture[key];
       // A place it does not fit in is not where it stands.
-      const at = kept && fitsFloor(piece.tiles.length, kept) ? kept : null;
+      const at = kept && fitsFloor(key, kept) ? kept : null;
       const { x, y } = at ?? piece;
       return {
         key,
@@ -137,6 +141,19 @@ export function lobbyScene(lobby: LobbyView): LobbyScene {
     );
   }
 
+  const behind = furniture.find((one) => one.key === "counter");
+  const people: Person[] =
+    counter && behind
+      ? [
+          {
+            ...counter,
+            x: behind.x + behind.width / 2,
+            y: behind.y - 0.5,
+            face: "down",
+          },
+        ]
+      : [];
+
   const office = WORLD.maps.office;
   return {
     map: {
@@ -149,7 +166,7 @@ export function lobbyScene(lobby: LobbyView): LobbyScene {
       scrolls: false,
       outside: office.outside,
       warps: [],
-      people: [],
+      people,
       objects: [{ id: "lobby-door", ...exit, label: LINES.lobby.door }],
     },
     windows,
@@ -159,14 +176,20 @@ export function lobbyScene(lobby: LobbyView): LobbyScene {
 }
 
 /**
- * Whether a piece `width` tiles wide fits on the floor at a tile of it. The
- * last row is kept clear, so nothing ever stands in front of the way out.
+ * The rows above a piece that are its own: somebody stands behind the
+ * counter, whether or not anybody does now.
  */
-function fitsFloor(width: number, at: { x: number; y: number }): boolean {
+const rowsAbove = (key: LobbyPiece): number => (key === "counter" ? 1 : 0);
+
+/**
+ * Whether a piece fits on the floor at a tile of it. The last row is kept
+ * clear, so nothing ever stands in front of the way out.
+ */
+function fitsFloor(key: LobbyPiece, at: { x: number; y: number }): boolean {
   return (
     at.x >= 0 &&
-    at.y >= 0 &&
-    at.x + width <= LOBBY_FLOOR.columns &&
+    at.y >= rowsAbove(key) &&
+    at.x + PIECES[key].tiles.length <= LOBBY_FLOOR.columns &&
     at.y < LOBBY_FLOOR.rows - 1
   );
 }
@@ -175,6 +198,7 @@ function fitsFloor(width: number, at: { x: number; y: number }): boolean {
 export type LobbyTouch =
   | { readonly kind: "room"; readonly room: LobbyRoomView }
   | { readonly kind: "furniture"; readonly piece: LobbyFurniture }
+  | { readonly kind: "person"; readonly person: Person }
   | { readonly kind: "door" };
 
 export function lobbyTouch(
@@ -191,6 +215,13 @@ export function lobbyTouch(
   const piece = scene.furniture.find((one) =>
     inside({ ...one, height: 1 }, x, y),
   );
+  // Whoever is behind the counter, or the counter they are behind.
+  const person = scene.map.people.find(
+    (one) =>
+      piece?.key === "counter" ||
+      (Math.floor(one.x) === x && Math.floor(one.y) === y),
+  );
+  if (person) return { kind: "person", person };
   if (piece) return { kind: "furniture", piece };
   return scene.map.objects.some((one) => one.x === x && one.y === y)
     ? { kind: "door" }
@@ -208,11 +239,12 @@ export function lobbyPlace(
   y: number,
 ): { x: number; y: number } | null {
   const at = { x: x - scene.floor.x, y: y - scene.floor.y };
-  if (!fitsFloor(piece.width, at)) return null;
+  if (!fitsFloor(piece.key, at)) return null;
   const blocked = scene.furniture.some(
     (one) =>
       one.key !== piece.key &&
-      one.y === y &&
+      one.y - rowsAbove(one.key) <= y &&
+      y - rowsAbove(piece.key) <= one.y &&
       x < one.x + one.width &&
       one.x < x + piece.width,
   );

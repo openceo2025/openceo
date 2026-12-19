@@ -12774,6 +12774,64 @@
         "packages/integrations/company/src/service.test.ts",
         "apps/web/src/office/engine/lobby.test.ts"
       ]
+    },
+    {
+      "id": "CO-188",
+      "status": "done",
+      "priority": 417,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-188"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Somebody at the lobby's counter, who asks each room through its secretary",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json",
+        "README.md",
+        "README.ja.md"
+      ],
+      "depends_on": ["CO-187"],
+      "outcome": "The owner names who is at the lobby's counter, sees them behind it and talks to them by a touch. They are told how every room is, and pass a request to a room's secretary.",
+      "scope": [
+        "service.ts: the counter named and cleared, who it reaches, and how each room is in list_colleagues",
+        "rooms.ts: the counter's own brief, and the counter in everybody else's",
+        "lobby.ts, apps/web rooms.ts: one person is seen in one place",
+        "office.ts, lobby-scene.ts: the person behind the counter, and choosing them"
+      ],
+      "non_goals": [
+        "Hiring somebody for the counter",
+        "Work assigned from the counter into a room",
+        "Any way from the counter to the child's room"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The counter reaches a room only through its secretary, refused by the server otherwise",
+        "No room's secretary is at the counter, and nobody is seen twice",
+        "A company of one room has no counter and is drawn as before",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/two-rooms.test.ts",
+        "apps/web/src/office/engine/lobby.test.ts"
+      ]
     }
   ]
 }

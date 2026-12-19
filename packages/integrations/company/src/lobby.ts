@@ -50,7 +50,8 @@ export function lobbyView(view: CompanyView, lobby: Lobby): LobbyView {
     furniture: lobby.furniture,
     rooms: rooms.map((room): LobbyRoomView => {
       const people = view.employees.filter(
-        (one) => roomOfMark(rooms, one.room) === room.id,
+        // Whoever is at the counter is seen there, not at a desk.
+        (one) => one !== counter && roomOfMark(rooms, one.room) === room.id,
       );
       const ids = new Set(people.map((one) => one.id));
       const theirs = calls.filter((one) => ids.has(one.employeeId));
@@ -112,7 +113,10 @@ export function ownerCalls(
         key: call.key,
         kind: call.kind,
         name: call.name,
-        room: room?.name ?? "",
+        room:
+          who && who.id === view.lobby?.secretary
+            ? view.lobby.name
+            : (room?.name ?? ""),
         what: (who && call.kind === "needed" && neededWords(who)) || call.about,
         at: call.since ?? (who ? turnTime(who, call.turnId) : ""),
         urgent: call.urgent,

@@ -755,8 +755,26 @@ export const LINES = {
     about: {
       counter:
         "総合窓口です。まだだれもいません。部屋のことは、窓か扉を押してその部屋に入り、そこの秘書に話してください。",
+      /** {name} — who is at the counter now. */
+      staffed:
+        "総合窓口にいるのは{name}です。どの部屋の話か決まっていない頼みを受けて、部屋の秘書に回し、答えをまとめます。",
       decisions: "いま、社長を待っているものはありません。",
       usage: "利用枠は、全部の部屋で分け合います。部屋を増やしても増えません。",
+    },
+    /** Whoever is at the counter (CO-188). */
+    counter: {
+      /** {name} — under their feet. */
+      feet: "{name}・総合窓口",
+      choose: "窓口に立つ人を選ぶ",
+      change: "窓口の人を替える",
+      ask: "どの部屋の秘書でもない人から選びます。選んだ人は、部屋の席を離れて、ロビーの窓口に立ちます。",
+      none: "窓口に立てる人がいません。どの部屋の秘書でもない人が要ります。先に社員を迎えてください。",
+      /** {name} */
+      chosen: "{name}が総合窓口に立ちました。押すと話せます。",
+      stop: "窓口に人を置かない",
+      stopped: "総合窓口は空きました。立っていた人は、元の部屋に戻りました。",
+      /** {error} */
+      failed: "（窓口の人を決められませんでした。{error}）",
     },
     /** The plans every room shares, and who used them. */
     usage: {

@@ -269,8 +269,12 @@ export function roomsBrief(
     readonly room?: string;
   }[],
   self: string,
+  lobby: Pick<Lobby, "name" | "secretary"> | null = null,
 ): string[] {
   if (rooms.length < 2) return [];
+  const counter = employees.find((one) => one.id === lobby?.secretary);
+  if (lobby && counter?.id === self)
+    return counterBrief(rooms, employees, lobby.name);
   const me = employees.find((one) => one.id === self);
   const home = roomOfMark(rooms, me?.room);
   const mine = rooms.find((room) => room.id === home);
@@ -278,7 +282,10 @@ export function roomsBrief(
   const nameOf = (id: string | null) =>
     employees.find((one) => one.id === id)?.name;
   const here = employees.filter(
-    (one) => one.id !== self && roomOfMark(rooms, one.room) === home,
+    (one) =>
+      one.id !== self &&
+      one.id !== counter?.id &&
+      roomOfMark(rooms, one.room) === home,
   );
   const secretary = nameOf(mine.secretary);
   return [
@@ -297,6 +304,43 @@ export function roomsBrief(
         (room) =>
           `  - 「${room.name}」の秘書: ${nameOf(room.secretary) ?? "まだいません"}`,
       ),
+    ...(lobby && counter
+      ? [
+          `- 「${lobby.name}」の総合窓口の秘書: ${counter.name}（どの部屋の話か決まっていない社長の頼みを受けて、部屋の秘書に回す人です）`,
+        ]
+      : []),
+    ``,
+  ];
+}
+
+/**
+ * The same part of the brief of whoever is at the lobby's counter (CO-188,
+ * ADR 0179): every room and its secretary, and that nothing is done from
+ * here but asking them.
+ */
+function counterBrief(
+  rooms: readonly Pick<Room, "name" | "secretary">[],
+  employees: readonly { readonly id: string; readonly name: string }[],
+  lobby: string,
+): string[] {
+  const nameOf = (id: string | null) =>
+    employees.find((one) => one.id === id)?.name;
+  return [
+    `# あなたは総合窓口の秘書です`,
+    ``,
+    `会社の中は、いくつかの部屋に分かれています。あなたは、全部の部屋が見える「${lobby}」の総合窓口に立っています。どの部屋の話か決まっていない社長の頼みを、最初に受けるのがあなたです。`,
+    ``,
+    `- 頼まれたら、どの部屋の仕事かを決めて、その部屋の秘書に talk_to_colleague で頼んでください。だれがするかは、その部屋の秘書が決めます。いくつかの部屋にまたがるときは、部屋ごとに分けて頼み、答えをまとめて社長に返します。`,
+    `- 頼むときは、社長の言葉をそのまま伝えて、あなたの補足とは分けてください。あなたの言葉は、社長の承認ではありません。`,
+    `- 部屋の社員に、直接 assign_work や talk_to_colleague はできません。秘書がいない部屋のことは、社長に回してください。`,
+    `- 各部屋の今の様子（人数・作業中・社長待ち・いちばん新しい返事）は、list_colleagues の rooms で分かります。様子を聞かれたら、思い出しで答えず、そのとき読んでください。`,
+    `- 部屋の仕事を自分で抱えないでください。部屋を作る・社員を迎える・異動は、社長と、その部屋の秘書かリーダーの仕事です。`,
+    `- 社長の言う「${lobby}」は、この、全部の部屋が見える所のことです。同じ名前の社員がいても、その人のことではありません。`,
+    `- 部屋と秘書:`,
+    ...rooms.map(
+      (room) =>
+        `  - 「${room.name}」の秘書: ${nameOf(room.secretary) ?? "まだいません"}`,
+    ),
     ``,
   ];
 }

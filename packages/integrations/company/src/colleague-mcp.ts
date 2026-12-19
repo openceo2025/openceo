@@ -257,7 +257,7 @@ const TOOLS = [
   {
     name: "list_colleagues",
     description:
-      "List your colleagues in the company: name, name-tag title, the cells of the organization table that name them (inOrgTable), the teams they are in and whether they lead them (teams), whether you may hand them work with assign_work (mayAssign), and whether they can talk now. What each does is in the organization table. Use it to decide whom to ask. Where the company has more than one room (room), only your own room's people and the other rooms' secretaries are listed: ask another room through its secretary.",
+      "List your colleagues in the company: name, name-tag title, the cells of the organization table that name them (inOrgTable), the teams they are in and whether they lead them (teams), whether you may hand them work with assign_work (mayAssign), and whether they can talk now. What each does is in the organization table. Use it to decide whom to ask. Where the company has more than one room (room), only your own room's people and the other rooms' secretaries are listed: ask another room through its secretary. At the lobby's counter you also get how each room is now (rooms).",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -1345,9 +1345,16 @@ async function call(
   if (name === "list_colleagues") {
     const list = (await company("/api/company/colleagues", {})) as {
       colleagues?: unknown;
+      rooms?: unknown;
     };
+    const colleagues = list.colleagues ?? [];
     return {
-      text: JSON.stringify(list.colleagues ?? [], null, 2),
+      text: JSON.stringify(
+        // Every room, for whoever is at the lobby's counter (ADR 0179).
+        list.rooms ? { rooms: list.rooms, colleagues } : colleagues,
+        null,
+        2,
+      ),
       isError: false,
     };
   }
