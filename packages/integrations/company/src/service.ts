@@ -216,6 +216,7 @@ import {
   isRoomId,
   roomMark,
   roomOfMark,
+  roomsBrief,
   roomsFrom,
   type Room,
   type Rooms,
@@ -8148,17 +8149,30 @@ export class CompanyService {
     reach?: BriefReach,
   ): Promise<string[]> {
     if (this.child) return [];
-    const [{ table, seeded }, teams] = await Promise.all([
+    const [{ table, seeded }, teams, { rooms }] = await Promise.all([
       this.currentOrgTable(),
       this.store.teams(),
+      this.rooms(),
     ]);
+    const home = roomOfMark(rooms, profile.room);
     return [
       ...organizationBrief(
         await this.organizationFor(profile, organization),
         everybody,
         profile.id,
       ),
-      ...teamsBrief(teams, everybody, profile.id),
+      ...roomsBrief(rooms, everybody, profile.id),
+      // Only their own room's teams: nobody reaches into another (ADR 0179).
+      ...teamsBrief(
+        {
+          ...teams,
+          teams: teams.teams.filter(
+            (one) => roomOfMark(rooms, one.room) === home,
+          ),
+        },
+        everybody,
+        profile.id,
+      ),
       ...orgTableBrief({
         table,
         seeded,

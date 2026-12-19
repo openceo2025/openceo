@@ -888,3 +888,83 @@ test("each room's secretary sorts their own room's, and no other's", async () =>
     await cleanup();
   }
 });
+
+// ------------------------------------ what each employee is told (CO-179)
+
+test("an employee is told of their own room, and of the others only the secretary", async () => {
+  const { service, store, bridge, mina, sora, rei, cleanup } = await twoRooms();
+  try {
+    const kai = await service.hire({
+      name: "カイ",
+      look: "look-d",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+      room: "atelier",
+    });
+    const team = (id: string, name: string, who: string, room?: string) => ({
+      id,
+      name,
+      about: `${name}の仕事`,
+      members: [who],
+      leaders: [who],
+      ...(room ? { room } : {}),
+    });
+    await store.saveTeams({
+      version: 1,
+      updatedAt: "2026-12-19T00:00:00.000Z",
+      teams: [
+        team("team-1", "開発チーム", sora.id),
+        team("team-2", "絵チーム", kai.id, "atelier"),
+      ],
+    });
+    bridge.release();
+    const briefOf = async (id: string) => {
+      await service.talk(id, { text: "おはよう" });
+      await service.idle();
+      return await readFile(join(store.roomOf(id), "CLAUDE.md"), "utf8");
+    };
+
+    const minas = await briefOf(mina.id);
+    assert.match(minas, /あなたは「オフィス」の人です/u);
+    assert.match(minas, /- この部屋の秘書: ソラ\n- この部屋の仲間: ソラ\n/u);
+    assert.match(minas, / {2}- 「工房」の秘書: レイ\n/u);
+    assert.match(minas, /- 開発チーム: ソラ/u);
+    assert.ok(!minas.includes("絵チーム"));
+    assert.ok(!minas.includes("カイ"));
+
+    const reis = await briefOf(rei.id);
+    assert.match(reis, /あなたは「工房」の人です/u);
+    assert.match(reis, /- この部屋の秘書は、あなたです/u);
+    assert.match(reis, /- この部屋の仲間: カイ\n/u);
+    assert.match(reis, /- 絵チーム: カイ/u);
+    assert.ok(!reis.includes("開発チーム"));
+    assert.ok(!reis.includes("ミナ"));
+
+    // Nobody at the other room's post: the owner is who to go to.
+    await service.setSecretary({ employeeId: null, room: "atelier" });
+    assert.match(await briefOf(mina.id), / {2}- 「工房」の秘書: まだいません/u);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a company whose only room is the default one is told nothing of rooms", async () => {
+  const { service, store, bridge, mina, cleanup } = await twoRooms();
+  try {
+    bridge.release();
+    await store.saveRooms({
+      version: 1,
+      rooms: [{ id: "main", name: "オフィス" }],
+    });
+    await service.talk(mina.id, { text: "おはよう" });
+    await service.idle();
+    const brief = await readFile(
+      join(store.roomOf(mina.id), "CLAUDE.md"),
+      "utf8",
+    );
+    assert.ok(!brief.includes("# あなたの部屋"));
+    assert.ok(!brief.includes("ほかの部屋"));
+  } finally {
+    await cleanup();
+  }
+});

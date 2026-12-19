@@ -222,6 +222,53 @@ export function roomMark(room: string): { room?: string } {
   return room === DEFAULT_ROOM ? {} : { room };
 }
 
+/**
+ * The rooms part of an employee's brief (CO-179, ADR 0179): their own room
+ * and who is in it, and of every other room only its secretary, the one door
+ * into it. Empty in a company of one room, whose brief is as it always was.
+ * Names only: nothing here changes from one conversation to the next
+ * (ADR 0113).
+ */
+export function roomsBrief(
+  rooms: readonly Pick<Room, "id" | "name" | "secretary">[],
+  employees: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly room?: string;
+  }[],
+  self: string,
+): string[] {
+  if (rooms.length < 2) return [];
+  const me = employees.find((one) => one.id === self);
+  const home = roomOfMark(rooms, me?.room);
+  const mine = rooms.find((room) => room.id === home);
+  if (!mine) return [];
+  const nameOf = (id: string | null) =>
+    employees.find((one) => one.id === id)?.name;
+  const here = employees.filter(
+    (one) => one.id !== self && roomOfMark(rooms, one.room) === home,
+  );
+  const secretary = nameOf(mine.secretary);
+  return [
+    `# あなたの部屋`,
+    ``,
+    `会社の中は、いくつかの部屋に分かれています。あなたは「${mine.name}」の人です。`,
+    ``,
+    mine.secretary === self
+      ? `- この部屋の秘書は、あなたです。ほかの部屋の秘書から頼まれたことを、この部屋のだれがするかは、あなたが決めます。`
+      : `- この部屋の秘書: ${secretary ?? "まだいません"}`,
+    `- この部屋の仲間: ${here.map((one) => one.name).join("、") || "まだいません"}`,
+    `- ほかの部屋の人に、直接 assign_work や talk_to_colleague はできません。その部屋の秘書に talk_to_colleague で頼んでください。秘書がいない部屋のことは、社長に回してください。`,
+    ...rooms
+      .filter((room) => room.id !== home)
+      .map(
+        (room) =>
+          `  - 「${room.name}」の秘書: ${nameOf(room.secretary) ?? "まだいません"}`,
+      ),
+    ``,
+  ];
+}
+
 /** What `rooms.json` was found to be. */
 export type RoomsFile =
   | { readonly state: "none" }

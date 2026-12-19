@@ -12316,6 +12316,56 @@
         "apps/web/src/office/engine/two-rooms.test.ts",
         "apps/web/src/office/engine/one-room.test.ts"
       ]
+    },
+    {
+      "id": "CO-179",
+      "status": "done",
+      "priority": 410,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-179"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md",
+        "docs/decisions/0113-a-brief-that-stays-the-same-and-words-kept-once.md"
+      ],
+      "title": "An employee is told of their own room, and of the others only the secretary",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-178"],
+      "outcome": "In a company of more than one room an employee's brief names their room, who is in it and its teams, and of every other room only its secretary. In a company of one room the brief is as it was, letter for letter.",
+      "scope": [
+        "rooms.ts: the rooms part of the brief",
+        "service.ts: the teams part keeps to the employee's own room"
+      ],
+      "non_goals": [
+        "The child's room's brief",
+        "Making, naming and removing rooms (R1-9)"
+      ],
+      "invariants": ["INV-006"],
+      "acceptance_criteria": [
+        "A company of one room has the same brief as before",
+        "No other room's people or teams are in a brief, except its secretary",
+        "Nothing in the new part changes from one conversation to the next",
+        "Gate passes"
+      ],
+      "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
     }
   ]
 }
