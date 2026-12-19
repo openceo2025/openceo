@@ -216,7 +216,9 @@ import {
   DEFAULT_ROOM_NAME,
   MAX_ROOMS,
   ROOM_NAME_LIMIT,
+  isLobbyMove,
   isRoomId,
+  LOBBY,
   roomMark,
   roomName,
   roomOfMark,
@@ -7602,6 +7604,8 @@ export class CompanyService {
   async moveFurniture(body: unknown): Promise<{ layout: RoomLayout }> {
     const input = (body ?? {}) as Record<string, unknown>;
     const key = typeof input["key"] === "string" ? input["key"] : "";
+    if (input["room"] === LOBBY)
+      return await this.moveLobbyPiece(key, input["x"], input["y"]);
     const room = await this.requireRoom(input["room"] ?? DEFAULT_ROOM);
     const current = { ...(await this.store.layout(room.id)) };
     if (input["x"] === null && input["y"] === null && key) {
@@ -7622,6 +7626,35 @@ export class CompanyService {
     }
     await this.store.saveLayout(current, room.id);
     return { layout: current };
+  }
+
+  /**
+   * The owner moved a piece of the lobby's furniture (ADR 0179), counted from
+   * the corner of its floor. It is all the lobby keeps of its own, with its
+   * name and who is at its counter.
+   */
+  private async moveLobbyPiece(
+    key: string,
+    x: unknown,
+    y: unknown,
+  ): Promise<{ layout: RoomLayout }> {
+    // A company of one room has no lobby to furnish.
+    if ((await this.rooms()).rooms.length < 2)
+      throw new ServiceRefusal(
+        "ロビーは、部屋が2つ以上になるとできます。",
+        404,
+      );
+    const back = x === null && y === null;
+    if (!isLobbyMove(key, back ? { x: 0, y: 0 } : { x, y }))
+      throw new ServiceRefusal("その家具は、そこへは動かせません。");
+    let furniture: RoomLayout = {};
+    await this.changeRooms((now) => {
+      const { [key]: _was, ...rest } = now.lobby?.furniture ?? {};
+      void _was;
+      furniture = back ? rest : { ...rest, [key]: { x, y } as never };
+      return { ...now, lobby: { ...now.lobby, furniture } };
+    });
+    return { layout: furniture };
   }
 
   // ------------------------------------------- a booked restart (ADR 0150)

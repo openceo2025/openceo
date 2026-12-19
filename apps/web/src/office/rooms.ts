@@ -69,9 +69,11 @@ export function withRooms(
   view: CompanyView,
   rooms: readonly RoomView[],
 ): CompanyView {
-  const { rooms: _rooms, ...rest } = view;
+  if (rooms.length > 1) return { ...view, rooms };
+  const { rooms: _rooms, lobby: _lobby, ...rest } = view;
   void _rooms;
-  return rooms.length > 1 ? { ...rest, rooms } : rest;
+  void _lobby;
+  return rest;
 }
 
 /** What the owner can change of the room on the screen. */

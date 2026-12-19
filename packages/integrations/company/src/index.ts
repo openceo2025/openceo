@@ -73,9 +73,12 @@ export {
 } from "./limits.ts";
 export {
   DEFAULT_ROOM,
+  LOBBY,
+  LOBBY_FLOOR,
   MAX_ROOMS,
   ROOM_NAME_LIMIT,
   roomOfMark,
+  type LobbyPiece,
 } from "./rooms.ts";
 export { attentionCalls, callPage, nextCall, worksThePc } from "./attention.ts";
 export type { AttentionCall, CallKind, Called } from "./attention.ts";

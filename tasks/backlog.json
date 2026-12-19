@@ -12525,6 +12525,102 @@
         "packages/integrations/company/src/lobby.test.ts",
         "packages/integrations/company/src/two-rooms.test.ts"
       ]
+    },
+    {
+      "id": "CO-183",
+      "status": "pending",
+      "priority": 412,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-183"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/architecture/overview.md"],
+      "title": "The company's view does not read every publication review again for each employee",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "GET /api/company answers in about a second for a company of seventy people and two thousand publication reviews.",
+      "scope": [
+        "publication-review.ts: read the reviews once for a view, not once for each employee"
+      ],
+      "non_goals": ["Changing what the view says", "Deleting old reviews"],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The view is the same, character for character, before and after",
+        "A test counts how often the reviews are read for one view",
+        "Gate passes"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "CO-184",
+      "status": "done",
+      "priority": 413,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-184"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "The lobby on the screen: a window for each room, and its floor",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-182"],
+      "outcome": "A company of more than one room has a lobby on the screen: a window and a door for each room with its name, people and what waits there, a counter nobody stands at yet, and the way back. The owner touches a window to go in and may move the lobby's furniture.",
+      "scope": [
+        "lobby-scene.ts: the lobby's map, windows and furniture, pure",
+        "office.ts: entering and leaving the lobby, and touching what is in it",
+        "service.ts: the lobby's furniture is kept in rooms.json"
+      ],
+      "non_goals": [
+        "Drawing the rooms in their windows",
+        "The decision desk, usage and the secretary at the counter"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "A company of one room has no lobby and is drawn stroke for stroke as before",
+        "Nobody stands in the lobby for the owner",
+        "Furniture does not move when a room is made or removed",
+        "Gate passes"
+      ],
+      "evidence": [
+        "apps/web/src/office/engine/lobby.test.ts",
+        "packages/integrations/company/src/two-rooms.test.ts"
+      ]
     }
   ]
 }

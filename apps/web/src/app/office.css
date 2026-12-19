@@ -665,6 +665,19 @@ canvas {
 .office__label.feet.edge-right {
   transform: translate(calc(-100% + 12px), 0);
 }
+/* What a room's window in the lobby says, at its foot (ADR 0179). */
+.office__label.window,
+.office__label.window.edge-left,
+.office__label.window.edge-right {
+  transform: translate(-50%, -100%);
+  padding: 2px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-color: transparent;
+}
+.office__label.window.badge {
+  border-color: var(--accent);
+}
 /* A thought over somebody's head: short, and gone in a few seconds. */
 .office__label.bubble {
   border-radius: 8px;

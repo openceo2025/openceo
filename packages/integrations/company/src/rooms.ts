@@ -28,6 +28,24 @@ export const DEFAULT_ROOM_NAME = "オフィス";
 /** What the lobby is called until the owner names it. */
 export const DEFAULT_LOBBY_NAME = "ロビー";
 
+/**
+ * What the lobby is called where a room's id is asked for: which room to
+ * show, whose furniture moved. No room can have it, since an id has no
+ * underscore.
+ */
+export const LOBBY = "_lobby";
+
+/** What stands in the lobby and can be moved, by key. */
+export const LOBBY_PIECES = ["counter"] as const;
+export type LobbyPiece = (typeof LOBBY_PIECES)[number];
+
+/**
+ * The lobby's floor, in tiles inside its walls. It is the same however many
+ * rooms have a window over it, and furniture is placed from its corner, so a
+ * room made or removed moves nothing on it.
+ */
+export const LOBBY_FLOOR = { columns: 18, rows: 5 } as const;
+
 /** More than this is a file gone wrong, not a company. */
 export const MAX_ROOMS = 12;
 
@@ -215,6 +233,20 @@ export function roomOfMark(
   return mark !== undefined && rooms.some((room) => room.id === mark)
     ? mark
     : DEFAULT_ROOM;
+}
+
+/** Whether `key` is a piece of the lobby's and `at` a tile of its floor. */
+export function isLobbyMove(
+  key: string,
+  at: { readonly x: unknown; readonly y: unknown },
+): key is LobbyPiece {
+  const within = (n: unknown, size: number) =>
+    typeof n === "number" && Number.isInteger(n) && n >= 0 && n < size;
+  return (
+    LOBBY_PIECES.some((one) => one === key) &&
+    within(at.x, LOBBY_FLOOR.columns) &&
+    within(at.y, LOBBY_FLOOR.rows)
+  );
 }
 
 /** The mark to write for `room`: the default room's things carry none. */

@@ -427,6 +427,61 @@ test("each room keeps its own furniture; the default room's stays in layout.json
   }
 });
 
+test("the lobby keeps where its own furniture stands, and no room's moves (CO-184)", async () => {
+  const { service, store, cleanup } = await twoRooms();
+  try {
+    const before = (await service.view()).layout;
+    await service.moveFurniture({ key: "counter", x: 2, y: 3, room: "_lobby" });
+    const after = await service.view();
+    assert.deepEqual(after.lobby?.furniture, { counter: { x: 2, y: 3 } });
+    assert.deepEqual(after.layout, before);
+    assert.deepEqual(after.rooms?.[1]?.layout, {});
+    // What the lobby is called is kept beside it.
+    const kept = await store.savedRooms();
+    assert.ok(kept.state === "kept");
+    await store.saveRooms({
+      ...kept.rooms,
+      lobby: { ...kept.rooms.lobby, name: "玄関" },
+    });
+    await service.moveFurniture({
+      key: "counter",
+      x: null,
+      y: null,
+      room: "_lobby",
+    });
+    const back = (await service.view()).lobby;
+    assert.deepEqual([back?.name, back?.furniture], ["玄関", {}]);
+
+    for (const body of [
+      { key: "shelf-docs", x: 2, y: 3 },
+      { key: "counter", x: 18, y: 3 },
+      { key: "counter", x: 2, y: 5 },
+      { key: "counter", x: 2.5, y: 1 },
+      { key: "counter", x: 2, y: null },
+    ]) {
+      await assert.rejects(
+        service.moveFurniture({ ...body, room: "_lobby" }),
+        /動かせません/u,
+      );
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a company of one room has no lobby to furnish (CO-184)", async () => {
+  const { root, service, cleanup } = await oneRoom();
+  try {
+    await assert.rejects(
+      service.moveFurniture({ key: "counter", x: 2, y: 3, room: "_lobby" }),
+      /2つ以上/u,
+    );
+    await assert.rejects(readFile(join(root, "rooms.json"), "utf8"));
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a room's length and how many fit are its own", async () => {
   const { service, store, mina, rei, cleanup } = await twoRooms();
   try {
