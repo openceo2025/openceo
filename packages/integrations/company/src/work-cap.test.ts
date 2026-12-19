@@ -213,6 +213,9 @@ test("a work run past the step cap is cut, and carried on in a new run a minute 
       (await store.schedules())[0]?.text ?? "",
       /veg のバグを直して/u,
     );
+    // The cut run still writes what was read and the log after booking the
+    // next one; the folder goes only once it is done.
+    await service.idle();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

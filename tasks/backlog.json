@@ -11886,6 +11886,60 @@
         "2026-12-17 real data: every run OpenCEO asked to resume was resumed by Mind Atlas (action resume, fellBack false) on Claude, DeepSeek and Codex",
         "packages/integrations/company/src/session-carry.test.ts"
       ]
+    },
+    {
+      "id": "CO-170",
+      "status": "done",
+      "priority": 403,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-170"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Hold how a company of one room looks and behaves before rooms are told apart",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "Tests hold, for a company with no rooms.json, the view the office is given, the files it is kept in, how many people fit, and the office's floor, desks, furniture, door and every stroke painted, so that telling rooms apart changes none of it.",
+      "scope": [
+        "packages/integrations/company/src/one-room.test.ts",
+        "apps/web/src/office/engine/one-room.test.ts"
+      ],
+      "non_goals": [
+        "No product code changes; work-cap.test.ts only waits for its service before removing its folder"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "The view's and each employee's fields, the seats' order, the secretary, the layout and the teams are written down",
+        "The floor plan, the furniture, the seats, the camera, the door's choices and a digest of every stroke are written down",
+        "Existing tests and gate pass"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/one-room.test.ts",
+        "apps/web/src/office/engine/one-room.test.ts"
+      ]
     }
   ]
 }
