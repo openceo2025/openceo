@@ -33,6 +33,7 @@ import {
   type Role,
 } from "./organization.ts";
 import type { OrgTable } from "./org-table.ts";
+import type { RoomsFile, SavedRooms } from "./rooms.ts";
 import { lastRoomRow } from "./limits.ts";
 import { NO_TEAMS, keptTeams, type Teams } from "./teams.ts";
 import { allocateTeamColours, type TeamColourSlots } from "./team-colours.ts";
@@ -551,6 +552,9 @@ export interface CompanyRecords {
   /** Where the owner moved the room's furniture, by piece (ADR 0078). */
   layout(): Promise<RoomLayout>;
   saveLayout(layout: RoomLayout): Promise<void>;
+  /** The rooms the owner made inside the company, if any (ADR 0179). */
+  savedRooms(): Promise<RoomsFile>;
+  saveRooms(rooms: SavedRooms): Promise<void>;
   /**
    * A small company-wide record kept whole (ADR 0153): handover cards, the
    * owner's decisions, reports, autonomy settings and routine times. The
@@ -1017,6 +1021,16 @@ export class MemoryRecords implements CompanyRecords {
 
   async saveLayout(layout: RoomLayout): Promise<void> {
     this.moved = { ...layout };
+  }
+
+  private roomsFile: RoomsFile = { state: "none" };
+
+  async savedRooms(): Promise<RoomsFile> {
+    return this.roomsFile;
+  }
+
+  async saveRooms(rooms: SavedRooms): Promise<void> {
+    this.roomsFile = { state: "kept", rooms };
   }
 
   private readonly companyRecords = new Map<RecordName, unknown>();

@@ -11940,6 +11940,59 @@
         "packages/integrations/company/src/one-room.test.ts",
         "apps/web/src/office/engine/one-room.test.ts"
       ]
+    },
+    {
+      "id": "CO-171",
+      "status": "done",
+      "priority": 404,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-171"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "rooms.json and the default room: what rooms a company has",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-170"],
+      "outcome": "The company can keep a list of rooms in rooms.json, with the lobby's name, secretary and furniture. Without the file, or with one that cannot be read, it is its one room, whose secretary, length and seats come from the files they always did.",
+      "scope": [
+        "rooms.ts: the model, the strict reading of rooms.json and the default room",
+        "store.ts and records.ts: savedRooms and saveRooms",
+        "ADR 0179: the default room's secretary and length are not written to rooms.json"
+      ],
+      "non_goals": [
+        "Nothing uses the rooms yet, and nothing writes rooms.json",
+        "The detached room (the child's) is a later stage; a file naming one is not read"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "Missing, present and broken rooms.json are tested",
+        "A broken file is the one room, is reported once and is left as it was",
+        "Existing tests and gate pass"
+      ],
+      "evidence": ["packages/integrations/company/src/rooms.test.ts"]
     }
   ]
 }

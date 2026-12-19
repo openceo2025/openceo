@@ -111,6 +111,7 @@ import {
 } from "./organization.ts";
 import { orgTableFrom, type OrgTable } from "./org-table.ts";
 import { isArtifactSetting, type ArtifactSetting } from "./room-settings.ts";
+import { savedRoomsFrom, type RoomsFile, type SavedRooms } from "./rooms.ts";
 import { NO_TEAMS, keptTeams, type Teams } from "./teams.ts";
 import {
   allocateTeamColours,
@@ -737,6 +738,40 @@ export class CompanyStore implements CompanyRecords {
 
   async saveLayout(layout: RoomLayout): Promise<void> {
     await writeJson(join(this.root, "layout.json"), { moved: layout });
+  }
+
+  /** The broken `rooms.json` already reported, so each is reported once. */
+  private brokenRooms: string | null = null;
+
+  /**
+   * The rooms in `rooms.json` (ADR 0179). One that cannot be read is left as
+   * it is and reported in the diagnostics; the company is its one room then.
+   */
+  async savedRooms(): Promise<RoomsFile> {
+    let text: string;
+    try {
+      text = await readFile(join(this.root, "rooms.json"), "utf8");
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "ENOENT")
+        return { state: "none" };
+      throw error;
+    }
+    let found: SavedRooms | string;
+    try {
+      found = savedRoomsFrom(JSON.parse(text));
+    } catch {
+      found = "not JSON";
+    }
+    if (typeof found !== "string") return { state: "kept", rooms: found };
+    if (this.brokenRooms !== text) {
+      this.brokenRooms = text;
+      await this.diagnose(new Error(`rooms.json was not read: ${found}`));
+    }
+    return { state: "broken" };
+  }
+
+  async saveRooms(rooms: SavedRooms): Promise<void> {
+    await writeJson(join(this.root, "rooms.json"), rooms);
   }
 
   async saveModelInUse(id: string, model: string): Promise<void> {
