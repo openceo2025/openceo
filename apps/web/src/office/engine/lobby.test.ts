@@ -11,7 +11,13 @@ import {
   type LobbyView,
 } from "@openceo/integration-company";
 
-import { lobbyPlace, lobbyScene, lobbyTouch } from "./lobby-scene.ts";
+import {
+  lobbyPlace,
+  lobbyScene,
+  lobbyTouch,
+  paneSize,
+  paneTop,
+} from "./lobby-scene.ts";
 import { mountOffice, type CompanyLink, type OfficeHandle } from "./office.ts";
 import { stubDocument, stubElement, stubWindow } from "./stub-dom.ts";
 import { TILE, VIEW_TILES } from "./world.ts";
@@ -127,13 +133,14 @@ interface Mounted {
 function mount(
   link: Partial<CompanyLink> = {},
   from: string | null = LOBBY,
+  document: { createElement(tag: string): Element } = stubDocument(),
 ): Mounted {
   const container = stubElement();
   const chosen: (string | null)[] = [];
   let onView: ((view: CompanyView) => void) | null = null;
   const never = () => Promise.reject(new Error("nothing is asked here"));
   const office = mountOffice({
-    document: stubDocument(),
+    document,
     container,
     window: stubWindow(),
     company: {
@@ -230,8 +237,8 @@ test("nobody stands in the lobby, and each window says what is in its room (CO-1
     .filter((one) => !one.hidden)
     .map((one) => [one.textContent, one.className.includes("badge")]);
   assert.deepEqual(words, [
-    ["オフィス\n2人・作業中 1人", false],
-    ["工房\n1人・作業中 0人\n判断 2件・社長待ち 1件", true],
+    ["オフィス\n2人・作業中1", false],
+    ["工房\n1人・作業中0\n判断2・待ち1", true],
   ]);
   // Nobody's name, desk or team from the room left behind is shown.
   assert.deepEqual(
@@ -434,4 +441,132 @@ test("more windows than the screen holds are scrolled to (CO-184)", () => {
   app.office.tap(lobbyScene(lobby).windows[8]!.x + 1, 15);
   assert.equal(app.find("office__rooms").textContent, "部屋8");
   assert.equal(app.office.camera().y, 0);
+});
+
+// ------------------------------------------- the rooms in their windows
+
+const SHADOW = "rgba(0,0,0,0.35)";
+
+/** Counts what is painted on each canvas, by the canvas it is on. */
+function countingDocument(): {
+  document: { createElement(tag: string): Element };
+  painted: Map<Element, { sprites: number; times: number }>;
+} {
+  const painted = new Map<Element, { sprites: number; times: number }>();
+  return {
+    painted,
+    document: {
+      createElement(tag) {
+        const element = stubElement(tag);
+        if (tag !== "canvas") return element;
+        const count = { sprites: 0, times: 0 };
+        painted.set(element, count);
+        const context = {
+          fillStyle: "",
+          fillRect(_x: number, _y: number, w: number, h: number) {
+            if (w === VIEW_TILES * TILE && h === w) {
+              count.times += 1;
+              count.sprites = 0;
+            }
+            // The shadow under somebody, drawn without the artwork.
+            if (this.fillStyle === SHADOW) count.sprites += 1;
+          },
+        };
+        element.getContext = () => context as never;
+        return element;
+      },
+    },
+  };
+}
+
+test("each window shows its own room's people, painted less often than the room on the screen (CO-185)", () => {
+  const { document, painted } = countingDocument();
+  const app = mount({}, LOBBY, document);
+  app.show(VIEW);
+  const [screen] = app.all("office__screen");
+  const panes = app.all("office__pane");
+  assert.equal(panes.length, 2);
+  const times = () => panes.map((one) => painted.get(one)!.times);
+  const before = { panes: times(), screen: painted.get(screen!)!.times };
+  // Two seconds at sixty frames a second.
+  let now = 1000;
+  let most = 0;
+  for (let n = 0; n < 120; n += 1) {
+    const was = times();
+    now += 1000 / 60;
+    app.office.frame(now);
+    const is = times();
+    most = Math.max(
+      most,
+      is.reduce((sum, one, at) => sum + one - was[at]!, 0),
+    );
+  }
+  assert.equal(painted.get(screen!)!.times - before.screen, 120);
+  assert.equal(most, 1, "no frame paints more than one of them");
+  for (const [at, one] of times().entries()) {
+    const extra = one - before.panes[at]!;
+    assert.ok(extra >= 8 && extra <= 11, `${String(extra)} in two seconds`);
+  }
+  assert.deepEqual(
+    panes.map((one) => painted.get(one)!.sprites),
+    [2, 1],
+    "the two of the office, and the one of the workshop",
+  );
+  assert.equal(painted.get(screen!)!.sprites, 0, "nobody is in the lobby");
+
+  // What is drawn in a window is not where the owner is.
+  assert.equal(app.office.currentMap().id, "lobby");
+  assert.equal(app.find("office__rooms").textContent, "ロビー");
+  assert.deepEqual(app.chosen, []);
+});
+
+test("the windows go with the lobby, and with their rooms (CO-185)", () => {
+  const { document } = countingDocument();
+  const app = mount({}, LOBBY, document);
+  app.show(VIEW);
+  const more = {
+    ...VIEW,
+    rooms: [
+      ...VIEW.rooms!,
+      { id: "study", name: "研究室", extra: 0, layout: {} },
+    ],
+    lobby: {
+      ...VIEW.lobby!,
+      rooms: [...VIEW.lobby!.rooms, windowOf("study", "研究室", { people: 0 })],
+    },
+  };
+  app.show(more);
+  const lefts = app.all("office__pane").map((one) => one.style.left);
+  assert.equal(lefts.length, 3);
+  assert.equal(new Set(lefts).size, 3, "each in its own place");
+  app.show(VIEW);
+  assert.equal(app.all("office__pane").length, 2);
+  app.office.tap(3, 5);
+  assert.equal(app.office.currentMap().id, "office");
+  assert.deepEqual(app.all("office__pane"), []);
+  app.office.frame(3000);
+  assert.deepEqual(
+    app.office.staff.map((one) => [one.id, one.x, one.y]),
+    [
+      ["e1", 8.5, 5.5],
+      ["e3", 11.5, 5.5],
+    ],
+    "seated as if never looked at through a window",
+  );
+});
+
+test("a window looks at whoever is at work, above its words (CO-185)", () => {
+  for (const count of [2, 3, 4, 6, 12]) {
+    for (const one of lobbyScene(lobbyOf(count)).windows) {
+      const size = paneSize(one);
+      assert.ok(size.pixels <= VIEW_TILES * TILE);
+      assert.ok(size.clear > 6 * TILE, "more than a row of desks is clear");
+      assert.ok(size.height <= one.height * TILE - 5);
+      const quiet = [5.5, 8.5, 11.5].map((y) => ({ y, lively: false }));
+      assert.equal(paneTop([], 20, size), 0);
+      // Somebody at the end of a long room calls the window down to them.
+      const top = paneTop([...quiet, { y: 35.5, lively: true }], 40, size);
+      assert.ok(top < 34 * TILE && top + size.clear >= 36 * TILE);
+    }
+  }
 });

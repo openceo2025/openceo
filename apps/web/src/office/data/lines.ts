@@ -757,12 +757,12 @@ export const LINES = {
         "総合窓口です。まだだれもいません。部屋のことは、窓か扉を押してその部屋に入り、そこの秘書に話してください。",
     },
     door: "ロビーの扉",
-    /** {people}, {working} — in a room, on its window. */
-    people: "{people}人・作業中 {working}人",
+    /** {people}, {working} — in a room, on its window: short, as a phone has three side by side. */
+    people: "{people}人・作業中{working}",
     /** {n} — decisions asked of the owner in a room. */
-    decisions: "判断 {n}件",
+    decisions: "判断{n}",
     /** {n} — what else waits for the owner there. */
-    waiting: "社長待ち {n}件",
+    waiting: "待ち{n}",
     whichRoom: "これは部屋ごとに決めます。どの部屋にしますか？",
   },
   /** The room made longer or shorter by whole rooms (ADR 0149). */

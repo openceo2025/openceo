@@ -12621,6 +12621,55 @@
         "apps/web/src/office/engine/lobby.test.ts",
         "packages/integrations/company/src/two-rooms.test.ts"
       ]
+    },
+    {
+      "id": "CO-185",
+      "status": "done",
+      "priority": 414,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-185"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Each room seen small through its window in the lobby",
+      "allowed_paths": ["apps/web/src/**", "docs/**", "tasks/backlog.json"],
+      "depends_on": ["CO-184"],
+      "outcome": "A window in the lobby shows the room itself, small and moving: its floor, desks, people and the pictures over their heads, looking at whoever is at work. It costs a phone little, because a window is painted five times a second and no frame paints more than one.",
+      "scope": [
+        "office.ts: the one drawing of a room, used for each window in turn",
+        "lobby-scene.ts: how much of a room a window shows, and where it looks",
+        "office.css: the layer the windows are on"
+      ],
+      "non_goals": [
+        "Names and thoughts in a window",
+        "The detached child's room"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The room on the screen is drawn stroke for stroke as before",
+        "Looking through a window moves nobody's seat and does not change the room chosen",
+        "The cost with and without the windows is measured at the size of a phone",
+        "Gate passes"
+      ],
+      "evidence": [
+        "apps/web/src/office/engine/lobby.test.ts",
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ]
     }
   ]
 }

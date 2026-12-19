@@ -64,10 +64,14 @@ import {
   lobbyPlace,
   lobbyScene,
   lobbyTouch,
+  paneSize,
+  paneTop,
   roomCalls,
   windowWords,
   type LobbyFurniture,
   type LobbyScene,
+  type LobbyWindow,
+  type PaneSize,
 } from "./lobby-scene.ts";
 import { PORTRAIT_SIZE, paintPortrait, styleFor } from "./portrait.ts";
 import { MODELS, modelOrder, type ModelShelf } from "./catalogue.ts";
@@ -720,6 +724,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   canvas.width = VIEW;
   canvas.height = VIEW;
 
+  // Behind the words, over the canvas: each room seen through its window in
+  // the lobby (CO-185). Empty anywhere else.
+  const panes = make("div", "office__panes");
   const labels = make("div", "office__labels");
   const menuEl = make("div", "office__menu");
   menuEl.hidden = true;
@@ -873,6 +880,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   roomButton.hidden = true;
   stage.append(
     canvas,
+    panes,
     labels,
     roomButton,
     roomStatus,
@@ -1611,6 +1619,170 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     lobby = null;
     movingPiece = null;
     world.mapId = WORLD.start.map;
+    if (paneOf.size > 0) {
+      paneOf.clear();
+      panes.replaceChildren();
+    }
+  }
+
+  // ------------------------------------- the rooms in their windows (CO-185)
+
+  /**
+   * One room as everything that draws a room reads it: whose room it is, how
+   * long, its furniture and who sits where. The office draws one room at a
+   * time from these; a window in the lobby is the same drawing with another
+   * room's put in their place for a moment.
+   */
+  interface Floor {
+    readonly roomId: string | null;
+    readonly mapId: string;
+    readonly map: OfficeMap | undefined;
+    readonly written: OfficeMap | undefined;
+    readonly extra: number;
+    readonly layout: Readonly<Record<string, { x: number; y: number }>>;
+    readonly layoutKey: string;
+    readonly people: readonly Person[];
+    readonly scrollY: number;
+    readonly ease: typeof scroll.ease;
+  }
+
+  function keepFloor(): Floor {
+    return {
+      roomId,
+      mapId: world.mapId,
+      map: maps[WORLD.start.map],
+      written: writtenRoom,
+      extra: roomExtra,
+      layout,
+      layoutKey,
+      people: [...roster],
+      scrollY: scroll.y,
+      ease: scroll.ease,
+    };
+  }
+
+  function takeFloor(floor: Floor): void {
+    roomId = floor.roomId;
+    world.mapId = floor.mapId;
+    if (floor.map) maps[WORLD.start.map] = floor.map;
+    writtenRoom = floor.written;
+    roomExtra = floor.extra;
+    layout = floor.layout;
+    layoutKey = floor.layoutKey;
+    roster.splice(0, roster.length, ...floor.people);
+    rebuildFloor();
+    scroll.y = floor.scrollY;
+    scroll.ease = floor.ease;
+  }
+
+  /** A room's window: its own canvas, and the room as it was last settled. */
+  interface Pane {
+    readonly canvas: ElementLike;
+    readonly painter: Painter | null;
+    size: PaneSize;
+    floor: Floor | null;
+    /** How far down the room it looks, in map pixels. */
+    top: number;
+    /** When it was last painted, in office seconds. */
+    at: number;
+  }
+  const paneOf = new Map<string, Pane>();
+  /**
+   * How often a window is painted again, in seconds. The room on the screen
+   * moves every frame; seen from the lobby, a few times a second is enough to
+   * tell who is at work, and a phone has several to paint.
+   */
+  const PANE_SECONDS = 0.2;
+
+  /** Runs `what` with a room in the place of the one on the screen. */
+  function throughPane(id: string, pane: Pane, what: () => void): void {
+    const here = keepFloor();
+    try {
+      if (pane.floor) takeFloor(pane.floor);
+      else {
+        roomId = id;
+        world.mapId = WORLD.start.map;
+      }
+      what();
+      pane.floor = keepFloor();
+    } finally {
+      takeFloor(here);
+    }
+  }
+
+  /** Seats the people of every room behind its window, from the view. */
+  function settlePanes(scene: LobbyScene): void {
+    const shown = new Set(scene.windows.map((one) => one.room.id));
+    for (const id of [...paneOf.keys()]) if (!shown.has(id)) paneOf.delete(id);
+    for (const one of scene.windows) {
+      const size = paneSize(one);
+      let pane = paneOf.get(one.room.id);
+      if (!pane || pane.size.pixels !== size.pixels) {
+        const element = make("canvas", "office__pane") as ElementLike & {
+          width: number;
+          height: number;
+          getContext(kind: "2d"): CanvasRenderingContext2D | null;
+        };
+        element.width = VIEW;
+        element.height = size.pixels;
+        element.setAttribute("aria-hidden", "true");
+        const context = element.getContext("2d");
+        pane = {
+          canvas: element,
+          painter: context ? new Painter(context, sheets) : null,
+          size,
+          floor: pane?.floor ?? null,
+          top: 0,
+          at: Number.NEGATIVE_INFINITY,
+        };
+        paneOf.set(one.room.id, pane);
+      }
+      pane.size = size;
+      const { style } = pane.canvas;
+      style.width = `${String((size.width / VIEW) * 100)}%`;
+      style.height = `${String((size.height / VIEW) * 100)}%`;
+      const held = pane;
+      throughPane(one.room.id, held, () => {
+        settleFloor(floorView());
+        held.top = paneTop(
+          roster.map((person) => ({
+            y: person.y,
+            lively: activityOf(person.id) !== "idle" || unreadShown(person),
+          })),
+          currentMap().rows.length,
+          size,
+        );
+      });
+    }
+    panes.replaceChildren(
+      ...scene.windows.flatMap((one) => paneOf.get(one.room.id)?.canvas ?? []),
+    );
+  }
+
+  /**
+   * Paints the window that has waited longest, if it is due: one a frame at
+   * the most, so that no frame pays for all of them.
+   */
+  function paintPane(seconds: number): void {
+    if (!lobby) return;
+    const camera = cameraOf(lobby.map);
+    let next: { id: string; pane: Pane } | null = null;
+    for (const { room, y, height } of lobby.windows) {
+      const pane = paneOf.get(room.id);
+      const top = y * TILE - camera.y;
+      if (!pane?.painter || top > VIEW || top + height * TILE < 0) continue;
+      if (seconds - pane.at < PANE_SECONDS) continue;
+      if (!next || pane.at < next.pane.at) next = { id: room.id, pane };
+    }
+    if (!next) return;
+    const { id, pane } = next;
+    pane.at = seconds;
+    throughPane(id, pane, () => {
+      place(seconds);
+      if (pane.painter) {
+        paint(pane.painter, currentMap(), { x: 0, y: pane.top }, []);
+      }
+    });
   }
 
   /**
@@ -2234,6 +2406,40 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         steps.length > 0 ? steps : employee.doing ? [employee.doing] : [],
       );
     }
+    settleFloor(floor);
+    if (lobby) settlePanes(lobby);
+    // What this browser read before the server kept reads is told once, so
+    // the phone and the PC agree from now on (ADR 0083).
+    for (const employee of view.employees) {
+      const turn = employee.lastTurn;
+      if (
+        turn &&
+        !employee.lastTurnSeen &&
+        !toldSeen.has(turn.id) &&
+        company?.seen?.has(turn.id)
+      ) {
+        toldSeen.add(turn.id);
+        company.seen.add(turn.id);
+      }
+    }
+    if (talking.open && talking.npc && !isCandidate(talking.npc)) {
+      const person = roster.find((one) => one.id === talking.npc?.id);
+      const employee = employeeOf(talking.npc.id);
+      // Refreshed while writing to them too (the words typed stay), but not
+      // over another text box, such as a new name.
+      const writingHere = composing
+        ? composing.employeeId === employee?.id
+        : compose.hidden;
+      if (person && employee && writingHere) refreshTalk(person, employee);
+    }
+    renderHud();
+    renderLog();
+    if (callToOpen) openCall(callToOpen);
+  }
+
+  /** Seats a room's people and stands its furniture, from the view of it. */
+  function settleFloor(floor: CompanyView | null): void {
+    if (!floor) return;
     // The room as long as the owner made it (ADR 0149), before anybody is
     // seated in it.
     if (roomExtraOf(floor.roomExtra) !== roomExtra) {
@@ -2259,39 +2465,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     });
     roster.splice(0, roster.length, ...next);
     rebuildFloor();
-    // What this browser read before the server kept reads is told once, so
-    // the phone and the PC agree from now on (ADR 0083).
-    for (const employee of view.employees) {
-      const turn = employee.lastTurn;
-      if (
-        turn &&
-        !employee.lastTurnSeen &&
-        !toldSeen.has(turn.id) &&
-        company?.seen?.has(turn.id)
-      ) {
-        toldSeen.add(turn.id);
-        company.seen.add(turn.id);
-      }
-    }
     const nextLayout = JSON.stringify(floor.layout ?? {});
     if (nextLayout !== layoutKey) {
       layoutKey = nextLayout;
       layout = floor.layout ?? {};
     }
     furnish();
-    if (talking.open && talking.npc && !isCandidate(talking.npc)) {
-      const person = roster.find((one) => one.id === talking.npc?.id);
-      const employee = employeeOf(talking.npc.id);
-      // Refreshed while writing to them too (the words typed stay), but not
-      // over another text box, such as a new name.
-      const writingHere = composing
-        ? composing.employeeId === employee?.id
-        : compose.hidden;
-      if (person && employee && writingHere) refreshTalk(person, employee);
-    }
-    renderHud();
-    renderLog();
-    if (callToOpen) openCall(callToOpen);
   }
 
   /** A call to open once the company's view has the one it is from. */
@@ -8640,14 +8819,19 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const map = currentMap();
     const camera = cameraOf(map);
     shownLabels.clear();
-    if (painter) paint(painter, map, camera);
+    if (painter) paint(painter, map, camera, lobby?.windows ?? []);
     placeLabels(map, camera);
   }
 
-  /** The room and everybody in it, onto the canvas. */
-  function paint(painter: Painter, map: OfficeMap, camera: Camera): void {
+  /** The room and everybody in it, onto a canvas. */
+  function paint(
+    painter: Painter,
+    map: OfficeMap,
+    camera: Camera,
+    windows: readonly LobbyWindow[],
+  ): void {
     painter.room(map, camera);
-    for (const one of lobby?.windows ?? []) {
+    for (const one of windows) {
       painter.window(
         one.x * TILE - camera.x,
         one.y * TILE - camera.y,
@@ -8752,6 +8936,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         "max-width",
         `${String(((one.width * TILE - 8) / VIEW) * 100)}%`,
       );
+      const pane = paneOf.get(one.room.id);
+      if (!pane) continue;
+      const { style } = pane.canvas;
+      style.left = `${String(((pane.size.x - camera.x) / VIEW) * 100)}%`;
+      style.top = `${String(((pane.size.y - camera.y) / VIEW) * 100)}%`;
     }
     if (movingPiece) {
       positionLabel(
@@ -9337,6 +9526,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     last = now;
     elapsed += dt;
     stepScroll(elapsed);
+    paintPane(elapsed);
     place(elapsed);
     render();
     if (win?.requestAnimationFrame) {

@@ -7,7 +7,7 @@ import {
 
 import { LINES, WORLD } from "../data/index.ts";
 import { fill } from "./screens.ts";
-import { TILE, type OfficeMap } from "./world.ts";
+import { TILE, VIEW, clamp, type OfficeMap } from "./world.ts";
 
 /**
  * The lobby as the office draws it (CO-184, ADR 0179): a window for each
@@ -215,6 +215,70 @@ export function lobbyPlace(
       one.x < x + piece.width,
   );
   return blocked ? null : at;
+}
+
+/** The frame around a window's glass, in map pixels. */
+const FRAME = 3;
+/** About how much of a window its words cover at the foot, in map pixels. */
+const WORDS = 28;
+
+/** What of a room is seen through its window (CO-185). */
+export interface PaneSize {
+  /** Where the picture is in the lobby, in map pixels. */
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  /** How much of the room's height it shows, in the room's pixels. */
+  readonly pixels: number;
+  /** How much of that the window's words leave uncovered. */
+  readonly clear: number;
+}
+
+/**
+ * The picture in a window: the room from wall to wall, as much of its length
+ * as the window has, and no more than the office shows at once.
+ */
+export function paneSize(one: LobbyWindow): PaneSize {
+  const width = one.width * TILE - FRAME * 2;
+  const glass = one.height * TILE - FRAME * 2;
+  const scale = VIEW / width;
+  const pixels = Math.min(VIEW, Math.round(glass * scale));
+  return {
+    x: one.x * TILE + FRAME,
+    y: one.y * TILE + FRAME,
+    width,
+    height: pixels / scale,
+    pixels,
+    clear: Math.min(pixels, Math.round((glass - WORDS) * scale)),
+  };
+}
+
+/**
+ * How far down a room its window looks, in map pixels: where the most people
+ * at work or calling are seen above the words, then the most people at all,
+ * and of two such places the higher.
+ */
+export function paneTop(
+  people: readonly { readonly y: number; readonly lively: boolean }[],
+  rows: number,
+  size: Pick<PaneSize, "pixels" | "clear">,
+): number {
+  const last = clamp(Math.ceil((rows * TILE - size.clear) / TILE), 0, rows);
+  let best = { top: 0, score: -1 };
+  for (let row = 0; row <= last; row += 1) {
+    const top = row * TILE;
+    let score = 0;
+    for (const { y, lively } of people) {
+      const feet = y * TILE;
+      // Somebody's whole figure, and the picture over their head.
+      if (feet - TILE * 1.5 < top || feet + TILE / 2 > top + size.clear)
+        continue;
+      score += lively ? 1000 : 1;
+    }
+    if (score > best.score) best = { top, score };
+  }
+  return best.top;
 }
 
 /** Whether something in a room waits for the owner. */
