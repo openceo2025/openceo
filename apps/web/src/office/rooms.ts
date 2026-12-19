@@ -61,6 +61,19 @@ export function viewOfRoom(
   };
 }
 
+/**
+ * The view with the rooms as the server just gave them, before it is next
+ * asked for everything. Down to one room, it is a company of one room again.
+ */
+export function withRooms(
+  view: CompanyView,
+  rooms: readonly RoomView[],
+): CompanyView {
+  const { rooms: _rooms, ...rest } = view;
+  void _rooms;
+  return rooms.length > 1 ? { ...rest, rooms } : rest;
+}
+
 /** What the owner can change of the room on the screen. */
 export interface RoomChange {
   readonly layout?: NonNullable<CompanyView["layout"]>;

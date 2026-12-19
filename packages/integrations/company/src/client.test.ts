@@ -130,3 +130,53 @@ test("words sent while nobody is being asked ask at once; work about to start is
     fetches.restore();
   }
 });
+
+test("a look asked before a room was changed does not put the rooms back (CO-180)", async () => {
+  const fetches = heldFetch();
+  const timers: Array<{ run: () => void; ms: number }> = [];
+  let shown = 0;
+  try {
+    const client = new CompanyClient("/api/company");
+    const stop = client.watch(
+      () => (shown += 1),
+      () => undefined,
+      {
+        set: (run, ms) => {
+          const one = { run, ms };
+          timers.push(one);
+          return one;
+        },
+        clear: () => undefined,
+      },
+    );
+    const changes: (readonly [() => Promise<unknown>, string])[] = [
+      [() => client.makeRoom("工房"), "/rooms"],
+      [() => client.renameRoom("room-1", "木工"), "/rooms/room-1"],
+      [() => client.removeRoom("room-1"), "/rooms/room-1/remove"],
+      [() => client.moveToRoom("e1", "main"), "/employees/e1/room"],
+    ];
+    for (const [change, path] of changes) {
+      await settle();
+      const look = fetches.calls.at(-1)!;
+      assert.equal(look.method, "GET");
+      const changing = change();
+      await settle();
+      const asked = fetches.calls.at(-1)!;
+      assert.deepEqual(
+        [asked.method, asked.url],
+        ["POST", `/api/company${path}`],
+      );
+      asked.answer({ rooms: [] });
+      await changing;
+      look.answer(officeWith("idle"));
+      await settle();
+      await settle();
+      assert.equal(shown, 0);
+      assert.equal(timers.at(-1)?.ms, 0);
+      timers.pop()!.run();
+    }
+    stop();
+  } finally {
+    fetches.restore();
+  }
+});

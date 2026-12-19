@@ -211,10 +211,14 @@ import {
   type Organization,
 } from "./organization.ts";
 import {
+  DEFAULT_LOBBY_NAME,
   DEFAULT_ROOM,
   DEFAULT_ROOM_NAME,
+  MAX_ROOMS,
+  ROOM_NAME_LIMIT,
   isRoomId,
   roomMark,
+  roomName,
   roomOfMark,
   roomsBrief,
   roomsFrom,
@@ -425,6 +429,8 @@ import type {
   AccountHoldView,
   DigestView,
   KeptView,
+  RoomView,
+  RoomsChangedView,
 } from "./types.ts";
 
 /**
@@ -1113,19 +1119,7 @@ export class CompanyService {
     return {
       name: company.name,
       employees,
-      ...(rooms.length > 1
-        ? {
-            rooms: await Promise.all(
-              rooms.map(async ({ id, name, secretary, extra }) => ({
-                id,
-                name,
-                ...(secretary ? { secretary } : {}),
-                extra,
-                layout: await this.store.layout(id),
-              })),
-            ),
-          }
-        : {}),
+      ...(rooms.length > 1 ? { rooms: await this.roomViews(rooms) } : {}),
       ...(!this.child
         ? {
             teams: teams.map(({ id, name, members, room }) => ({
@@ -10241,7 +10235,7 @@ export class CompanyService {
    * not be read is never written over: its rooms would be lost.
    */
   private async changeRooms(
-    change: (now: SavedRooms) => SavedRooms,
+    change: (now: SavedRooms) => SavedRooms | Promise<SavedRooms>,
   ): Promise<void> {
     const write = this.roomWrites.then(async () => {
       const file = await this.store.savedRooms();
@@ -10251,16 +10245,19 @@ export class CompanyService {
           409,
         );
       }
-      await this.store.saveRooms(
-        change(
-          file.state === "kept"
-            ? file.rooms
-            : {
-                version: 1,
-                rooms: [{ id: DEFAULT_ROOM, name: DEFAULT_ROOM_NAME }],
-              },
-        ),
+      const next = await change(
+        file.state === "kept"
+          ? file.rooms
+          : {
+              version: 1,
+              rooms: [{ id: DEFAULT_ROOM, name: DEFAULT_ROOM_NAME }],
+            },
       );
+      // The way back, before anything is told apart: a copy that could not
+      // be made stops the change.
+      if (file.state === "none")
+        await this.store.keepBeforeRooms(this.now().toISOString());
+      await this.store.saveRooms(next);
     });
     this.roomWrites = write.catch(() => undefined);
     await write;
@@ -10276,6 +10273,152 @@ export class CompanyService {
         room.id === id ? { ...room, ...change } : room,
       ),
     }));
+  }
+
+  /** The rooms as the office is given them (ADR 0179). */
+  private async roomViews(rooms: readonly Room[]): Promise<RoomView[]> {
+    return await Promise.all(
+      rooms.map(async ({ id, name, secretary, extra }) => ({
+        id,
+        name,
+        ...(secretary ? { secretary } : {}),
+        extra,
+        layout: await this.store.layout(id),
+      })),
+    );
+  }
+
+  /**
+   * The name the owner wrote for a room, or a refusal they can read: one a
+   * room can have, and neither another room's nor the lobby's, or nobody
+   * could say which is meant.
+   */
+  private roomNamed(body: unknown, now: SavedRooms, self?: string): string {
+    const name = roomName(((body ?? {}) as Record<string, unknown>)["name"]);
+    if (!name) {
+      throw new ServiceRefusal(
+        `部屋の名前を、${String(ROOM_NAME_LIMIT)} 文字までで書いてください。`,
+      );
+    }
+    if (
+      now.rooms.some((room) => room.name === name && room.id !== self) ||
+      name === (now.lobby?.name ?? DEFAULT_LOBBY_NAME)
+    ) {
+      throw new ServiceRefusal(
+        `「${name}」はもう使われています。別の名前にしてください。`,
+        409,
+      );
+    }
+    return name;
+  }
+
+  /** Says in the company's conversation what became of the rooms. */
+  private async roomsChanged(
+    text: string,
+    id?: string,
+  ): Promise<RoomsChangedView> {
+    await this.store.appendLog({
+      from: OWNER_SPEAKER,
+      to: EVERYBODY,
+      text: `（${text}）`,
+    });
+    const { rooms } = await this.rooms();
+    return { ...(id ? { id } : {}), rooms: await this.roomViews(rooms) };
+  }
+
+  /**
+   * The owner makes a room, with nobody in it yet (ADR 0179). Its id is never
+   * one a removed room had, so old marks do not come to mean the new room.
+   */
+  async makeRoom(body: unknown): Promise<RoomsChangedView> {
+    this.refuseInChildRoom();
+    const id = `room-${globalThis.crypto.randomUUID().slice(0, 13)}`;
+    let name = "";
+    await this.changeRooms((now) => {
+      name = this.roomNamed(body, now);
+      if (now.rooms.length >= MAX_ROOMS) {
+        throw new ServiceRefusal(
+          `部屋は ${String(MAX_ROOMS)} 部屋までです。使っていない部屋を先に消してください。`,
+          409,
+        );
+      }
+      return { ...now, rooms: [...now.rooms, { id, name }] };
+    });
+    return await this.roomsChanged(`部屋「${name}」ができました`, id);
+  }
+
+  /** The owner gives a room another name (ADR 0179). */
+  async renameRoom(id: string, body: unknown): Promise<RoomsChangedView> {
+    this.refuseInChildRoom();
+    const room = await this.requireRoom(id);
+    let name = room.name;
+    await this.changeRooms((now) => {
+      name = this.roomNamed(body, now, room.id);
+      return {
+        ...now,
+        rooms: now.rooms.map((one) =>
+          one.id === room.id ? { ...one, name } : one,
+        ),
+      };
+    });
+    if (name === room.name) {
+      const { rooms } = await this.rooms();
+      return { id: room.id, rooms: await this.roomViews(rooms) };
+    }
+    return await this.roomsChanged(
+      `部屋「${room.name}」の名前が「${name}」になりました`,
+      room.id,
+    );
+  }
+
+  /**
+   * The owner removes a room nobody and nothing is in (ADR 0179). A schedule
+   * is in the room of whoever has it, so a room without people has none.
+   * What was written there keeps its mark and is read as the default room's.
+   */
+  async removeRoom(id: string, body: unknown): Promise<RoomsChangedView> {
+    this.refuseInChildRoom();
+    const room = await this.requireRoom(id);
+    if (((body ?? {}) as Record<string, unknown>)["confirm"] !== true)
+      throw new ServiceRefusal("部屋は、確かめてから消します。", 409);
+    if (room.id === DEFAULT_ROOM) {
+      throw new ServiceRefusal(
+        `「${room.name}」は会社のはじめの部屋なので、消せません。`,
+        409,
+      );
+    }
+    await this.changeRooms(async (now) => {
+      const [people, teams, schedules] = await Promise.all([
+        this.peopleIn(room.id),
+        this.store.teams(),
+        this.store.schedules(),
+      ]);
+      const ids = new Set(people.map((one) => one.id));
+      const left = [
+        [`社員 `, people.length, "人"],
+        [
+          `チーム `,
+          teams.teams.filter((one) => one.room === room.id).length,
+          "つ",
+        ],
+        [
+          `予定 `,
+          schedules.filter((one) => ids.has(one.employeeId)).length,
+          "件",
+        ],
+      ]
+        .filter(([, count]) => count !== 0)
+        .map((one) => one.join(""));
+      if (left.length > 0) {
+        throw new ServiceRefusal(
+          `「${room.name}」にはまだ ${left.join("・")} が残っているので、消せません。社員はほかの部屋へ移し、チームは編成表で消してから、もう一度消してください。`,
+          409,
+        );
+      }
+      return { ...now, rooms: now.rooms.filter((one) => one.id !== room.id) };
+    });
+    this.roomBatches.delete(room.id);
+    return await this.roomsChanged(`部屋「${room.name}」をなくしました`);
   }
 
   /**

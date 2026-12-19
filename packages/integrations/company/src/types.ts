@@ -52,6 +52,13 @@ export interface RoomView {
   >;
 }
 
+/** The rooms after the owner changed them, the default one included. */
+export interface RoomsChangedView {
+  /** The room made or renamed; absent once it is removed. */
+  readonly id?: string;
+  readonly rooms: readonly RoomView[];
+}
+
 export interface EmployeeView {
   /** The room they work in, when the company has more than one (ADR 0179). */
   readonly room?: string;

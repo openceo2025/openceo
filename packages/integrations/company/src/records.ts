@@ -595,6 +595,12 @@ export interface CompanyRecords {
   savedRooms(): Promise<RoomsFile>;
   saveRooms(rooms: SavedRooms): Promise<void>;
   /**
+   * Keeps a copy of what telling rooms apart writes to, before
+   * `rooms.json` is first written (ADR 0179): the organization, the
+   * settings, the seats, the teams, the projects and everybody's profile.
+   */
+  keepBeforeRooms(at: string): Promise<void>;
+  /**
    * A small company-wide record kept whole (ADR 0153): handover cards, the
    * owner's decisions, reports, autonomy settings and routine times. The
    * caller checks what it reads.
@@ -1077,6 +1083,9 @@ export class MemoryRecords implements CompanyRecords {
   async saveRooms(rooms: SavedRooms): Promise<void> {
     this.roomsFile = { state: "kept", rooms };
   }
+
+  /** Nothing here outlives the process, so there is nothing to go back to. */
+  async keepBeforeRooms(): Promise<void> {}
 
   private readonly companyRecords = new Map<RecordName, unknown>();
 

@@ -12366,6 +12366,63 @@
         "Gate passes"
       ],
       "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
+    },
+    {
+      "id": "CO-180",
+      "status": "done",
+      "priority": 410,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-180"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "The owner makes rooms, names them, and removes empty ones",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-179"],
+      "outcome": "From the office menu the owner makes an empty room, gives a room another name, and removes a room nobody and nothing is in. The server checks each one, and the company's conversation says what was made, renamed and removed.",
+      "scope": [
+        "service.ts: makeRoom, renameRoom, removeRoom, for the owner only and never in the child's room",
+        "store.ts: a copy of what rooms write to, before rooms.json is first written",
+        "The office menu: 部屋を作る・変える"
+      ],
+      "non_goals": [
+        "The lobby (stage 2)",
+        "Making a room without the owner",
+        "The detached child's room"
+      ],
+      "invariants": ["INV-001", "INV-006"],
+      "acceptance_criteria": [
+        "The first room made leaves the default room's secretary, length and seats as they were",
+        "A room with people, teams or schedules is not removed, and the owner is told what is left",
+        "After the last other room is removed the company is seen as before any was made",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/two-rooms.test.ts",
+        "apps/web/src/office/engine/two-rooms.test.ts"
+      ]
     }
   ]
 }

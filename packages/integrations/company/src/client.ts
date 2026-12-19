@@ -17,6 +17,7 @@ import type {
   ModelCatalogue,
   ModelChoices,
   PairingView,
+  RoomsChangedView,
   TurnView,
   WakeView,
   ImprovementsView,
@@ -317,12 +318,40 @@ export class CompanyClient {
     });
   }
 
+  /**
+   * A change to the rooms (ADR 0179). A look asked before it was written
+   * would put the rooms back as they were, so it is asked again.
+   */
+  private changeRooms<T>(path: string, body: unknown): Promise<T> {
+    return this.call<T>(path, { method: "POST", body }).finally(() => {
+      this.sent += 1;
+      for (const wake of this.wakers) wake();
+    });
+  }
+
   /** The owner moves an employee to another room (ADR 0179). */
   moveToRoom(employeeId: string, room: string): Promise<EmployeeView> {
-    return this.call<EmployeeView>(
+    return this.changeRooms(
       `/employees/${encodeURIComponent(employeeId)}/room`,
-      { method: "POST", body: { room } },
+      { room },
     );
+  }
+
+  /** The owner makes an empty room (ADR 0179). */
+  makeRoom(name: string): Promise<RoomsChangedView> {
+    return this.changeRooms("/rooms", { name });
+  }
+
+  /** The owner gives a room another name (ADR 0179). */
+  renameRoom(id: string, name: string): Promise<RoomsChangedView> {
+    return this.changeRooms(`/rooms/${encodeURIComponent(id)}`, { name });
+  }
+
+  /** The owner removes a room nobody and nothing is in (ADR 0179). */
+  removeRoom(id: string): Promise<RoomsChangedView> {
+    return this.changeRooms(`/rooms/${encodeURIComponent(id)}/remove`, {
+      confirm: true,
+    });
   }
 
   /** The company's practices and proposals (ADR 0067). */

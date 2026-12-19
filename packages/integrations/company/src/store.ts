@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   appendFile,
+  copyFile,
   mkdir,
   readFile,
   readdir,
@@ -797,6 +798,38 @@ export class CompanyStore implements CompanyRecords {
 
   async saveRooms(rooms: SavedRooms): Promise<void> {
     await writeJson(join(this.root, "rooms.json"), rooms);
+  }
+
+  async keepBeforeRooms(at: string): Promise<void> {
+    const to = join(
+      this.root,
+      "backups",
+      `before-rooms-${at.replace(/[^0-9TZ]/gu, "-")}`,
+    );
+    const keep = async (from: string, into: string) => {
+      await mkdir(dirname(into), { recursive: true });
+      try {
+        await copyFile(from, into);
+      } catch (error) {
+        // Not every company has every file.
+        if ((error as { code?: unknown }).code !== "ENOENT") throw error;
+      }
+    };
+    for (const file of [
+      "organization.json",
+      "settings.json",
+      "layout.json",
+      "teams.json",
+      "projects.json",
+    ]) {
+      await keep(join(this.root, file), join(to, file));
+    }
+    for (const { id } of await this.employees()) {
+      await keep(
+        join(this.employeeDir(id), "profile.json"),
+        join(to, "employees", id, "profile.json"),
+      );
+    }
   }
 
   async saveModelInUse(id: string, model: string): Promise<void> {

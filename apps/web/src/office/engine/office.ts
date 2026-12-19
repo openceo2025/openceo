@@ -24,6 +24,7 @@ import type {
   HireRequest,
   MemoryView,
   RoomView,
+  RoomsChangedView,
   ModelCatalogue,
   ModelChoices,
   TurnView,
@@ -48,7 +49,13 @@ import {
 import type { EventDelivery } from "../../client/ports.ts";
 import { CAST, LINES, WORLD } from "../data/index.ts";
 import { emptyFloor, onTheFloor, reduceFloor, type Floor } from "../floor.ts";
-import { roomIdOf, roomShown, viewOfRoom, withRoomChanged } from "../rooms.ts";
+import {
+  roomIdOf,
+  roomShown,
+  viewOfRoom,
+  withRoomChanged,
+  withRooms,
+} from "../rooms.ts";
 import { createStream, opening, type WrittenEvent } from "./stream.ts";
 import { Painter, newSheets, type Sheets } from "./draw.ts";
 import { PORTRAIT_SIZE, paintPortrait, styleFor } from "./portrait.ts";
@@ -397,6 +404,10 @@ export interface CompanyLink {
   setLeave?(employeeId: string, onLeave: boolean): Promise<unknown>;
   /** Moves an employee to another room of the company (ADR 0179). */
   moveToRoom?(employeeId: string, room: string): Promise<EmployeeView>;
+  /** Makes an empty room, names one, or removes an empty one (ADR 0179). */
+  makeRoom?(name: string): Promise<RoomsChangedView>;
+  renameRoom?(id: string, name: string): Promise<RoomsChangedView>;
+  removeRoom?(id: string): Promise<RoomsChangedView>;
   /** Lets an employee go; their memory is kept (ADR 0080). */
   dismiss?(employeeId: string): Promise<unknown>;
   /** Changes the model an employee runs on (ADR 0079). */
@@ -1609,6 +1620,160 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     );
   }
 
+  // ---------------------------- rooms made, named and removed (ADR 0179)
+
+  /** Every room to change, and a new one. */
+  function showRoomSettings(): void {
+    const title = LINES.rooms.settings;
+    if (!company?.makeRoom || companyView?.child) {
+      say(null, LINES.rooms.unwired, [CLOSE()], title);
+      return;
+    }
+    const rooms = companyView?.rooms ?? [];
+    say(
+      null,
+      rooms.length === 0
+        ? LINES.rooms.settingsOne
+        : fill(LINES.rooms.settingsAsk, { list: roomsText() }),
+      [
+        { label: LINES.rooms.make, action: () => askRoomName(null) },
+        ...rooms.map((room) => ({
+          label: room.name,
+          action: () => showOneRoom(room),
+        })),
+        CLOSE(),
+      ],
+      title,
+    );
+  }
+
+  function showOneRoom(room: RoomView): void {
+    say(
+      null,
+      fill(LINES.rooms.change, { room: room.name }),
+      [
+        { label: LINES.rooms.rename, action: () => askRoomName(room) },
+        ...(room.id === DEFAULT_ROOM
+          ? []
+          : [
+              {
+                label: LINES.rooms.remove,
+                action: () => askRemoveRoom(room),
+              },
+            ]),
+        CLOSE(),
+      ],
+      LINES.rooms.settings,
+    );
+  }
+
+  /** The text box for a room's name: a new room's, or `room`'s next one. */
+  function askRoomName(room: RoomView | null): void {
+    say(
+      null,
+      room
+        ? fill(LINES.rooms.renameAsk, { room: room.name })
+        : LINES.rooms.makeAsk,
+      [],
+      LINES.rooms.settings,
+    );
+    choices.replaceChildren();
+    choiceButtons = [];
+    composing = null;
+    namingRoom = { room };
+    compose.hidden = false;
+    attachShown();
+    field.value = room?.name ?? "";
+    field.placeholder = LINES.rooms.placeholder;
+    send.disabled = false;
+    field.focus();
+  }
+
+  function sendRoomName(): void {
+    const name = field.value.trim();
+    if (!namingRoom) return;
+    if (!name) {
+      field.focus();
+      return;
+    }
+    const { room } = namingRoom;
+    const asked = room
+      ? company?.renameRoom?.(room.id, name)
+      : company?.makeRoom?.(name);
+    if (!asked) return;
+    send.disabled = true;
+    asked
+      .then(({ id, rooms }) => {
+        closeCompose();
+        if (companyView) applyView(withRooms(companyView, rooms));
+        // As the server wrote it, spaces put in order.
+        const named = rooms.find((one) => one.id === id)?.name ?? name;
+        say(
+          null,
+          fill(room ? LINES.rooms.renamed : LINES.rooms.made, { room: named }),
+          [
+            ...(room || !id
+              ? []
+              : [
+                  {
+                    label: fill(LINES.rooms.go, { room: named }),
+                    action: () => {
+                      closeDialogue();
+                      enterRoom(id);
+                    },
+                  },
+                ]),
+            CLOSE(),
+          ],
+          LINES.rooms.settings,
+        );
+      })
+      .catch((error: unknown) => {
+        send.disabled = false;
+        line.textContent = fill(LINES.rooms.failed, {
+          error: messageOf(error),
+        });
+      });
+  }
+
+  /** Removing a room, after asking. The server says what is still in it. */
+  function askRemoveRoom(room: RoomView): void {
+    const title = LINES.rooms.settings;
+    const go = () => {
+      company
+        ?.removeRoom?.(room.id)
+        .then(({ rooms }) => {
+          // Nobody is left standing in a room that is gone.
+          if (roomHere()?.id === room.id) enterRoom(DEFAULT_ROOM);
+          if (companyView) applyView(withRooms(companyView, rooms));
+          say(
+            null,
+            fill(LINES.rooms.removed, { room: room.name }),
+            [CLOSE()],
+            title,
+          );
+        })
+        .catch((error: unknown) =>
+          say(
+            null,
+            fill(LINES.rooms.failed, { error: messageOf(error) }),
+            [CLOSE()],
+            title,
+          ),
+        );
+    };
+    say(
+      null,
+      fill(LINES.rooms.removeAsk, { room: room.name }),
+      [
+        { label: LINES.rooms.removeYes, action: go },
+        { label: LINES.rooms.removeNo, action: () => showOneRoom(room) },
+        CLOSE(),
+      ],
+      title,
+    );
+  }
+
   /** The name of the room on the screen, over it. */
   function renderRoomButton(): void {
     const room = roomHere();
@@ -1808,6 +1973,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   let toEverybody = false;
   /** True while the text box takes where new projects go (ADR 0086). */
   let choosingRoot = false;
+  /**
+   * Whose name the text box takes while it is open: a room's, or (null) a
+   * new room's (ADR 0179).
+   */
+  let namingRoom: { room: RoomView | null } | null = null;
   /** True while the text box takes a new project. */
   let addingProject = false;
   /** Whom and in which project the text box asks for work. */
@@ -3072,6 +3242,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       !toEverybody &&
       !addingProject &&
       !choosingRoot &&
+      !namingRoom &&
       !workFor &&
       compose.hidden
     )
@@ -3083,6 +3254,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     toEverybody = false;
     addingProject = false;
     choosingRoot = false;
+    namingRoom = null;
     workFor = null;
     composing = null;
     enteringCode = false;
@@ -4668,6 +4840,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       sendProjectsRoot();
       return;
     }
+    if (namingRoom) {
+      sendRoomName();
+      return;
+    }
     if (workFor) {
       sendWork();
       return;
@@ -4815,6 +4991,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (toEverybody || addingProject) {
       closeCompose();
       closeDialogue();
+      return;
+    }
+    if (namingRoom) {
+      closeCompose();
+      showRoomSettings();
       return;
     }
     if (workFor) {
@@ -7127,6 +7308,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (company && at.id === "roomSize") {
       closeMenu();
       askRoomSize();
+      return;
+    }
+    if (company && at.id === "rooms") {
+      closeMenu();
+      showRoomSettings();
       return;
     }
     if (company && at.id === "restartReserve") {

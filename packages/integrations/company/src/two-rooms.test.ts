@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -966,5 +966,270 @@ test("a company whose only room is the default one is told nothing of rooms", as
     assert.ok(!brief.includes("ほかの部屋"));
   } finally {
     await cleanup();
+  }
+});
+
+// ------------------------------- rooms made, named and removed (CO-180)
+
+/** A company as every one is today: no rooms.json, two people, a team. */
+async function oneRoom() {
+  const dir = await mkdtemp(join(tmpdir(), "openceo-making-rooms-"));
+  const store = new CompanyStore(dir, "default");
+  const service = new CompanyService({
+    store,
+    bridge: new OpenBridge(),
+    constitution: null,
+    settleMs: 1,
+  });
+  const hire = (name: string) =>
+    store.hire({
+      name,
+      look: "look-a",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+      model: "",
+      effort: "",
+    });
+  const sora = await hire("ソラ");
+  const mina = await hire("ミナ");
+  await store.setSecretary(sora.id);
+  await store.saveSettings({ roomExtra: 1 });
+  await store.saveLayout({ terminal: { x: 6, y: 12 } });
+  return {
+    root: join(dir, "companies", "default"),
+    store,
+    service,
+    sora,
+    mina,
+    cleanup: async () => {
+      await service.idle();
+      await rm(dir, GONE);
+    },
+  };
+}
+
+test("the first room made leaves the company's own room as it is, and a copy of it", async () => {
+  const { root, store, service, sora, mina, cleanup } = await oneRoom();
+  try {
+    const before = await service.view();
+    const made = await service.makeRoom({ name: "  もの  づくり " });
+    assert.deepEqual(
+      made.rooms.map(({ id, name, secretary, extra, layout }) => ({
+        id,
+        name,
+        secretary,
+        extra,
+        layout,
+      })),
+      [
+        {
+          id: "main",
+          name: "オフィス",
+          secretary: sora.id,
+          extra: 1,
+          layout: { terminal: { x: 6, y: 12 } },
+        },
+        {
+          id: made.id,
+          name: "もの づくり",
+          secretary: undefined,
+          extra: 0,
+          layout: {},
+        },
+      ],
+    );
+    // The default room's secretary and length are kept where they were.
+    assert.deepEqual(
+      JSON.parse(await readFile(join(root, "rooms.json"), "utf8")),
+      {
+        version: 1,
+        rooms: [
+          { id: "main", name: "オフィス" },
+          { id: made.id, name: "もの づくり" },
+        ],
+      },
+    );
+    const view = await service.view();
+    assert.deepEqual(view.rooms, made.rooms);
+    assert.deepEqual(view.layout, before.layout);
+    assert.equal(view.secretary, sora.id);
+    assert.deepEqual(
+      view.employees.map((one) => one.room),
+      ["main", "main"],
+    );
+
+    // What it was, to go back to.
+    const copies = await readdir(join(root, "backups"));
+    assert.equal(copies.length, 1);
+    assert.match(copies[0]!, /^before-rooms-\d{4}-/u);
+    const copy = async (...file: string[]): Promise<unknown> =>
+      JSON.parse(
+        await readFile(join(root, "backups", copies[0]!, ...file), "utf8"),
+      ) as unknown;
+    assert.deepEqual(await copy("settings.json"), { roomExtra: 1 });
+    assert.equal(
+      ((await copy("organization.json")) as { secretary: string }).secretary,
+      sora.id,
+    );
+    assert.equal(
+      (
+        (await copy("employees", mina.id, "profile.json")) as {
+          name: string;
+        }
+      ).name,
+      "ミナ",
+    );
+
+    // A second room takes no second copy.
+    const other = await service.makeRoom({ name: "工房" });
+    assert.equal(other.rooms.length, 3);
+    assert.equal((await readdir(join(root, "backups"))).length, 1);
+    const log = (await store.companyLog()).map((one) => one.text);
+    assert.ok(log.includes("（部屋「もの づくり」ができました）"));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a room's name is one nobody could take for another", async () => {
+  const { service, cleanup } = await oneRoom();
+  try {
+    for (const name of ["", "   ", "あ".repeat(21), 3, undefined]) {
+      await assert.rejects(service.makeRoom({ name }), /20 文字まで/u);
+    }
+    for (const name of ["オフィス", "ロビー", " ロビー "]) {
+      await assert.rejects(service.makeRoom({ name }), /もう使われています/u);
+    }
+    const { id } = await service.makeRoom({ name: "工房" });
+    await assert.rejects(
+      service.renameRoom("main", { name: "工房" }),
+      /もう使われています/u,
+    );
+    await assert.rejects(
+      service.renameRoom("nowhere", { name: "別室" }),
+      /見つかりません/u,
+    );
+    const names = async () =>
+      (await service.view()).rooms?.map((one) => one.name);
+    await service.renameRoom("main", { name: "本社" });
+    await service.renameRoom(id!, { name: "木工の部屋" });
+    // Its own name again is no change and no error.
+    await service.renameRoom(id!, { name: "木工の部屋" });
+    assert.deepEqual(await names(), ["本社", "木工の部屋"]);
+
+    for (let n = 2; n < 12; n += 1)
+      await service.makeRoom({ name: `部屋${String(n)}` });
+    await assert.rejects(
+      service.makeRoom({ name: "十三番目" }),
+      /12 部屋まで/u,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("only an empty room is removed, and the company is then its one room again", async () => {
+  const { service, store, mina, cleanup } = await oneRoom();
+  try {
+    const before = await service.view();
+    const { id } = await service.makeRoom({ name: "工房" });
+    const remove = (room: string) =>
+      service.removeRoom(room, { confirm: true });
+    await assert.rejects(service.removeRoom(id!, {}), /確かめてから/u);
+    await assert.rejects(remove("main"), /はじめの部屋なので/u);
+    await assert.rejects(remove("nowhere"), /見つかりません/u);
+
+    await service.moveToRoom(mina.id, { room: id });
+    await store.saveTeams({
+      version: 1,
+      updatedAt: "2026-12-19T00:00:00.000Z",
+      teams: [
+        {
+          id: "team-1",
+          name: "木工チーム",
+          about: "",
+          members: [mina.id],
+          leaders: [mina.id],
+          room: id!,
+        },
+      ],
+    });
+    await assert.rejects(remove(id!), /社員 1人・チーム 1つ が残っている/u);
+    await service.moveToRoom(mina.id, { room: "main" });
+    await assert.rejects(remove(id!), /チーム 1つ が残っている/u);
+    await store.saveTeams({
+      version: 1,
+      updatedAt: "2026-12-19T00:01:00.000Z",
+      teams: [],
+    });
+    const left = await remove(id!);
+    assert.deepEqual(
+      left.rooms.map((one) => one.id),
+      ["main"],
+    );
+
+    // As it was before any room was made.
+    const after = await service.view();
+    assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort());
+    assert.deepEqual(
+      after.employees.map((one) => [one.name, one.room]),
+      before.employees.map((one) => [one.name, undefined]),
+    );
+    assert.deepEqual(after.layout, before.layout);
+    const log = (await store.companyLog()).map((one) => one.text);
+    assert.ok(log.includes("（部屋「工房」をなくしました）"));
+
+    // Its id is not given to the next one.
+    assert.notEqual((await service.makeRoom({ name: "工房" })).id, id);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("two rooms made at once are both kept, and a broken list is not written over", async () => {
+  const { root, service, cleanup } = await oneRoom();
+  try {
+    await Promise.all([
+      service.makeRoom({ name: "工房" }),
+      service.makeRoom({ name: "別室" }),
+    ]);
+    assert.equal((await service.view()).rooms?.length, 3);
+    // The same name asked for twice at once is one room.
+    const both = await Promise.allSettled([
+      service.makeRoom({ name: "倉庫" }),
+      service.makeRoom({ name: "倉庫" }),
+    ]);
+    assert.deepEqual(both.map((one) => one.status).sort(), [
+      "fulfilled",
+      "rejected",
+    ]);
+    await writeFile(join(root, "rooms.json"), "{", "utf8");
+    await assert.rejects(service.makeRoom({ name: "離れ" }), /読めないので/u);
+    assert.equal(await readFile(join(root, "rooms.json"), "utf8"), "{");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the child's room makes, names and removes no rooms", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "openceo-child-rooms-"));
+  const service = new CompanyService({
+    store: new CompanyStore(dir, "default"),
+    bridge: new OpenBridge(),
+    constitution: null,
+    settleMs: 1,
+    child: true,
+  });
+  try {
+    for (const asked of [
+      service.makeRoom({ name: "工房" }),
+      service.renameRoom("main", { name: "工房" }),
+      service.removeRoom("main", { confirm: true }),
+    ]) {
+      await assert.rejects(asked, /その操作はできません/u);
+    }
+  } finally {
+    await service.idle();
+    await rm(dir, GONE);
   }
 });

@@ -718,6 +718,35 @@ export const LINES = {
     entered: "「{room}」に入りました。",
     /** {title}, {room} — what a setting of one room is called. */
     of: "{title}（{room}）",
+    /** Making, naming and removing rooms. */
+    settings: "部屋を作る・変える",
+    settingsOne:
+      "いまは部屋が1つです。部屋を作ると、社員・チーム・秘書を部屋ごとに分けられます。",
+    /** {list} — every room, one per line. */
+    settingsAsk: "{list}\n\n新しく作るか、変える部屋を選んでください。",
+    make: "部屋を作る",
+    makeAsk: "新しい部屋の名前を書いてください（20文字まで）。",
+    /** {room} */
+    made: "「{room}」を作りました。まだだれもいません。社員を押して「これまでの話・社員管理」の「部屋を移す」で移すか、その部屋の入口から迎えてください。秘書は、その部屋に入ってからメニューの「秘書を設定する」で決めます。",
+    /** {room} */
+    change: "「{room}」をどうしますか？",
+    rename: "名前を変える",
+    /** {room} */
+    renameAsk: "「{room}」の新しい名前を書いてください（20文字まで）。",
+    /** {room} — the new name. */
+    renamed: "部屋の名前を「{room}」にしました。",
+    remove: "部屋を消す",
+    /** {room} */
+    removeAsk:
+      "「{room}」を消しますか？　消せるのは、社員・チーム・予定がひとつもない部屋だけです。会話の記録は残ります。",
+    removeYes: "消す",
+    removeNo: "やめる",
+    /** {room} */
+    removed: "「{room}」を消しました。",
+    placeholder: "部屋の名前",
+    /** {error} */
+    failed: "できませんでした。{error}",
+    unwired: "この画面からは部屋を作れません。",
   },
   /** The room made longer or shorter by whole rooms (ADR 0149). */
   room: {

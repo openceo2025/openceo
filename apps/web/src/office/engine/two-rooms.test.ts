@@ -373,3 +373,128 @@ test("a change to one room leaves the other, and the company's own fields, alone
   assert.equal(main.rooms?.[0]?.secretary, "e3");
   assert.deepEqual(main.rooms?.[1], VIEW.rooms?.[1]);
 });
+
+// ------------------------------- rooms made, named and removed (CO-180)
+
+const openRooms = (app: Mounted) => {
+  for (let tries = 0; tries < 3 && !app.office.menu.open; tries += 1)
+    app.office.pressB();
+  const rows = app.office.menuScreen()?.rows ?? [];
+  app.office.menuPick(rows.findIndex((one) => one.into?.id === "rooms"));
+};
+
+const fieldOf = (app: Mounted) =>
+  app.find("office__field") as Element & { value: string };
+
+const write = async (app: Mounted, words: string) => {
+  fieldOf(app).value = words;
+  app.find("office__send").click();
+  await new Promise((done) => setTimeout(done, 0));
+};
+
+test("the owner makes the first room from the menu, and goes in (CO-180)", async () => {
+  const { rooms: _rooms, teams: _teams, ...rest } = VIEW;
+  void _rooms;
+  void _teams;
+  const one: CompanyView = {
+    ...rest,
+    employees: [employee("e1", "社員1", {})],
+  };
+  const asked: string[] = [];
+  const app = mount({
+    makeRoom: (name) => {
+      asked.push(name);
+      return name === "ロビー"
+        ? Promise.reject(new Error("「ロビー」はもう使われています。"))
+        : Promise.resolve({
+            id: "room-1",
+            rooms: [
+              VIEW.rooms![0]!,
+              { id: "room-1", name: "工房", extra: 0, layout: {} },
+            ],
+          });
+    },
+    renameRoom: () => Promise.reject(new Error("not asked")),
+    removeRoom: () => Promise.reject(new Error("not asked")),
+  });
+  app.show(one);
+  assert.equal(app.find("office__rooms").hidden, true);
+  openRooms(app);
+  assert.deepEqual(app.answers(), ["部屋を作る"]);
+  await app.press("部屋を作る");
+  // Refused: the words stay, and why is said.
+  await write(app, "ロビー");
+  assert.match(app.find("office__line").textContent, /もう使われています/u);
+  assert.equal(fieldOf(app).value, "ロビー");
+  await write(app, " 工房 ");
+  assert.deepEqual(asked, ["ロビー", "工房"]);
+  assert.match(app.find("office__line").textContent, /まだだれもいません/u);
+  assert.equal(app.find("office__rooms").hidden, false);
+  assert.deepEqual(staffOf(app), ["e1"]);
+  await app.press("「工房」へ行く");
+  assert.deepEqual(staffOf(app), []);
+  assert.equal(app.find("office__rooms").textContent, "工房");
+});
+
+test("a room is named and removed from the menu, and nobody is left in it (CO-180)", async () => {
+  const asked: string[][] = [];
+  let full = true;
+  const app = mount(
+    {
+      makeRoom: () => Promise.reject(new Error("not asked")),
+      renameRoom: (id, name) => {
+        asked.push(["rename", id, name]);
+        return Promise.resolve({
+          id,
+          rooms: VIEW.rooms!.map((room) =>
+            room.id === id ? { ...room, name } : room,
+          ),
+        });
+      },
+      removeRoom: (id) => {
+        asked.push(["remove", id]);
+        if (full) return Promise.reject(new Error("社員 2人 が残っています。"));
+        return Promise.resolve({ rooms: [VIEW.rooms![0]!] });
+      },
+    },
+    "works",
+  );
+  app.show(VIEW);
+  openRooms(app);
+  assert.deepEqual(app.answers(), ["部屋を作る", "オフィス", "工房"]);
+  await app.press("オフィス");
+  assert.deepEqual(app.answers(), ["名前を変える"]);
+
+  openRooms(app);
+  await app.press("工房");
+  await app.press("名前を変える");
+  assert.equal(fieldOf(app).value, "工房");
+  await write(app, "木工");
+  assert.deepEqual(asked.shift(), ["rename", "works", "木工"]);
+  assert.equal(app.find("office__rooms").textContent, "木工");
+
+  const remove = async () => {
+    openRooms(app);
+    await app.press("木工");
+    await app.press("部屋を消す");
+    assert.equal(asked.length, 0, "asked first");
+    assert.deepEqual(app.answers(), ["消す", "やめる"]);
+    await app.press("消す");
+    assert.deepEqual(asked.shift(), ["remove", "works"]);
+  };
+  await remove();
+  assert.match(app.find("office__line").textContent, /残っています/u);
+  assert.equal(app.find("office__rooms").textContent, "木工");
+  full = false;
+  app.show({
+    ...VIEW,
+    rooms: VIEW.rooms!.map((room) =>
+      room.id === "works" ? { ...room, name: "木工" } : room,
+    ),
+    employees: [employee("e1", "社員1")],
+  });
+  await remove();
+  assert.equal(app.find("office__rooms").hidden, true);
+  assert.deepEqual(staffOf(app), ["e1"]);
+  assert.equal(app.chosen.at(-1), null);
+});

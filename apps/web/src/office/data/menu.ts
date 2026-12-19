@@ -69,6 +69,8 @@ export const COMPANY_MENU = {
     { screen: "hire", label: "社員を迎える" },
     // The room made longer or shorter, a whole room at a time (ADR 0149).
     { screen: "roomSize", label: "部屋を拡張する" },
+    // Rooms made, named and removed (ADR 0179).
+    { screen: "rooms", label: "部屋を作る・変える" },
     // A restart for when everybody's hands stop (ADR 0150).
     { screen: "restartReserve", label: "再起動予約" },
     { screen: "agencies", label: "派遣元" },

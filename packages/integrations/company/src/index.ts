@@ -103,6 +103,7 @@ export type {
   AccountHoldView,
   DigestView,
   RoomView,
+  RoomsChangedView,
   ScheduleView,
   ServiceError,
   TalkRequest,
