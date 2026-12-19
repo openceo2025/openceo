@@ -12472,6 +12472,59 @@
         "Gate passes"
       ],
       "evidence": ["docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"]
+    },
+    {
+      "id": "CO-182",
+      "status": "done",
+      "priority": 411,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-182"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Every room of the company, read as one lobby",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-181"],
+      "outcome": "The company's view says, for each room, its name, secretary, how many people are there, work, and sleep, what waits for the owner, how many decisions are open, and the newest answer in one line. The lobby keeps only its name, its furniture and who is at its counter.",
+      "scope": [
+        "lobby.ts: the lobby as a pure reading of CompanyView",
+        "types.ts: LobbyView and LobbyRoomView",
+        "service.ts: view().lobby once there is more than one room"
+      ],
+      "non_goals": [
+        "Drawing the lobby in the office",
+        "The detached child's room",
+        "Choosing who is at the counter"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "A company of one room is shown as it always was",
+        "The lobby has no people and no records of its own",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/lobby.test.ts",
+        "packages/integrations/company/src/two-rooms.test.ts"
+      ]
     }
   ]
 }

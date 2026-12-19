@@ -104,6 +104,8 @@ export type {
   DigestView,
   RoomView,
   RoomsChangedView,
+  LobbyRoomView,
+  LobbyView,
   ScheduleView,
   ServiceError,
   TalkRequest,

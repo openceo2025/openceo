@@ -59,6 +59,44 @@ export interface RoomsChangedView {
   readonly rooms: readonly RoomView[];
 }
 
+/** One room as a window of the lobby (ADR 0179). */
+export interface LobbyRoomView {
+  readonly id: string;
+  readonly name: string;
+  /** The room's secretary, by id; absent for nobody. */
+  readonly secretary?: string;
+  readonly people: number;
+  readonly working: number;
+  /** Asleep until their plan's window comes back (ADR 0076). */
+  readonly sleeping: number;
+  /** What waits for the owner there, decisions aside. */
+  readonly waiting: number;
+  /** Decisions asked of the owner there, still open. */
+  readonly decisions: number;
+  /** The newest answer given in the room, in one line. */
+  readonly latest?: {
+    readonly employeeId: string;
+    readonly name: string;
+    readonly at: string;
+    readonly line: string;
+  };
+}
+
+/**
+ * Every room seen at once (ADR 0179). Read from the company's view: the
+ * lobby has no people and no records, only a name, where its furniture
+ * stands, and who is at its counter.
+ */
+export interface LobbyView {
+  readonly name: string;
+  /** Who stands at the counter, by id; absent while nobody does. */
+  readonly secretary?: string;
+  readonly furniture: Readonly<
+    Record<string, { readonly x: number; readonly y: number }>
+  >;
+  readonly rooms: readonly LobbyRoomView[];
+}
+
 export interface EmployeeView {
   /** The room they work in, when the company has more than one (ADR 0179). */
   readonly room?: string;
@@ -384,6 +422,8 @@ export interface CompanyView {
    * the child's room.
    */
   readonly rooms?: readonly RoomView[];
+  /** Every room at once (ADR 0179); absent wherever `rooms` is. */
+  readonly lobby?: LobbyView;
   /** The normal team records plus stable display colours; absent in the child's room. */
   readonly teams?: readonly (Pick<Team, "id" | "name" | "members"> &
     TeamColour & {

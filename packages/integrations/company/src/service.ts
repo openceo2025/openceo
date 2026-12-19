@@ -227,6 +227,7 @@ import {
   type SavedRoom,
   type SavedRooms,
 } from "./rooms.ts";
+import { lobbyView } from "./lobby.ts";
 import {
   microUsdOf,
   parseUsd,
@@ -1100,7 +1101,7 @@ export class CompanyService {
     }
     // What the secretary or a rule keeps from the owner's desk (ADR 0171).
     const sorting = this.child ? null : await this.sortingRecord();
-    const { rooms } = await this.rooms();
+    const { rooms, lobby } = await this.rooms();
     for (const profile of profiles) {
       employees.push(
         await this.employeeView(profile, {
@@ -1116,7 +1117,7 @@ export class CompanyService {
     const colours = this.child
       ? {}
       : await this.store.teamColourSlots(teams.map((one) => one.id));
-    return {
+    const view: CompanyView = {
       name: company.name,
       employees,
       ...(rooms.length > 1 ? { rooms: await this.roomViews(rooms) } : {}),
@@ -1203,6 +1204,9 @@ export class CompanyService {
           }
         : {}),
     };
+    // Every room at once, read from what is said above (ADR 0179). A
+    // company of one room has no lobby, and is shown as it always was.
+    return rooms.length > 1 ? { ...view, lobby: lobbyView(view, lobby) } : view;
   }
 
   // ----------------------------------------------------- calling the owner

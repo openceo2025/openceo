@@ -159,6 +159,43 @@ async function twoRooms(now: () => Date = () => new Date()) {
   };
 }
 
+test("the view shows every room at once, until there is one room again (CO-182)", async () => {
+  const { service, store, dir, rei, cleanup } = await twoRooms();
+  try {
+    const { lobby } = await service.view();
+    assert.equal(lobby?.name, "ロビー");
+    assert.equal(lobby?.secretary, undefined);
+    assert.deepEqual(
+      lobby?.rooms.map(({ id, people }) => [id, people]),
+      [
+        ["main", 2],
+        ["atelier", 1],
+      ],
+    );
+    // What the lobby keeps is a name, its furniture and who is at the counter.
+    const saved = (await store.savedRooms()) as { rooms: SavedRooms };
+    await store.saveRooms({
+      ...saved.rooms,
+      lobby: {
+        name: "玄関",
+        secretary: rei.id,
+        furniture: { counter: { x: 3, y: 4 } },
+      },
+    });
+    const named = (await service.view()).lobby;
+    assert.equal(named?.name, "玄関");
+    assert.equal(named?.secretary, rei.id);
+    assert.deepEqual(named?.furniture, { counter: { x: 3, y: 4 } });
+    // Standing at the counter moves nobody out of their room.
+    assert.equal(named?.rooms[1]?.people, 1);
+
+    await rm(join(dir, "companies", "default", "rooms.json"));
+    assert.equal("lobby" in (await service.view()), false);
+  } finally {
+    await cleanup();
+  }
+});
+
 // ------------------------------------------- who is in which room (CO-172)
 
 test("each employee is in one room, and no mark is the default room", async () => {
