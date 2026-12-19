@@ -63,6 +63,7 @@ const PIECES: Readonly<
   Record<LobbyPiece, { x: number; y: number; tiles: string }>
 > = {
   counter: { x: 7, y: 1, tiles: "KKK" },
+  decisions: { x: 2, y: 1, tiles: "KK" },
 };
 
 /** The way out of the lobby, in the middle of the wall at the bottom. */

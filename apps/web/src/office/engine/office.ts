@@ -42,6 +42,7 @@ import {
   lastRoomRow,
   roomExtraOf,
   nextCall,
+  ownerCalls,
   type AttentionCall,
   type AttentionView,
   type Called,
@@ -1837,18 +1838,71 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   }
 
   function usePiece(piece: LobbyFurniture): void {
+    if (piece.key === "decisions" && companyView) {
+      showDesk(piece, companyView, 0);
+      return;
+    }
     say(
       null,
       LINES.lobby.about[piece.key],
+      [...pieceMoves(piece), CLOSE()],
+      piece.label,
+    );
+  }
+
+  function pieceMoves(piece: LobbyFurniture): Choice[] {
+    return company?.moveFurniture
+      ? [{ label: LINES.objects.move, action: () => startPieceMove(piece) }]
+      : [];
+  }
+
+  /** How many of what waits are listed at once. */
+  const DESK_ROWS = 8;
+
+  /**
+   * What waits for the owner in every room, in one list (CO-186, ADR 0179).
+   * It only points: touching one opens it where it is always answered.
+   */
+  function showDesk(
+    piece: LobbyFurniture,
+    view: CompanyView,
+    from: number,
+  ): void {
+    const words = LINES.lobby.desk;
+    const waiting = ownerCalls(view, currentCalls);
+    const left = waiting.length - from - DESK_ROWS;
+    say(
+      null,
+      waiting.length > 0
+        ? fill(words.ask, { n: waiting.length })
+        : LINES.lobby.about.decisions,
       [
-        ...(company?.moveFurniture
+        ...waiting.slice(from, from + DESK_ROWS).map((one) => ({
+          label: fill(words.row, {
+            room: one.room ? fill(words.room, { room: one.room }) : "",
+            kind: `${one.urgent ? words.urgent : ""}${words.kinds[one.kind]}`,
+            name: one.name,
+            what: one.what ? fill(words.what, { what: one.what }) : "",
+            at: one.at ? fill(words.at, { at: localTime(one.at) }) : "",
+          }),
+          action: () => {
+            // Answered meanwhile, here or on another device: the list as it
+            // is now.
+            if (currentCalls.some((call) => call.key === one.key))
+              openCall(one.key);
+            else showDesk(piece, companyView ?? view, 0);
+          },
+        })),
+        ...(left > 0
           ? [
               {
-                label: LINES.objects.move,
-                action: () => startPieceMove(piece),
+                label: fill(words.more, { n: left }),
+                action: () =>
+                  showDesk(piece, companyView ?? view, from + DESK_ROWS),
               },
             ]
           : []),
+        ...pieceMoves(piece),
         CLOSE(),
       ],
       piece.label,
@@ -8941,6 +8995,18 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       const { style } = pane.canvas;
       style.left = `${String(((pane.size.x - camera.x) / VIEW) * 100)}%`;
       style.top = `${String(((pane.size.y - camera.y) / VIEW) * 100)}%`;
+    }
+    const desk = lobby?.furniture.find((one) => one.key === "decisions");
+    if (desk && movingPiece?.key !== desk.key) {
+      // As many as `ownerCalls` lists, counted every frame.
+      const n = currentCalls.filter((one) => one.kind !== "digest").length;
+      positionLabel(
+        "desk:decisions",
+        fill(LINES.lobby.desk.count, { n }),
+        (desk.x + desk.width / 2) * TILE - camera.x,
+        desk.y * TILE - camera.y,
+        n > 0 ? "badge" : "",
+      );
     }
     if (movingPiece) {
       positionLabel(

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { LOBBY_LINE_LIMIT, lobbyView } from "./lobby.ts";
+import { attentionCalls } from "./attention.ts";
+import { LOBBY_LINE_LIMIT, lobbyView, ownerCalls } from "./lobby.ts";
 import type { Lobby } from "./rooms.ts";
 import type {
   CompanyView,
@@ -224,4 +225,96 @@ test("a window's line is the newest finished answer, short, and never OpenCEO's 
     line([person("a", { lastTurn: turn({ status: "failed" }) })]),
     undefined,
   );
+});
+
+test("what waits in every room is one list, the newest first, as many as the windows count (CO-186)", () => {
+  const company = view(
+    [
+      person("sora", {
+        room: "main",
+        pending: [
+          {
+            kind: "waiting",
+            what: "再起動を  押してもらう",
+            nextCheck: "",
+            ownerAction: true,
+            at: "2026-12-19T02:00:00.000Z",
+          },
+        ],
+      }),
+      person("mina", {
+        room: "main",
+        lastTurnSeen: false,
+        lastTurn: turn({ id: "t-mina", said: "表を直して" }),
+      }),
+      person("rei", { room: "atelier" }),
+      // Somebody still marked with a room that is gone is in the first one.
+      person("kai", {
+        room: "gone",
+        lastTurnSeen: false,
+        lastTurn: turn({
+          id: "t-kai",
+          reply: "押してよいですか？",
+          computerUse: true,
+        }),
+      }),
+    ],
+    {
+      rooms: ROOMS,
+      decisions: [
+        { ...decision("rei"), since: "2026-12-19T01:00:00.000Z" },
+        { ...decision("sora"), since: "2026-12-19T03:00:00.000Z" },
+      ],
+      accountHolds: [
+        {
+          account: "x/example",
+          reason: "人間確認",
+          since: "2026-12-19T02:30:00.000Z",
+          name: "rei",
+        } as unknown as NonNullable<CompanyView["accountHolds"]>[number],
+      ],
+      digest: {
+        id: "d1",
+        title: "朝の報告",
+        at: "2026-12-19T04:00:00.000Z",
+        counts: [1, 0, 0],
+      } as unknown as NonNullable<CompanyView["digest"]>,
+    },
+  );
+  const list = ownerCalls(company, attentionCalls(company));
+  assert.deepEqual(
+    list.map(({ kind, name, room, what, at }) => [kind, name, room, what, at]),
+    [
+      // Whoever works the PC keeps the owner off it: first, however old.
+      ["reply", "kai", "オフィス", "やって", "2026-12-19T00:01:00.000Z"],
+      [
+        "decision",
+        "sora",
+        "オフィス",
+        "どちらにしますか？",
+        "2026-12-19T03:00:00.000Z",
+      ],
+      ["hold", "x/example", "", "人間確認", "2026-12-19T02:30:00.000Z"],
+      [
+        "needed",
+        "sora",
+        "オフィス",
+        "再起動を 押してもらう",
+        "2026-12-19T02:00:00.000Z",
+      ],
+      [
+        "decision",
+        "rei",
+        "工房",
+        "どちらにしますか？",
+        "2026-12-19T01:00:00.000Z",
+      ],
+      ["reply", "mina", "オフィス", "表を直して", "2026-12-19T00:01:00.000Z"],
+    ],
+  );
+  const counted = lobbyView(company, LOBBY).rooms.reduce(
+    (sum, one) => sum + one.waiting + one.decisions,
+    0,
+  );
+  assert.equal(list.length, counted + 1, "the windows, and the held account");
 });

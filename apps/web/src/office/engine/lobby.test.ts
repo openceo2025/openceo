@@ -130,6 +130,8 @@ interface Mounted {
   answers(): string[];
 }
 
+const never = () => Promise.reject(new Error("nothing is asked here"));
+
 function mount(
   link: Partial<CompanyLink> = {},
   from: string | null = LOBBY,
@@ -138,7 +140,6 @@ function mount(
   const container = stubElement();
   const chosen: (string | null)[] = [];
   let onView: ((view: CompanyView) => void) | null = null;
-  const never = () => Promise.reject(new Error("nothing is asked here"));
   const office = mountOffice({
     document,
     container,
@@ -569,4 +570,76 @@ test("a window looks at whoever is at work, above its words (CO-185)", () => {
       assert.ok(top < 34 * TILE && top + size.clear >= 36 * TILE);
     }
   }
+});
+
+// ------------------------------------------------------ the decision desk
+
+const decisionOf = (n: number, employeeId: string, name: string) => ({
+  id: `d${String(n)}`,
+  employeeId,
+  name,
+  question: `問い${String(n)}`,
+  options: ["はい", "いいえ"],
+  defaultOption: 1,
+  deadline: "2026-12-20T00:00:00.000Z",
+  since: `2026-12-19T00:${String(n).padStart(2, "0")}:00.000Z`,
+});
+
+test("the decision desk lists what waits in every room, and opens it where it is answered (CO-186)", async () => {
+  const asked: unknown[][] = [];
+  const app = mount({
+    moveFurniture: never,
+    answerDecision: (...args: unknown[]) => {
+      asked.push(args);
+      return Promise.resolve({}) as never;
+    },
+  });
+  const { floor } = lobbyScene(VIEW.lobby!);
+  const desk = () => app.office.tap(floor.x + 2.5, floor.y + 1.5);
+  const count = () =>
+    app
+      .all("office__label")
+      .filter((one) => !one.hidden && one.textContent.startsWith("判断の机"))
+      .map((one) => [one.textContent, one.className.includes("badge")]);
+
+  app.show(VIEW);
+  assert.deepEqual(count(), [["判断の机 0件", false]]);
+  desk();
+  assert.match(app.find("office__line").textContent, /ありません/u);
+  assert.deepEqual(app.answers(), ["動かす"]);
+
+  app.show({
+    ...VIEW,
+    decisions: [decisionOf(1, "e1", "社員1"), decisionOf(2, "e2", "社員2")],
+  });
+  assert.deepEqual(count(), [["判断の机 2件", true]]);
+  desk();
+  const rows = app.answers();
+  assert.match(rows[0]!, /^［工房］判断・社員2「問い2」（/u);
+  assert.match(rows[1]!, /^［オフィス］判断・社員1「問い1」（/u);
+  assert.equal(rows.length, 3);
+  await app.press(rows[0]!);
+  // Its own card, with its own answers; the desk itself answered nothing.
+  assert.equal(app.find("office__rooms").textContent, "工房");
+  assert.match(app.find("office__line").textContent, /問い2/u);
+  assert.ok(app.answers().some((one) => one.startsWith("はい")));
+  assert.deepEqual(asked, []);
+});
+
+test("a long list on the desk is turned, and one answered meanwhile is not opened (CO-186)", async () => {
+  const app = mount({ answerDecision: never as never });
+  const { floor } = lobbyScene(VIEW.lobby!);
+  const decisions = Array.from({ length: 10 }, (_one, n) =>
+    decisionOf(n + 1, "e1", "社員1"),
+  );
+  app.show({ ...VIEW, decisions });
+  app.office.tap(floor.x + 2.5, floor.y + 1.5);
+  assert.equal(app.answers().length, 10, "eight, the rest, and moving it");
+  await app.press("ほか 2件を見る");
+  const last = app.answers()[1]!;
+  assert.match(last, /問い1」/u);
+  app.show({ ...VIEW, decisions: decisions.slice(1) });
+  await app.press(last);
+  assert.equal(app.office.currentMap().id, "lobby");
+  assert.match(app.find("office__line").textContent, /9件/u);
 });

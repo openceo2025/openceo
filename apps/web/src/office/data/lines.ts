@@ -751,10 +751,36 @@ export const LINES = {
   /** Every room seen at once (ADR 0179). */
   lobby: {
     /** What is on its floor, by key. */
-    pieces: { counter: "総合窓口" },
+    pieces: { counter: "総合窓口", decisions: "判断の机" },
     about: {
       counter:
         "総合窓口です。まだだれもいません。部屋のことは、窓か扉を押してその部屋に入り、そこの秘書に話してください。",
+      decisions: "いま、社長を待っているものはありません。",
+    },
+    /** What waits for the owner in every room, in one list. */
+    desk: {
+      /** {n} — over the desk. */
+      count: "判断の机 {n}件",
+      /** {n} */
+      ask: "全部の部屋で、社長を待っているものが {n}件あります。急ぎが先で、あとは新しい順です。押すと開きます。",
+      /** {room}, {kind}, {name}, {what}, {at} — one of them. */
+      row: "{room}{kind}・{name}{what}{at}",
+      room: "［{room}］",
+      urgent: "急ぎ・",
+      what: "「{what}」",
+      at: "（{at}）",
+      more: "ほか {n}件を見る",
+      kinds: {
+        decision: "判断",
+        approval: "許可",
+        question: "質問",
+        reply: "返事",
+        fallen: "ログイン切れ",
+        needed: "社長の操作待ち",
+        missed: "始められなかった予定",
+        hold: "止めてあるアカウント",
+        digest: "報告",
+      },
     },
     door: "ロビーの扉",
     /** {people}, {working} — in a room, on its window: short, as a phone has three side by side. */

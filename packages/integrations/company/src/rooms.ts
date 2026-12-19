@@ -36,7 +36,7 @@ export const DEFAULT_LOBBY_NAME = "ロビー";
 export const LOBBY = "_lobby";
 
 /** What stands in the lobby and can be moved, by key. */
-export const LOBBY_PIECES = ["counter"] as const;
+export const LOBBY_PIECES = ["counter", "decisions"] as const;
 export type LobbyPiece = (typeof LOBBY_PIECES)[number];
 
 /**

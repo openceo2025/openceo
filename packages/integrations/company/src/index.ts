@@ -80,6 +80,7 @@ export {
   roomOfMark,
   type LobbyPiece,
 } from "./rooms.ts";
+export { ownerCalls, type OwnerCall } from "./lobby.ts";
 export { attentionCalls, callPage, nextCall, worksThePc } from "./attention.ts";
 export type { AttentionCall, CallKind, Called } from "./attention.ts";
 export { DEFAULT_AUTONOMY, intervalText } from "./autonomy.ts";

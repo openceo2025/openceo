@@ -1,4 +1,8 @@
-import { attentionCalls } from "./attention.ts";
+import {
+  attentionCalls,
+  type AttentionCall,
+  type CallKind,
+} from "./attention.ts";
 import {
   DEFAULT_ROOM,
   DEFAULT_ROOM_NAME,
@@ -67,6 +71,85 @@ export function lobbyView(view: CompanyView, lobby: Lobby): LobbyView {
       };
     }),
   };
+}
+
+/** Something that waits for the owner, as the decision desk lists it. */
+export interface OwnerCall {
+  /** The call's own key: what opens it. */
+  readonly key: string;
+  readonly kind: CallKind;
+  /** Whose it is, or the account that is held. */
+  readonly name: string;
+  /** The room it is from, by name; "" for what is the whole company's. */
+  readonly room: string;
+  /** What it is about, in a few words. */
+  readonly what: string;
+  /** Since when it waits, UTC ISO; "" where no record says. */
+  readonly at: string;
+  readonly urgent: boolean;
+}
+
+/**
+ * What waits for the owner in every room, in one list (CO-186, ADR 0179):
+ * the calls the windows count, and the accounts held for the owner, which are
+ * no room's. A morning or evening report waits for nothing and is left out.
+ * Whoever keeps the owner off the PC comes first (ADR 0102), then the newest.
+ * It says where to look and answers nothing: each opens where it always did.
+ */
+export function ownerCalls(
+  view: CompanyView,
+  calls: readonly AttentionCall[],
+): OwnerCall[] {
+  const rooms = view.rooms ?? [];
+  return calls
+    .filter((call) => call.kind !== "digest")
+    .map((call): OwnerCall => {
+      const who = view.employees.find((one) => one.id === call.employeeId);
+      const room = who
+        ? rooms.find((one) => one.id === roomOfMark(rooms, who.room))
+        : undefined;
+      return {
+        key: call.key,
+        kind: call.kind,
+        name: call.name,
+        room: room?.name ?? "",
+        what: (who && call.kind === "needed" && neededWords(who)) || call.about,
+        at: call.since ?? (who ? turnTime(who, call.turnId) : ""),
+        urgent: call.urgent,
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.urgent) - Number(a.urgent) ||
+        (a.at === b.at ? 0 : a.at < b.at ? 1 : -1),
+    );
+}
+
+/** What somebody said the owner has to do, short (ADR 0104). */
+function neededWords(who: EmployeeView): string {
+  const wait = (who.pending ?? []).find(
+    (one) =>
+      one.kind === "waiting" && one.ownerAction && !one.stale && !one.held,
+  );
+  if (wait?.kind !== "waiting") return "";
+  const letters = [...wait.what.replace(/\s+/gu, " ").trim()];
+  return letters.length > LOBBY_LINE_LIMIT
+    ? `${letters.slice(0, LOBBY_LINE_LIMIT).join("")}…`
+    : letters.join("");
+}
+
+/** When the turn a call is from ended, or began while it goes on. */
+function turnTime(who: EmployeeView, id: string | undefined): string {
+  const turns = [
+    who.lastTurn,
+    who.ownerTurn,
+    ...(who.questions ?? []).flatMap((one) =>
+      one.answers.map((answer) => answer.turn),
+    ),
+    ...(who.scheduleDigests ?? []).map((one) => one.notification.turn),
+  ];
+  const turn = turns.find((one) => one?.id === id);
+  return turn ? (turn.finishedAt ?? turn.startedAt) : "";
 }
 
 function isWorking(one: EmployeeView): boolean {
