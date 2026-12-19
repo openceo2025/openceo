@@ -11,6 +11,8 @@
  * (ADR 0108, INV-006); the teams are kept apart from it, in this shape. Pure.
  */
 
+import { DEFAULT_ROOM, isRoomId, roomOfMark, type Room } from "./rooms.ts";
+
 export interface Team {
   /** Stable while the team is renamed. */
   readonly id: string;
@@ -22,6 +24,8 @@ export interface Team {
   readonly members: readonly string[];
   /** Employee ids; any number, none too. */
   readonly leaders: readonly string[];
+  /** The one room it is in (ADR 0179). Absent: the default room. */
+  readonly room?: string;
 }
 
 export interface Teams {
@@ -134,9 +138,47 @@ export function teamsFrom(
       about: about.replace(/\r\n?/gu, "\n").trim(),
       members,
       leaders,
+      ...(isRoomId(team["room"]) ? { room: team["room"] } : {}),
     });
   }
   return { version: 1, teams, updatedAt };
+}
+
+/**
+ * The teams with each in one room and all its people in that room (ADR
+ * 0179), or why they cannot be. A team sent without a room stays where it
+ * was; a new one is in the room its people are in. `roomOf` is the room
+ * somebody works in. With one room, the teams come back as they were sent.
+ */
+export function teamsInRooms(
+  teams: Teams,
+  kept: Teams,
+  company: {
+    readonly rooms: readonly Pick<Room, "id" | "name">[];
+    readonly roomOf: (employeeId: string) => string;
+    readonly nameOf: (employeeId: string) => string;
+  },
+): Teams | string {
+  const settled: Team[] = [];
+  for (const { room: sent, ...team } of teams.teams) {
+    const before = kept.teams.find((one) => one.id === team.id);
+    const homes = new Set(team.members.map(company.roomOf));
+    const mark =
+      sent ??
+      (before ? before.room : homes.size === 1 ? [...homes][0] : undefined);
+    const room = roomOfMark(company.rooms, mark);
+    const outside = team.members.filter((id) => company.roomOf(id) !== room);
+    if (outside.length > 0) {
+      const where = company.rooms.find((one) => one.id === room)?.name ?? "";
+      return `「${team.name}」は「${where}」のチームです。${outside.map(company.nameOf).join("、")} はほかの部屋にいるので、入れられません。`;
+    }
+    settled.push({
+      ...team,
+      // A mark of a room that is not listed now is kept for when it is again.
+      ...(mark !== undefined && mark !== DEFAULT_ROOM ? { room: mark } : {}),
+    });
+  }
+  return { ...teams, teams: settled };
 }
 
 /**
@@ -166,6 +208,7 @@ export function keptTeams(value: unknown, employees: readonly string[]): Teams {
       about: typeof team["about"] === "string" ? team["about"] : "",
       members: [...members, ...leaders.filter((id) => !members.includes(id))],
       leaders,
+      ...(isRoomId(team["room"]) ? { room: team["room"] } : {}),
     });
   }
   return {

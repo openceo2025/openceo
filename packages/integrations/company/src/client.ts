@@ -245,6 +245,14 @@ export class CompanyClient {
     });
   }
 
+  /** Says which room mostly uses a project (ADR 0179). */
+  setProjectRoom(projectId: string, room: string): Promise<unknown> {
+    return this.call("/projects/shared", {
+      method: "POST",
+      body: { projectId, room },
+    });
+  }
+
   /** Marks a foundation one that only one may use at a time (ADR 0096). */
   setProjectOneAtATime(projectId: string, on: boolean): Promise<unknown> {
     return this.call("/projects/shared", {

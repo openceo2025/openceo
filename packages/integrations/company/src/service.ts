@@ -262,6 +262,7 @@ import {
   leadsTeamOf,
   teamsBrief,
   teamsFrom,
+  teamsInRooms,
   teamsOf,
   type Team,
   type Teams,
@@ -8037,6 +8038,9 @@ export class CompanyService {
     if (kept?.rows.some((row) => row.link === "directory")) {
       const d = await this.directorySnapshot();
       const plan = directoryChanges(kept, table, d, now);
+      // Moving between teams in the table keeps to one room (ADR 0179).
+      const moved = await this.inRooms(plan.updated.teams, d.teams);
+      if (typeof moved === "string") throw new ServiceRefusal(moved, 409);
       if (
         (await this.store.orgTable())?.updatedAt !== basedOn ||
         (await this.store.teams()).updatedAt !== d.teams.updatedAt
@@ -8145,9 +8149,25 @@ export class CompanyService {
       () => globalThis.crypto.randomUUID(),
     );
     if (typeof teams === "string") throw new ServiceRefusal(teams);
-    await this.store.saveTeams(teams);
+    const settled = await this.inRooms(teams, kept);
+    if (typeof settled === "string") throw new ServiceRefusal(settled);
+    await this.store.saveTeams(settled);
     await this.refreshDirectory();
     return await this.teams();
+  }
+
+  /** The teams, each within one room, or why they are not (ADR 0179). */
+  private async inRooms(teams: Teams, kept: Teams): Promise<Teams | string> {
+    const [{ rooms }, everybody] = await Promise.all([
+      this.rooms(),
+      this.store.employees(),
+    ]);
+    const find = (id: string) => everybody.find((one) => one.id === id);
+    return teamsInRooms(teams, kept, {
+      rooms,
+      roomOf: (id) => roomOfMark(rooms, find(id)?.room),
+      nameOf: (id) => find(id)?.name ?? "",
+    });
   }
 
   /**
@@ -8217,8 +8237,21 @@ export class CompanyService {
       typeof args["rename"] === "string" && args["rename"].trim()
         ? args["rename"].trim()
         : wanted;
+    const { rooms } = await this.rooms();
+    const wantedRoom =
+      typeof args["room"] === "string" ? args["room"].trim() : "";
+    const room = wantedRoom
+      ? rooms.find((one) => one.name === wantedRoom)?.id
+      : found?.room;
+    if (wantedRoom && !room) {
+      return {
+        done: false,
+        reason: `「${wantedRoom}」という部屋はありません。いまある部屋: ${rooms.map((one) => one.name).join("、")}。`,
+      };
+    }
     const next = {
       ...(found ? { id: found.id } : {}),
+      ...(room ? { room } : {}),
       name,
       about:
         typeof args["about"] === "string"
@@ -8236,9 +8269,11 @@ export class CompanyService {
       () => globalThis.crypto.randomUUID(),
     );
     if (typeof teams === "string") return { done: false, reason: teams };
-    await this.store.saveTeams(teams);
+    const settled = await this.inRooms(teams, current);
+    if (typeof settled === "string") return { done: false, reason: settled };
+    await this.store.saveTeams(settled);
     await this.refreshDirectory();
-    const saved = teams.teams.find((one) => one.name === name);
+    const saved = settled.teams.find((one) => one.name === name);
     const nameOf = (id: string) =>
       everybody.find((one) => one.id === id)?.name ?? "";
     await this.store.appendLog({
@@ -8397,10 +8432,10 @@ export class CompanyService {
     }
     const wantedTeam =
       typeof args["team"] === "string" ? args["team"].trim() : "";
-    if (
-      wantedTeam &&
-      !(await this.store.teams()).teams.some((one) => one.name === wantedTeam)
-    ) {
+    const joining = wantedTeam
+      ? (await this.store.teams()).teams.find((one) => one.name === wantedTeam)
+      : undefined;
+    if (wantedTeam && !joining) {
       return {
         hired: false,
         reason: `「${wantedTeam}」というチームはありません。先に set_team で作るか、名前を確かめてください。まだだれも迎えていません。`,
@@ -8411,11 +8446,17 @@ export class CompanyService {
       typeof args["room"] === "string" ? args["room"].trim() : "";
     const room = wantedRoom
       ? rooms.find((one) => one.name === wantedRoom)
-      : rooms.find((one) => one.id === DEFAULT_ROOM);
+      : rooms.find((one) => one.id === roomOfMark(rooms, joining?.room));
     if (!room) {
       return {
         hired: false,
         reason: `「${wantedRoom}」という部屋はありません。いまある部屋: ${rooms.map((one) => one.name).join("、")}。まだだれも迎えていません。`,
+      };
+    }
+    if (joining && roomOfMark(rooms, joining.room) !== room.id) {
+      return {
+        hired: false,
+        reason: `「${joining.name}」は「${room.name}」のチームではありません。room か team を直してください。まだだれも迎えていません。`,
       };
     }
     let hired: EmployeeView;
@@ -9015,6 +9056,18 @@ export class CompanyService {
   async setProjectShared(body: unknown): Promise<Project> {
     this.refuseInChildRoom();
     const fields = (body ?? {}) as Record<string, unknown>;
+    if (fields["room"] !== undefined) {
+      // Which room mostly uses it (ADR 0179); it stays everybody's to use.
+      const room = await this.requireRoom(fields["room"]);
+      const project = await this.store.setProjectRoom(
+        String(fields["projectId"] ?? ""),
+        room.id,
+      );
+      if (!project) {
+        throw new ServiceRefusal("そのプロジェクトは見つかりません。", 404);
+      }
+      return project;
+    }
     if (typeof fields["oneAtATime"] === "boolean") {
       const on = fields["oneAtATime"];
       const project = await this.store.setProjectOneAtATime(
@@ -9135,7 +9188,12 @@ export class CompanyService {
     const repository = await this.initRepository(folder).catch(() => false);
     let project: Project;
     try {
-      project = await this.store.addProject({ name, folder, atlasCard: name });
+      project = await this.store.addProject({
+        name,
+        folder,
+        atlasCard: name,
+        ...roomMark((await this.roomOfEmployee(caller)).id),
+      });
     } catch (error) {
       return { created: false, reason: describe(error) };
     }
@@ -10075,14 +10133,37 @@ export class CompanyService {
       delete seats[`${SEAT_KEY}${profile.id}`];
       await this.store.saveLayout(seats, from.id);
     }
+    // A team is of one room, so the teams they leave behind lose them.
+    const teams = await this.store.teams();
+    const left = teamsOf(teams, profile.id);
+    if (left.length > 0) {
+      const without = (ids: readonly string[]) =>
+        ids.filter((id) => id !== profile.id);
+      await this.store.saveTeams({
+        version: 1,
+        teams: teams.teams.map((team) =>
+          left.includes(team)
+            ? {
+                ...team,
+                members: without(team.members),
+                leaders: without(team.leaders),
+              }
+            : team,
+        ),
+        updatedAt: this.now().toISOString(),
+      });
+    }
+    const parted = left.length
+      ? `チーム${left.map((team) => `「${team.name}」`).join("")}からは外れました。`
+      : "";
     await this.store.appendLog({
       from: OWNER_SPEAKER,
       to: EVERYBODY,
-      text: `（${profile.name} が「${from.name}」から「${to.name}」へ異動しました）`,
+      text: `（${profile.name} が「${from.name}」から「${to.name}」へ異動しました${parted ? `。${parted.slice(0, -1)}` : ""}）`,
     });
     await this.store.remember(profile.id, {
       kind: "note",
-      text: `社長があなたを「${from.name}」から「${to.name}」へ異動させました。記憶と控え室と仕事は、そのまま持っていきます。`,
+      text: `社長があなたを「${from.name}」から「${to.name}」へ異動させました。記憶と控え室と仕事は、そのまま持っていきます。${parted}`,
     });
     await this.refreshDirectory();
     return await this.employeeView(moved);
@@ -10485,7 +10566,10 @@ export class CompanyService {
     if ("problem" in parsed) return { added: false, reason: parsed.problem };
     let project: Project;
     try {
-      project = await this.store.addProject(parsed);
+      project = await this.store.addProject({
+        ...parsed,
+        ...roomMark((await this.roomOfEmployee(caller)).id),
+      });
     } catch (error) {
       return { added: false, reason: describe(error) };
     }

@@ -546,6 +546,11 @@ const TOOLS = [
           items: { type: "string" },
           description: "Its leaders, by name. Replaces the leaders.",
         },
+        room: {
+          type: "string",
+          description:
+            "The room it is in, by the room's name; everybody in it works there. Left out: where it is, or where its members are.",
+        },
         remove: { type: "boolean", description: "true ends the team." },
       },
       required: ["team"],
@@ -591,7 +596,7 @@ const TOOLS = [
         room: {
           type: "string",
           description:
-            "The room they join, by its name, as the owner said. Left out: the company's first room.",
+            "The room they join, by its name, as the owner said. Left out: the team's room, or the company's first room.",
         },
         owner_request: {
           type: "string",

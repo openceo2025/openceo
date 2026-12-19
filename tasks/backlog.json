@@ -12102,6 +12102,59 @@
         "Gate passes"
       ],
       "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
+    },
+    {
+      "id": "CO-174",
+      "status": "done",
+      "priority": 407,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-174"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Teams are in one room, and projects may name the room that mostly uses them",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-173"],
+      "outcome": "A team is in one room and only that room's people are in it, whichever way it is saved. Somebody moved to another room leaves the teams of the one they left. A project stays everybody's and may name its main room.",
+      "scope": [
+        "teams.ts: a team's room and teamsInRooms",
+        "service.ts: saveTeams, the organization table, set_team and hire_colleague refuse people of other rooms; moveToRoom takes the person out of the teams left behind",
+        "projects: a main room, by POST /api/company/projects/shared, and the maker's room when an employee adds one"
+      ],
+      "non_goals": [
+        "No screen to choose a team's or a project's room yet (R1-9)",
+        "Schedules carry no mark: they are their employee's"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "Tests cover two rooms' teams, the refusals and moving",
+        "A company of one room keeps the same files",
+        "Gate passes"
+      ],
+      "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
     }
   ]
 }

@@ -698,7 +698,7 @@ export const LINES = {
     move: "部屋を移す",
     /** {name}, {room} — where they are now. */
     moveAsk:
-      "{name}はいま「{room}」にいます。どの部屋へ移しますか？　記憶と控え室と仕事は、そのまま持っていきます。",
+      "{name}はいま「{room}」にいます。どの部屋へ移しますか？　記憶と控え室と仕事は、そのまま持っていきます。いまの部屋のチームからは外れます。",
     /** {name}, {room} */
     moved: "{name}は「{room}」へ移りました。",
   },

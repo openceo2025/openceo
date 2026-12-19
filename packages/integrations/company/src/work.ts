@@ -30,6 +30,11 @@ export interface Project {
    * PC's mouse and browser: employees take turns on it.
    */
   readonly oneAtATime?: boolean;
+  /**
+   * The room that mostly uses it (ADR 0179). Only to show and to ask there
+   * first: every room may work in every project. Absent: the default room.
+   */
+  readonly room?: string;
 }
 
 /**

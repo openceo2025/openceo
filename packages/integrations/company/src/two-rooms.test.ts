@@ -443,3 +443,143 @@ test("a room's length and how many fit are its own", async () => {
     await cleanup();
   }
 });
+
+// ------------------------------------------- teams and projects (CO-174)
+
+test("a team is in one room, and only that room's people are in it", async () => {
+  const { service, store, sora, mina, rei, cleanup } = await twoRooms();
+  try {
+    const none = (await service.teams()).teams.updatedAt;
+    const draft = (name: string, members: string[], more = {}) => ({
+      name,
+      about: "",
+      members,
+      leaders: [],
+      ...more,
+    });
+    // A new team is where its people are; the default room has no mark.
+    await service.saveTeams({
+      basedOn: none,
+      teams: [draft("開発", [sora.id, mina.id]), draft("制作", [rei.id])],
+    });
+    const first = (await store.teams()).teams;
+    assert.deepEqual(
+      first.map((one) => one.room),
+      [undefined, "atelier"],
+    );
+    assert.ok(!("room" in first[0]!));
+
+    // Saved by a screen that knows nothing of rooms, it stays where it is.
+    const save = async (teams: unknown) =>
+      service.saveTeams({
+        basedOn: (await store.teams()).updatedAt,
+        teams,
+      });
+    await save(
+      first.map(({ id, name, about, members, leaders }) => ({
+        id,
+        name,
+        about,
+        members,
+        leaders,
+      })),
+    );
+    assert.equal((await store.teams()).teams[1]?.room, "atelier");
+
+    // Somebody from another room is refused, here and in the same words.
+    await assert.rejects(
+      save([first[0], { ...first[1], members: [rei.id, mina.id] }]),
+      /「制作」は「工房」のチームです。ミナ はほかの部屋に/u,
+    );
+    await assert.rejects(
+      save([draft("混ざった", [rei.id, mina.id])]),
+      /「オフィス」のチームです。レイ は/u,
+    );
+
+    // Moving somebody takes them out of the team they leave, and says so.
+    await service.moveToRoom(mina.id, { room: "atelier" });
+    assert.deepEqual((await store.teams()).teams[0]?.members, [sora.id]);
+    assert.match(
+      (await store.companyLog()).at(-1)?.text ?? "",
+      /へ異動しました。チーム「開発」からは外れました）$/u,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("an employee arranging teams, or hiring into one, keeps to its room", async () => {
+  const { service, store, sora, rei, token, cleanup } = await twoRooms();
+  try {
+    await service.talk(sora.id, {
+      text: "工房に制作チームを作って、2人追加して。Opus 5.5 で",
+    });
+    const tool = async (name: string, args: Record<string, unknown>) =>
+      (await service.useTool(token(), { tool: name, args })) as {
+        done?: boolean;
+        hired?: boolean;
+        reason?: string;
+        employee?: { room?: string; team?: string };
+      };
+    assert.match(
+      (
+        await tool("set_team", {
+          team: "制作",
+          members: ["ソラ"],
+          room: "工房",
+        })
+      ).reason ?? "",
+      /ソラ はほかの部屋に/u,
+    );
+    assert.match(
+      (await tool("set_team", { team: "制作", room: "ない部屋" })).reason ?? "",
+      /いまある部屋/u,
+    );
+    const made = await tool("set_team", { team: "制作", members: ["レイ"] });
+    assert.equal(made.done, true);
+    assert.equal((await store.teams()).teams[0]?.room, "atelier");
+
+    const opus = { agency: "anthropic-plan", model: "claude-opus-5-5" };
+    assert.match(
+      (
+        await tool("hire_colleague", {
+          ...opus,
+          team: "制作",
+          room: "オフィス",
+        })
+      ).reason ?? "",
+      /「オフィス」のチームではありません/u,
+    );
+    // Into a team: its room, without naming the room as well.
+    const hired = await tool("hire_colleague", { ...opus, team: "制作" });
+    assert.equal(hired.employee?.room, "工房");
+    assert.equal(hired.employee?.team, "制作");
+    assert.equal((await store.teams()).teams[0]?.members.length, 2);
+    assert.ok((await store.teams()).teams[0]?.members.includes(rei.id));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a project is everybody's, and may say which room mostly uses it", async () => {
+  const { service, store, dir, cleanup } = await twoRooms();
+  try {
+    const made = await service.addProject({ text: `野菜\n${dir}` });
+    assert.ok(!("room" in made));
+    const projectId = made.id;
+    const there = await service.setProjectShared({
+      projectId,
+      room: "atelier",
+    });
+    assert.equal(there.room, "atelier");
+    assert.equal((await store.projects())[0]?.room, "atelier");
+    await assert.rejects(
+      service.setProjectShared({ projectId, room: "nowhere" }),
+      /その部屋は見つかりません/u,
+    );
+    const back = await service.setProjectShared({ projectId, room: "main" });
+    assert.ok(!("room" in back));
+  } finally {
+    await cleanup();
+  }
+});

@@ -883,10 +883,24 @@ export class CompanyStore implements CompanyRecords {
     );
   }
 
+  async setProjectRoom(id: string, room: string): Promise<Project | null> {
+    const projects = await this.projects();
+    const found = projects.find((one) => one.id === id);
+    if (!found) return null;
+    const { room: _was, ...rest } = found;
+    void _was;
+    const next: Project = { ...rest, ...roomMark(room) };
+    await writeJson(join(this.root, "projects.json"), {
+      projects: projects.map((one) => (one.id === id ? next : one)),
+    });
+    return next;
+  }
+
   async addProject(input: {
     name: string;
     folder: string;
     atlasCard: string;
+    room?: string;
   }): Promise<Project> {
     let folder: Awaited<ReturnType<typeof stat>>;
     try {

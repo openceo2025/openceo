@@ -689,7 +689,10 @@ export interface CompanyRecords {
     name: string;
     folder: string;
     atlasCard: string;
+    room?: string;
   }): Promise<Project>;
+  /** The room that mostly uses a project (ADR 0179). */
+  setProjectRoom(id: string, room: string): Promise<Project | null>;
   /** Marks a project a shared foundation, or not (ADR 0095). */
   setProjectShared(id: string, shared: boolean): Promise<Project | null>;
   /** Marks a project one that only one may use at a time (ADR 0096). */
@@ -1291,10 +1294,23 @@ export class MemoryRecords implements CompanyRecords {
     return this.projectList;
   }
 
+  async setProjectRoom(id: string, room: string): Promise<Project | null> {
+    const found = this.projectList.find((one) => one.id === id);
+    if (!found) return null;
+    const { room: _was, ...rest } = found;
+    void _was;
+    const next: Project = { ...rest, ...roomMark(room) };
+    this.projectList = this.projectList.map((one) =>
+      one.id === id ? next : one,
+    );
+    return next;
+  }
+
   async addProject(input: {
     name: string;
     folder: string;
     atlasCard: string;
+    room?: string;
   }): Promise<Project> {
     const project: Project = {
       ...input,
