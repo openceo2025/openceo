@@ -306,10 +306,14 @@ export class CompanyClient {
   }
 
   /** Names the owner's secretary, or nobody (ADR 0066). */
-  setSecretary(employeeId: string | null): Promise<unknown> {
+  setSecretary(
+    employeeId: string | null,
+    /** Whose secretary to put down, when nobody is named (ADR 0179). */
+    room?: string,
+  ): Promise<unknown> {
     return this.call<unknown>("/secretary", {
       method: "POST",
-      body: { employeeId },
+      body: { employeeId, ...(room ? { room } : {}) },
     });
   }
 

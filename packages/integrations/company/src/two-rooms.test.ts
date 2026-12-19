@@ -94,15 +94,16 @@ class OpenBridge implements BridgePort {
     });
 }
 
-async function twoRooms() {
+async function twoRooms(now: () => Date = () => new Date()) {
   const dir = await mkdtemp(join(tmpdir(), "openceo-two-rooms-"));
-  const store = new CompanyStore(dir);
+  const store = new CompanyStore(dir, "default", now);
   const bridge = new OpenBridge();
   const service = new CompanyService({
     store,
     bridge,
     constitution: null,
     settleMs: 1,
+    now,
     colleagueServer: {
       command: "node",
       args: ["colleague-mcp.js"],
@@ -696,6 +697,192 @@ test("waits, decisions, work states, words and use say which room they came from
     assert.equal(
       after.find((one) => one.text === "オフィスで進めて")?.room,
       undefined,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+// --------------------- a secretary for each room, and asking across (CO-176)
+
+test("each room has its secretary, by the owner's naming, and by the title", async () => {
+  const { service, store, mina, sora, rei, cleanup } = await twoRooms();
+  try {
+    const titleOf = async (id: string) =>
+      (await service.view()).employees.find((one) => one.id === id)?.role
+        ?.title;
+    assert.equal(await titleOf(sora.id), "秘書");
+    assert.equal(await titleOf(rei.id), "秘書");
+    assert.equal(await titleOf(mina.id), undefined);
+
+    // Named: the secretary of the room they work in, and of no other.
+    const nao = await service.hire({
+      name: "ナオ",
+      look: "look-d",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+      room: "atelier",
+    });
+    const secretaries = async () =>
+      (await service.view()).rooms?.map((one) => one.secretary);
+    await service.setSecretary({ employeeId: nao.id });
+    assert.deepEqual(await secretaries(), [sora.id, nao.id]);
+    assert.equal((await store.organization()).secretary, sora.id);
+    // Written as the title, as in the role field (ADR 0090).
+    await service.setRole(rei.id, { text: "秘書" });
+    assert.deepEqual(await secretaries(), [sora.id, rei.id]);
+    await service.setSecretary({ employeeId: null, room: "atelier" });
+    assert.deepEqual(await secretaries(), [sora.id, undefined]);
+
+    // Letting one go empties the post of their room only.
+    await service.setSecretary({ employeeId: nao.id });
+    await service.dismiss(nao.id, { confirm: true });
+    assert.deepEqual(await secretaries(), [sora.id, undefined]);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("work is not handed into another room: the server points to its secretary", async () => {
+  const { service, store, bridge, dir, sora, mina, rei, token, cleanup } =
+    await twoRooms();
+  try {
+    await service.addProject({ text: `野菜\n${dir}` });
+    const kai = await service.hire({
+      name: "カイ",
+      look: "look-d",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+      room: "atelier",
+    });
+    // Even somebody's boss, and even the company's first secretary.
+    await store.setRole(kai.id, {
+      title: "絵",
+      mission: "",
+      reportsTo: sora.id,
+    });
+    await service.talk(sora.id, { text: "カイに絵を頼んで" });
+    const soraToken = token();
+    const assign = async (name: string) =>
+      (await service.useTool(soraToken, {
+        tool: "assign_work",
+        args: { name, project: "野菜", request: "絵を描いて" },
+      })) as { answered: boolean; reason: string };
+    const started = bridge.started.length;
+    const refused = await assign("カイ");
+    assert.equal(refused.answered, false);
+    assert.match(
+      refused.reason,
+      /「工房」の人なので、部屋をまたいで直接は頼めません。「工房」の秘書の レイ に、talk_to_colleague で/u,
+    );
+    // Not the other secretary either: they are asked, not assigned.
+    assert.equal((await assign("レイ")).answered, false);
+    assert.equal(bridge.started.length, started);
+    // In their own room, as before.
+    assert.equal((await assign("ミナ")).answered, true);
+    assert.equal(bridge.started.length, started + 1);
+
+    const talk = (name: string) =>
+      service.askColleague(soraToken, { name, message: "絵をお願いします" });
+    const across = await talk("カイ");
+    assert.equal(across.answered, false);
+    assert.match(across.reason, /秘書の レイ に/u);
+    assert.equal(bridge.started.length, started + 1);
+
+    // Listed: their own room, and the other room's secretary.
+    const listed = await service.colleagues(soraToken);
+    assert.deepEqual(
+      listed.map((one) => [one.name, one.room, one.mayAssign]).sort(),
+      [
+        ["ミナ", "オフィス", true],
+        ["レイ", "工房", false],
+      ].sort(),
+    );
+
+    bridge.release();
+    const answer = await talk("レイ");
+    assert.equal(answer.answered, true);
+    assert.equal(answer.reply, "終わりました。");
+
+    // With nobody at that room's post, it is the owner's.
+    await service.setSecretary({ employeeId: null, room: "atelier" });
+    assert.match((await talk("レイ")).reason, /社長に回して/u);
+    void mina;
+    void rei;
+  } finally {
+    await cleanup();
+  }
+});
+
+test("each room's secretary sorts their own room's, and no other's", async () => {
+  let at = new Date("2026-12-19T03:00:00.000Z");
+  const { service, bridge, mina, sora, rei, token, cleanup } = await twoRooms(
+    () => at,
+  );
+  try {
+    const kai = await service.hire({
+      name: "カイ",
+      look: "look-d",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+      room: "atelier",
+    });
+    await service.view();
+    at = new Date(at.getTime() + 1000);
+    for (const one of [mina, kai]) {
+      await service.talk(one.id, { text: "進めて" });
+      await service.useTool(token(), {
+        tool: "ask_owner",
+        args: {
+          project: "野菜",
+          background:
+            "野菜の絵を2つの案で描きました。どちらで仕上げるかを決めると、今日のうちに次の絵に進めます。",
+          question: `${one.name}の絵はどちらですか？`,
+          options: ["A", "B"],
+          effects: ["Aで仕上げます", "Bで仕上げます"],
+          default: "A",
+          recommend: "A",
+          recommend_reason: "見やすいからです。",
+          no_image_reason: "言葉だけの話です。",
+          needs_owner_approval: false,
+        },
+      });
+    }
+    bridge.release();
+    await service.idle();
+    const before = bridge.started.length;
+    at = new Date(at.getTime() + 3 * 60_000);
+    await service.runRoutines();
+    const prompts = bridge.started.slice(before).map((one) => one.prompt);
+    assert.equal(prompts.length, 2);
+    const [main, atelier] = [
+      prompts.find((one) => one.includes("ミナの絵"))!,
+      prompts.find((one) => one.includes("カイの絵"))!,
+    ];
+    assert.ok(!main.includes("カイの絵"));
+    assert.ok(!atelier.includes("ミナの絵"));
+    const latest = async (id: string) =>
+      (await service.view()).employees.find((one) => one.id === id)?.lastTurn;
+    assert.equal((await latest(sora.id))?.sorting, true);
+    assert.equal((await latest(rei.id))?.sorting, true);
+
+    // A verdict on another room's is refused.
+    const idOf = (prompt: string) => /id: (decision:\S+)/u.exec(prompt)![1]!;
+    const tokenOf = (prompt: string) =>
+      bridge.started.find((one) => one.prompt === prompt)!.extraMcpServers![0]!
+        .env["OPENCEO_RUN_TOKEN"]!;
+    const sort = async (as: string, id: string) =>
+      (await service.useTool(tokenOf(as), {
+        tool: "sort_for_owner",
+        args: { verdicts: [{ id, verdict: "pass", reason: "要ります" }] },
+      })) as { sorted: number; refused: string[] };
+    const wrong = await sort(main, idOf(atelier));
+    assert.equal(wrong.sorted, 0);
+    assert.match(wrong.refused[0] ?? "", /ほかの部屋の人のもの/u);
+    assert.equal((await sort(atelier, idOf(atelier))).sorted, 1);
+    assert.deepEqual(
+      (await service.view()).decisions?.map((one) => one.room),
+      ["atelier"],
     );
   } finally {
     await cleanup();

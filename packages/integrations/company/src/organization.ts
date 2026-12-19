@@ -129,6 +129,27 @@ export function withSecretary(organization: Organization): Organization {
   };
 }
 
+/**
+ * The organization as somebody in `room` has it (ADR 0179): every room's
+ * secretary has the title, and the post is that room's own secretary's. With
+ * one room, the same as `withSecretary`.
+ */
+export function organizationIn(
+  organization: Organization,
+  rooms: readonly { readonly id: string; readonly secretary: string | null }[],
+  room: string,
+): Organization {
+  let titled = withSecretary(organization);
+  for (const { secretary } of rooms) {
+    if (secretary && secretary !== organization.secretary)
+      titled = withSecretary({ ...titled, secretary });
+  }
+  const { secretary: _any, ...rest } = titled;
+  void _any;
+  const own = rooms.find((one) => one.id === room)?.secretary;
+  return { ...rest, ...(own ? { secretary: own } : {}) };
+}
+
 /** The title that means the secretary (ADR 0080, 0090). */
 export const SECRETARY = "秘書";
 

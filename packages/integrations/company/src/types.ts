@@ -687,9 +687,14 @@ export interface ColleagueView {
   }[];
   /**
    * Whether the caller may hand them work with assign_work: the secretary,
-   * their boss, or a leader of a team they are in.
+   * their boss, or a leader of a team they are in. Never in another room.
    */
   readonly mayAssign: boolean;
+  /**
+   * Their room, by name, when the company has more than one (ADR 0179). Of
+   * another room, only the secretary is listed: the one to ask there.
+   */
+  readonly room?: string;
   readonly available: boolean;
   readonly why: string;
 }

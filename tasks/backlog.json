@@ -12208,6 +12208,58 @@
         "Gate passes"
       ],
       "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
+    },
+    {
+      "id": "CO-176",
+      "status": "done",
+      "priority": 409,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-176"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "A secretary for each room, and work is not handed across rooms",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-174", "CO-175"],
+      "outcome": "Each room has its own secretary, who takes the post, the title and the sorting for that room. The server refuses assign_work into another room and points to that room's secretary; talk_to_colleague crosses rooms only to a secretary.",
+      "scope": [
+        "organization.ts: the organization as a room has it",
+        "service.ts: naming a room's secretary, sorting by room, assign_work, talk_to_colleague and list_colleagues across rooms, reading posting records"
+      ],
+      "non_goals": [
+        "The office's own screens for another room (R1-7, R1-9)",
+        "The lobby's secretary (stage 2)"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "Refusals across rooms are tested at the tools",
+        "A company of one room hands work, sorts and names its secretary as before",
+        "Gate passes"
+      ],
+      "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
     }
   ]
 }

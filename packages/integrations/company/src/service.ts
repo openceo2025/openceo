@@ -204,11 +204,11 @@ import {
 import {
   OWNER,
   organizationBrief,
+  organizationIn,
   reportingProblem,
   roleFromText,
   SECRETARY,
   type Organization,
-  withSecretary,
 } from "./organization.ts";
 import {
   DEFAULT_ROOM,
@@ -1057,6 +1057,8 @@ export class CompanyService {
    * (ADR 0091).
    */
   private roomWrites: Promise<unknown> = Promise.resolve();
+  /** When each other room's secretary was last handed a batch to sort. */
+  private readonly roomBatches = new Map<string, string>();
 
   private async rooms(): Promise<Rooms> {
     const [file, organization, settings] = await Promise.all([
@@ -1473,7 +1475,9 @@ export class CompanyService {
       effort: profile.effort,
       hiredAt: profile.hiredAt,
       state,
-      role: withSecretary(organization).roles[profile.id] ?? null,
+      role:
+        organizationIn(organization, rooms, DEFAULT_ROOM).roles[profile.id] ??
+        null,
       approval: this.approvalOf(profile.id),
       fallen,
       ...(resting ? { resting } : {}),
@@ -2254,23 +2258,23 @@ export class CompanyService {
   }
 
   /**
-   * Who may sort (ADR 0171): the secretary the owner named, then whoever is
-   * in a team with them or in a team named for secretaries. `able` can take
-   * a turn at all; `free` is the first of them with nothing in hand.
+   * Who may sort what a room's people would have the owner hear (ADR 0171,
+   * ADR 0179): the secretary the owner named there, then whoever is in a team
+   * with them or in a team of that room named for secretaries. `able` can
+   * take a turn at all; `free` is the first of them with nothing in hand.
    */
-  private async sorters(): Promise<{
+  private async sorters(room: string): Promise<{
     all: string[];
     able: HiredEmployee[];
     free: HiredEmployee | null;
   }> {
-    const organization = await this.store.organization();
-    const ids: string[] = organization.secretary
-      ? [organization.secretary]
-      : [];
+    const { rooms } = await this.rooms();
+    const secretary = rooms.find((one) => one.id === room)?.secretary ?? null;
+    const ids: string[] = secretary ? [secretary] : [];
     for (const team of (await this.store.teams()).teams) {
+      if (roomOfMark(rooms, team.room) !== room) continue;
       if (
-        (organization.secretary &&
-          team.members.includes(organization.secretary)) ||
+        (secretary && team.members.includes(secretary)) ||
         team.name.includes("秘書")
       )
         ids.push(...team.leaders, ...team.members);
@@ -2423,10 +2427,22 @@ export class CompanyService {
           continue;
         items[index] = { ...unbatch(item), tries: (item.tries ?? 0) + 1 };
       }
-      const sorters = await this.sorters();
+      // Each room's secretary sorts their own room's (ADR 0179).
+      const { rooms } = await this.rooms();
+      const homeOf = (item: SortedItem): string =>
+        roomOfMark(
+          rooms,
+          everybody.find((one) => one.id === item.employeeId)?.room,
+        );
+      const sortersOf = new Map<
+        string,
+        Awaited<ReturnType<CompanyService["sorters"]>>
+      >();
+      for (const { id } of rooms) sortersOf.set(id, await this.sorters(id));
       // Nobody can sort, or nobody did in time: the rule, not a wait.
       for (const [index, item] of items.entries()) {
         if (item.verdict !== "pending" || item.batch) continue;
+        const sorters = sortersOf.get(homeOf(item))!;
         const late =
           (item.tries ?? 0) >= 2 ||
           now.getTime() - Date.parse(item.at) >= LATE_MS;
@@ -2443,21 +2459,29 @@ export class CompanyService {
           "",
         );
       }
-      // A batch for whoever is free.
-      const waiting = items.filter(
-        (one) => one.verdict === "pending" && !one.batch,
-      );
+      // A batch for whoever is free, in each room.
       let lastBatchAt = sorting.lastBatchAt;
-      const oldest = Math.min(...waiting.map((one) => Date.parse(one.at)));
-      if (
-        sorters.free &&
-        waiting.length > 0 &&
-        !(await this.restartHeld()) &&
-        now.getTime() - oldest >= GATHER_MS &&
-        (waiting.length >= MANY ||
-          !lastBatchAt ||
-          now.getTime() - Date.parse(lastBatchAt) >= BETWEEN_MS)
-      ) {
+      for (const { id: room } of rooms) {
+        const sorters = sortersOf.get(room)!;
+        const waiting = items.filter(
+          (one) =>
+            one.verdict === "pending" && !one.batch && homeOf(one) === room,
+        );
+        // Only the default room's is kept on disk; another's begins again
+        // with the process, which costs one batch a little early.
+        const last =
+          room === DEFAULT_ROOM ? lastBatchAt : this.roomBatches.get(room);
+        const oldest = Math.min(...waiting.map((one) => Date.parse(one.at)));
+        if (
+          !sorters.free ||
+          waiting.length === 0 ||
+          (await this.restartHeld()) ||
+          now.getTime() - oldest < GATHER_MS ||
+          (waiting.length < MANY &&
+            last &&
+            now.getTime() - Date.parse(last) < BETWEEN_MS)
+        )
+          continue;
         const batch = waiting.slice(0, BATCH_MOST);
         const projects = await this.store.projects();
         const entries: SortingEntry[] = batch.map((item) => {
@@ -2504,7 +2528,8 @@ export class CompanyService {
             items = items.map((one) =>
               handed.has(one.id) ? { ...one, batch: started.turn.id } : one,
             );
-            lastBatchAt = at;
+            if (room === DEFAULT_ROOM) lastBatchAt = at;
+            else this.roomBatches.set(room, at);
           }
         } catch (error) {
           if (!(error instanceof ServiceRefusal))
@@ -2611,7 +2636,9 @@ export class CompanyService {
     args: Record<string, unknown>,
   ): Promise<{ sorted: number; refused: string[]; left: number }> {
     const caller = await this.requireEmployee(await this.requireCaller(token));
-    if (!(await this.sorters()).all.includes(caller.id))
+    const room = await this.roomOfEmployee(caller);
+    const mine = new Set((await this.peopleIn(room.id)).map((one) => one.id));
+    if (!(await this.sorters(room.id)).all.includes(caller.id))
       throw new ServiceRefusal(
         "仕分けは、秘書と秘書のチームの仕事です。あなたには回ってきていません。",
         403,
@@ -2634,6 +2661,12 @@ export class CompanyService {
           (item) => item.id === verdict.id && item.verdict === "pending",
         );
         const item = items[index];
+        if (item && !mine.has(item.employeeId)) {
+          refused.push(
+            `${verdict.id}: ほかの部屋の人のものです。その部屋の秘書が仕分けます。`,
+          );
+          continue;
+        }
         if (!item) {
           refused.push(
             `${verdict.id}: 仕分けを待っているものの中にありません（もう済んだか、id が違います）。`,
@@ -3114,7 +3147,10 @@ export class CompanyService {
       // would run, and a failed turn every interval helps nobody. Asked
       // anew, as starting a turn asks.
       if (!(await this.reach(profile, true)).ok) continue;
-      const organization = withSecretary(await this.store.organization());
+      const organization = await this.organizationFor(
+        profile,
+        await this.store.organization(),
+      );
       const role = organization.roles[id];
       const mine = new Set(
         (await this.store.assignments())
@@ -5175,9 +5211,19 @@ export class CompanyService {
     // their rows, as the table, not the role tree, says what they do.
     const { table } = await this.currentOrgTable();
     const teams = await this.store.teams();
+    const { rooms } = await this.rooms();
+    const mayHand = await this.handing();
+    const caller = await this.requireEmployee(callerId);
     const out: ColleagueView[] = [];
     for (const one of await this.store.employees()) {
       if (one.id === callerId) continue;
+      // Another room is asked through its secretary (ADR 0179).
+      const home = await this.roomOfEmployee(one);
+      if (
+        home.id !== roomOfMark(rooms, caller.room) &&
+        home.secretary !== one.id
+      )
+        continue;
       const latest = await this.store.latestTurn(one.id);
       const busy =
         latest !== null &&
@@ -5197,7 +5243,8 @@ export class CompanyService {
           name: team.name,
           leader: team.leaders.includes(one.id),
         })),
-        mayAssign: mayHandWork(organization, teams, callerId, one.id),
+        mayAssign: mayHand(caller, one),
+        ...(rooms.length > 1 ? { room: home.name } : {}),
         available: !busy && !fallen && reach.ok && resting === null,
         why: busy
           ? "いま別の話に答えています。"
@@ -5247,6 +5294,14 @@ export class CompanyService {
         answered: false,
         reply: "",
         reason: "自分自身には話しかけられません。",
+      };
+    }
+    const across = await this.otherRoom(caller, colleague);
+    if (across && across.secretary !== colleague.id) {
+      return {
+        answered: false,
+        reply: "",
+        reason: await this.askTheirSecretary(across, colleague),
       };
     }
     const busy = await this.store.latestTurn(colleague.id);
@@ -7160,12 +7215,7 @@ export class CompanyService {
     if (!target) throw new ServiceRefusal("担当社員が見つかりません。", 404);
     if (
       target.id !== caller &&
-      !mayHandWork(
-        await this.store.organization(),
-        await this.store.teams(),
-        caller,
-        target.id,
-      )
+      !(await this.handing())(await this.requireEmployee(caller), target)
     )
       throw new ServiceRefusal(
         "担当者本人、上司、チームリーダー、秘書が発信の記録を読めます。",
@@ -7187,12 +7237,11 @@ export class CompanyService {
         "記録上の正確なアカウント名を指定してください。",
       );
     const profiles = await this.store.postingProfiles();
-    const people = await this.store.employees(),
-      organization = await this.store.organization(),
-      teams = await this.store.teams();
+    const people = await this.store.employees();
+    const reader = await this.requireEmployee(caller);
+    const mayHand = await this.handing();
     const allowed = people.filter(
-      (one) =>
-        one.id === caller || mayHandWork(organization, teams, caller, one.id),
+      (one) => one.id === caller || mayHand(reader, one),
     );
     const performers = await Promise.all(
       allowed.map(async (one) => ({
@@ -8103,7 +8152,11 @@ export class CompanyService {
       this.store.teams(),
     ]);
     return [
-      ...organizationBrief(withSecretary(organization), everybody, profile.id),
+      ...organizationBrief(
+        await this.organizationFor(profile, organization),
+        everybody,
+        profile.id,
+      ),
       ...teamsBrief(teams, everybody, profile.id),
       ...orgTableBrief({
         table,
@@ -8124,12 +8177,17 @@ export class CompanyService {
       this.store.employees(),
       this.store.organization(),
     ]);
+    const { roles } = organizationIn(
+      organization,
+      (await this.rooms()).rooms,
+      DEFAULT_ROOM,
+    );
     return {
       teams,
       employees: everybody.map((one) => ({
         id: one.id,
         name: one.name,
-        title: withSecretary(organization).roles[one.id]?.title ?? "",
+        title: roles[one.id]?.title ?? "",
       })),
     };
   }
@@ -8842,7 +8900,7 @@ export class CompanyService {
       ]);
     return reachOf(
       {
-        organization: withSecretary(organization),
+        organization: await this.organizationFor(profile, organization),
         teams: teams.teams,
         postingLevels: {
           [profile.id]: levels[profile.id]?.level ?? DEFAULT_POSTING_LEVEL,
@@ -8880,7 +8938,7 @@ export class CompanyService {
     if (this.child) return { practices: [] };
     const [
       improvements,
-      organization,
+      room,
       space,
       levels,
       posting,
@@ -8889,7 +8947,7 @@ export class CompanyService {
       modes,
     ] = await Promise.all([
       this.store.improvements(),
-      this.store.organization(),
+      this.roomOfEmployee(profile),
       this.employeeSpace(profile),
       this.store.access(),
       this.store.postingLevels(),
@@ -8928,21 +8986,44 @@ export class CompanyService {
           .map(({ id, question, at }) => ({ id, question, at })),
       }),
       ...(space ? { space } : {}),
-      ...(organization.secretary === profile.id
-        ? { secretary: secretaryBrief() }
-        : {}),
+      ...(room.secretary === profile.id ? { secretary: secretaryBrief() } : {}),
     };
   }
 
-  /** The owner names a secretary, or nobody (ADR 0066). */
+  /**
+   * The owner names a room's secretary, or nobody (ADR 0066, ADR 0179):
+   * somebody named is the secretary of the room they work in.
+   */
   async setSecretary(body: unknown): Promise<Organization> {
     this.refuseInChildRoom();
-    const id = ((body ?? {}) as Record<string, unknown>)["employeeId"];
-    if (id === null || id === "") return await this.store.setSecretary(null);
+    const fields = (body ?? {}) as Record<string, unknown>;
+    const id = fields["employeeId"];
+    if (id === null || id === "") {
+      const room = await this.requireRoom(fields["room"] ?? DEFAULT_ROOM);
+      return await this.nameSecretary(room.id, null);
+    }
     if (typeof id !== "string")
       throw new ServiceRefusal("秘書にする社員を選んでください。");
     const profile = await this.requireEmployee(id);
-    return await this.store.setSecretary(profile.id);
+    const room = await this.roomOfEmployee(profile);
+    return await this.nameSecretary(room.id, profile.id);
+  }
+
+  private async nameSecretary(
+    room: string,
+    employeeId: string | null,
+  ): Promise<Organization> {
+    if (room === DEFAULT_ROOM) return await this.store.setSecretary(employeeId);
+    await this.changeRooms((now) => ({
+      ...now,
+      rooms: now.rooms.map((one) => {
+        if (one.id !== room) return one;
+        const { secretary: _was, ...rest } = one;
+        void _was;
+        return { ...rest, ...(employeeId ? { secretary: employeeId } : {}) };
+      }),
+    }));
+    return await this.store.organization();
   }
 
   /** The company's practices and proposals, for the owner (ADR 0067). */
@@ -10068,6 +10149,70 @@ export class CompanyService {
     return { ...rest, ...roomMark(room ?? DEFAULT_ROOM) };
   }
 
+  /** The organization as somebody has it from their own room (ADR 0179). */
+  private async organizationFor(
+    profile: HiredEmployee,
+    organization: Organization,
+  ): Promise<Organization> {
+    const { rooms } = await this.rooms();
+    return organizationIn(organization, rooms, roomOfMark(rooms, profile.room));
+  }
+
+  /**
+   * Whether one employee may hand another work (ADR 0066, ADR 0111): never
+   * into another room (ADR 0179), and within one as `mayHandWork` says, with
+   * that room's secretary. Read once for many pairs.
+   */
+  private async handing(): Promise<
+    (from: HiredEmployee, to: HiredEmployee) => boolean
+  > {
+    const [{ rooms }, organization, teams] = await Promise.all([
+      this.rooms(),
+      this.store.organization(),
+      this.store.teams(),
+    ]);
+    return (from, to) => {
+      const home = roomOfMark(rooms, from.room);
+      if (roomOfMark(rooms, to.room) !== home) return false;
+      const { roles } = organization;
+      const secretary = rooms.find((room) => room.id === home)?.secretary;
+      return mayHandWork(
+        { roles, ...(secretary ? { secretary } : {}) },
+        teams,
+        from.id,
+        to.id,
+      );
+    };
+  }
+
+  /** The room somebody works in when it is not `caller`'s, or null. */
+  private async otherRoom(
+    caller: HiredEmployee,
+    colleague: HiredEmployee,
+  ): Promise<Room | null> {
+    const theirs = await this.roomOfEmployee(colleague);
+    const own = await this.roomOfEmployee(caller);
+    return theirs.id === own.id ? null : theirs;
+  }
+
+  /**
+   * What somebody who reached for a person of another room is told: the way
+   * there is that room's secretary, who decides whose work it is (ADR 0179).
+   */
+  private async askTheirSecretary(
+    room: Room,
+    colleague: HiredEmployee,
+  ): Promise<string> {
+    const secretary = room.secretary
+      ? await this.store.employee(room.secretary)
+      : null;
+    return `${colleague.name} は「${room.name}」の人なので、部屋をまたいで直接は頼めません。${
+      secretary
+        ? `「${room.name}」の秘書の ${secretary.name} に、talk_to_colleague で頼んでください。だれがするかは、その部屋の秘書が決めます。`
+        : `「${room.name}」にはまだ秘書がいないので、社長に回してください。`
+    }`;
+  }
+
   /** Who works in a room (ADR 0179), in the order they were hired. */
   private async peopleIn(id: string): Promise<HiredEmployee[]> {
     const { rooms } = await this.rooms();
@@ -10237,9 +10382,8 @@ export class CompanyService {
         await this.store.setRole(id, { ...role, reportsTo: OWNER });
       }
     }
-    if (organization.secretary === profile.id) {
-      await this.setSecretary({ employeeId: null });
-    }
+    const room = await this.roomOfEmployee(profile);
+    if (room.secretary === profile.id) await this.nameSecretary(room.id, null);
     await this.store.remember(profile.id, {
       kind: "note",
       text: "社長があなたを解雇しました。記憶は元社員の記録として残ります。",
@@ -10401,12 +10545,16 @@ export class CompanyService {
         reason: `「${name}」という同僚はいません。list_colleagues で確かめてください。`,
       };
     }
-    const [organization, teams] = await Promise.all([
-      this.store.organization(),
-      this.store.teams(),
-    ]);
     const self = colleague.id === caller.id;
-    if (!self && !mayHandWork(organization, teams, caller.id, colleague.id)) {
+    const across = self ? null : await this.otherRoom(caller, colleague);
+    if (across) {
+      return {
+        answered: false,
+        reply: "",
+        reason: await this.askTheirSecretary(across, colleague),
+      };
+    }
+    if (!self && !(await this.handing())(caller, colleague)) {
       return {
         answered: false,
         reply: "",
@@ -12001,10 +12149,11 @@ ${next.request ?? ""}`
     // title that is not 秘書 never removes one (ADR 0080).
     if (
       typeof fields["text"] === "string" &&
-      role.title.startsWith(SECRETARY) &&
-      saved.secretary !== profile.id
+      role.title.startsWith(SECRETARY)
     ) {
-      return await this.store.setSecretary(profile.id);
+      const room = await this.roomOfEmployee(profile);
+      if (room.secretary !== profile.id)
+        return await this.nameSecretary(room.id, profile.id);
     }
     return saved;
   }

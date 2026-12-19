@@ -257,7 +257,7 @@ const TOOLS = [
   {
     name: "list_colleagues",
     description:
-      "List your colleagues in the company: name, name-tag title, the cells of the organization table that name them (inOrgTable), the teams they are in and whether they lead them (teams), whether you may hand them work with assign_work (mayAssign), and whether they can talk now. What each does is in the organization table. Use it to decide whom to ask.",
+      "List your colleagues in the company: name, name-tag title, the cells of the organization table that name them (inOrgTable), the teams they are in and whether they lead them (teams), whether you may hand them work with assign_work (mayAssign), and whether they can talk now. What each does is in the organization table. Use it to decide whom to ask. Where the company has more than one room (room), only your own room's people and the other rooms' secretaries are listed: ask another room through its secretary.",
     inputSchema: { type: "object", properties: {} },
   },
   {
