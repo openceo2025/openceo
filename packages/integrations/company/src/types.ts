@@ -242,6 +242,8 @@ export interface BridgeStatus {
 /** A decision an employee asked the owner for, still open (ADR 0153). */
 export interface DecisionView {
   readonly id: string;
+  /** The room it was asked in, when there is more than one (ADR 0179). */
+  readonly room?: string;
   readonly employeeId: string;
   readonly name: string;
   readonly question: string;
@@ -269,6 +271,8 @@ export interface DecisionView {
 /** A decision that went on with its default, unanswered (ADR 0175). */
 export interface DefaultedView {
   readonly id: string;
+  /** The room it was asked in, when there is more than one (ADR 0179). */
+  readonly room?: string;
   readonly name: string;
   readonly project: string;
   readonly question: string;

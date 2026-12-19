@@ -201,6 +201,8 @@ test("a work run past the step cap is cut, and carried on in a new run a minute 
     await until(async () => (await service.turn(work.id)).status === "failed");
     const cut = await service.turn(work.id);
     assert.match(cut.error, /仕事の回が長くなったので（道具を5回使いました）/u);
+    // The next run is booked just after the cut one is marked ended.
+    await until(async () => (await store.schedules()).length === 1);
     const [resume] = await store.schedules();
     assert.ok(resume);
     assert.equal(resume.resume?.turnId, work.id);

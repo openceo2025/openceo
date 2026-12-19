@@ -51,6 +51,11 @@ export interface WorkState {
   readonly openedBy: string;
   readonly updatedAt: string;
   readonly updatedBy: string;
+  /**
+   * The room it was opened in (ADR 0179), which later versions keep. Absent:
+   * the default room.
+   */
+  readonly room?: string;
   /** Why it was decided this way, in the writer's words (ADR 0129). */
   readonly reason?: string;
   /**

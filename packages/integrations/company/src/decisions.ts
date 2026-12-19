@@ -25,6 +25,8 @@
 export interface OwnerDecision {
   readonly id: string;
   readonly employeeId: string;
+  /** The room it was asked in (ADR 0179). Absent: the default room. */
+  readonly room?: string;
   /** The turn that asked. */
   readonly turnId: string;
   readonly question: string;

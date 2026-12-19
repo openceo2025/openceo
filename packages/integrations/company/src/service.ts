@@ -1641,6 +1641,7 @@ export class CompanyService {
           nextCheck,
           at: this.now().toISOString(),
           ...(doneWhen ? { doneWhen } : {}),
+          ...roomMark((await this.roomOfEmployee(caller)).id),
         },
       });
     });
@@ -1876,6 +1877,7 @@ export class CompanyService {
       const decision: OwnerDecision = {
         id: globalThis.crypto.randomUUID(),
         employeeId: caller.id,
+        ...roomMark((await this.roomOfEmployee(caller)).id),
         turnId: turn?.id ?? "",
         ...made,
         ...(images.length > 0 ? { images } : {}),
@@ -2113,8 +2115,10 @@ export class CompanyService {
   /** The decisions the owner has, for the office, oldest first. */
   private async decisionViews(): Promise<DecisionView[]> {
     const everybody = await this.store.employees();
+    const { rooms } = await this.rooms();
     return (await this.decisions()).filter(withOwner).map((one) => ({
       id: one.id,
+      ...(rooms.length > 1 ? { room: roomOfMark(rooms, one.room) } : {}),
       employeeId: one.employeeId,
       name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
       question: one.question,
@@ -2137,10 +2141,12 @@ export class CompanyService {
    */
   private async defaultedViews(): Promise<DefaultedView[]> {
     const everybody = await this.store.employees();
+    const { rooms } = await this.rooms();
     return (await this.decisions())
       .filter((one) => one.status === "defaulted")
       .map((one) => ({
         id: one.id,
+        ...(rooms.length > 1 ? { room: roomOfMark(rooms, one.room) } : {}),
         name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
         project: one.project ?? "",
         question: one.question,
@@ -4421,7 +4427,7 @@ export class CompanyService {
           wrote?.id ??
           (talk ? talkStateId(turn.employeeId) : runStateId(turn));
         const previous = states.find((one) => one.id === id) ?? null;
-        const state = stateAfterTurn({
+        const after = stateAfterTurn({
           id,
           previous,
           block: outcome.block,
@@ -4442,6 +4448,7 @@ export class CompanyService {
           changes,
           now,
         });
+        const state = await this.inItsRoom(after, previous, turn.employeeId);
         let kept = [...states.filter((one) => one.id !== id), state];
         const closed = machineStatesToClose(kept, turn.employeeId, now);
         await this.store.saveWorkStates(keptWorkStates(kept), state);
@@ -4483,9 +4490,11 @@ export class CompanyService {
     this.turnStates.delete(done.id);
     const finishedAt = done.finishedAt ?? this.now().toISOString();
     const lasted = Date.parse(finishedAt) - Date.parse(done.startedAt);
+    const who = await this.store.employee(done.employeeId);
     await this.store.addTurnMeasure({
       at: this.now().toISOString(),
       employeeId: done.employeeId,
+      ...(who ? roomMark((await this.roomOfEmployee(who)).id) : {}),
       turnId: done.id,
       runId: done.runId,
       mode,
@@ -5714,6 +5723,7 @@ export class CompanyService {
       provider,
       session: continued ? "resume" : "new",
       ...counted,
+      ...roomMark((await this.roomOfEmployee(profile)).id),
     };
     await this.store.addTokens(
       profile.id,
@@ -10038,6 +10048,26 @@ export class CompanyService {
     return rooms.find((room) => room.id === id)!;
   }
 
+  /**
+   * A work state with the mark of the room it was opened in (ADR 0179),
+   * which stays when somebody else writes it or its employee moves.
+   */
+  private async inItsRoom(
+    state: WorkState,
+    previous: WorkState | null,
+    writer: string,
+  ): Promise<WorkState> {
+    const opener = previous ? null : await this.store.employee(writer);
+    const room = previous
+      ? previous.room
+      : opener
+        ? (await this.roomOfEmployee(opener)).id
+        : undefined;
+    const { room: _was, ...rest } = state;
+    void _was;
+    return { ...rest, ...roomMark(room ?? DEFAULT_ROOM) };
+  }
+
   /** Who works in a room (ADR 0179), in the order they were hired. */
   private async peopleIn(id: string): Promise<HiredEmployee[]> {
     const { rooms } = await this.rooms();
@@ -11496,14 +11526,12 @@ export class CompanyService {
         now: this.now().toISOString(),
       });
       if (!result.ok) return result;
+      const state = await this.inItsRoom(result.state, previous, caller.id);
       await this.store.saveWorkStates(
-        keptWorkStates([
-          ...states.filter((one) => one.id !== result.state.id),
-          result.state,
-        ]),
-        result.state,
+        keptWorkStates([...states.filter((one) => one.id !== state.id), state]),
+        state,
       );
-      return result;
+      return { ok: true as const, state };
     });
     this.workStateWrites = write.catch(() => undefined);
     const result = await write;

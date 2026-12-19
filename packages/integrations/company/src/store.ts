@@ -48,6 +48,7 @@ import {
   type WorkNotice,
   type ProfilePatch,
   patchedProfile,
+  roomSaidIn,
 } from "./records.ts";
 import {
   isPostingProfileVersion,
@@ -1134,7 +1135,9 @@ export class CompanyStore implements CompanyRecords {
   }
 
   async appendLog(entry: Omit<LogEntry, "at">): Promise<LogEntry> {
-    const full: LogEntry = { at: this.now().toISOString(), ...entry };
+    const from = await this.employee(entry.from);
+    const room = roomSaidIn(from, from ? null : await this.employee(entry.to));
+    const full: LogEntry = { at: this.now().toISOString(), ...room, ...entry };
     await mkdir(this.root, { recursive: true });
     await appendFile(
       join(this.root, "company-log.jsonl"),

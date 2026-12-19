@@ -91,6 +91,8 @@ export type StateWay = "block" | "tool" | "machine" | "none";
 export interface TurnMeasure {
   readonly at: string;
   readonly employeeId: string;
+  /** The room they worked in then (ADR 0179). Absent: the default room. */
+  readonly room?: string;
   readonly turnId: string;
   readonly runId: string | null;
   /** The mode a conversation ran under; work is always new. */

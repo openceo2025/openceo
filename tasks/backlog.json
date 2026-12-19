@@ -12155,6 +12155,59 @@
         "Gate passes"
       ],
       "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
+    },
+    {
+      "id": "CO-175",
+      "status": "done",
+      "priority": 408,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-175"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Waits, decisions, work states, the conversation and use carry the room they came from",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-172"],
+      "outcome": "What an employee writes carries the mark of the room they work in then: waits, decisions for the owner, work states, the company's conversation, each run's use and each turn's measure. No mark is the default room. The owner still answers in one place.",
+      "scope": [
+        "An optional room on the records, written when it is not the default room",
+        "DecisionView.room and DefaultedView.room when there is more than one room",
+        "A work state keeps the room it was opened in",
+        "work-cap.test.ts waits for the booking instead of racing it"
+      ],
+      "non_goals": [
+        "Showing use or decisions by room in the office (the lobby, stage 2)"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "A test of two rooms covers each kind of record",
+        "A company of one room writes the same records as before",
+        "Gate passes"
+      ],
+      "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
     }
   ]
 }

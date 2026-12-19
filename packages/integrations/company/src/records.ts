@@ -116,6 +116,8 @@ export interface RunUsageRecord extends RunTokens {
   readonly purpose: "conversation" | "work" | "post" | "notice" | "system";
   readonly provider: "claude" | "codex";
   readonly session: "new" | "resume";
+  /** The room it was used in (ADR 0179). Absent: the default room. */
+  readonly room?: string;
 }
 
 /**
@@ -398,6 +400,8 @@ export interface WaitNote {
   readonly at: string;
   /** What OpenCEO itself checks to clear it (ADR 0153). */
   readonly doneWhen?: WaitDone;
+  /** The room it was noted in (ADR 0179). Absent: the default room. */
+  readonly room?: string;
 }
 
 /**
@@ -477,6 +481,17 @@ export interface ProfilePatch {
   readonly model?: string;
   /** A room's id (ADR 0179); the default room is kept as no mark at all. */
   readonly room?: string;
+}
+
+/**
+ * The mark of the room words are said in (ADR 0179): the speaker's room, or
+ * the listener's when the owner or OpenCEO speaks to one employee.
+ */
+export function roomSaidIn(
+  from: HiredEmployee | null | undefined,
+  to: HiredEmployee | null | undefined,
+): { room?: string } {
+  return roomMark((from ?? to)?.room ?? DEFAULT_ROOM);
 }
 
 export function patchedProfile(
@@ -1370,7 +1385,11 @@ export class MemoryRecords implements CompanyRecords {
   }
 
   async appendLog(entry: Omit<LogEntry, "at">): Promise<LogEntry> {
-    const full: LogEntry = { at: this.now().toISOString(), ...entry };
+    const room = roomSaidIn(
+      this.people.get(entry.from),
+      this.people.get(entry.to),
+    );
+    const full: LogEntry = { at: this.now().toISOString(), ...room, ...entry };
     this.log = [...this.log, full];
     return full;
   }

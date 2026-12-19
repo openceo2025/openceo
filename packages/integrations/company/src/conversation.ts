@@ -28,6 +28,11 @@ export interface LogEntry {
   readonly turnId?: string;
   /** Said by a schedule, not by whoever is named as speaker (ADR 0167). */
   readonly via?: "schedule";
+  /**
+   * The room it was said in (ADR 0179): the speaker's, or the listener's
+   * when the owner or OpenCEO speaks. Absent: the default room.
+   */
+  readonly room?: string;
 }
 
 export function isLogEntry(value: unknown): value is LogEntry {

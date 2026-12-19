@@ -583,3 +583,121 @@ test("a project is everybody's, and may say which room mostly uses it", async ()
     await cleanup();
   }
 });
+
+// --------------------------------- marks on what is written (CO-175)
+
+test("waits, decisions, work states, words and use say which room they came from", async () => {
+  const { service, store, bridge, dir, sora, rei, token, cleanup } =
+    await twoRooms();
+  try {
+    const tools = async (token: string, word: string) => {
+      const call = (tool: string, args: Record<string, unknown>) =>
+        service.useTool(token, { tool, args });
+      await call("note_my_wait", { what: `${word}の結果` });
+      const asked = (await call("ask_owner", {
+        project: "野菜",
+        background:
+          "野菜の絵を2つの案で描きました。どちらで仕上げるかを決めると、今日のうちに次の絵に進めます。",
+        question: `${word}はどちらにしますか？`,
+        options: ["A", "B"],
+        effects: ["Aで仕上げます", "Bで仕上げます"],
+        default: "A",
+        recommend: "A",
+        recommend_reason: "見やすいからです。",
+        no_image_reason: "言葉だけの話です。",
+        needs_owner_approval: true,
+      })) as { asked: boolean; reply?: string };
+      assert.equal(asked.asked, true, asked.reply);
+      await call("write_work_state", {
+        id: `state-${word}`,
+        based_on: 0,
+        title: word,
+        goal: word,
+      });
+    };
+    await service.talk(rei.id, { text: "工房で進めて" });
+    const reiToken = token();
+    await tools(reiToken, "atelier");
+    await service.talk(sora.id, { text: "オフィスで進めて" });
+    await tools(token(), "main");
+    const states = await store.workStates();
+    // Whoever writes it next, the state stays in the room it was opened in.
+    await service.useTool(token(), {
+      tool: "write_work_state",
+      args: { id: "state-atelier", based_on: 1, current: "続き" },
+    });
+    bridge.release();
+    await service.idle();
+
+    const waits = await store.waitNotes();
+    assert.equal(waits[rei.id]?.room, "atelier");
+    assert.ok(!("room" in waits[sora.id]!));
+
+    const open = (await service.view()).decisions ?? [];
+    assert.deepEqual(
+      open.map((one) => [one.employeeId, one.room]).sort(),
+      [
+        [rei.id, "atelier"],
+        [sora.id, "main"],
+      ].sort(),
+    );
+
+    assert.equal(
+      states.find((one) => one.id === "state-atelier")?.room,
+      "atelier",
+    );
+    assert.ok(!("room" in states.find((one) => one.id === "state-main")!));
+    const again = (await store.workStates()).find(
+      (one) => one.id === "state-atelier",
+    );
+    assert.equal(again?.version, 2);
+    assert.equal(again?.room, "atelier");
+
+    // The owner's words to somebody, and their reply, are in their room.
+    const log = await store.companyLog();
+    const roomOfWords = (text: string) =>
+      log.find((one) => one.text.includes(text))?.room;
+    assert.equal(roomOfWords("工房で進めて"), "atelier");
+    assert.equal(roomOfWords("オフィスで進めて"), undefined);
+    assert.equal(
+      log.find((one) => one.from === rei.id && one.text === "終わりました。")
+        ?.room,
+      "atelier",
+    );
+
+    const measures = await store.turnMeasures();
+    const measured = (id: string) =>
+      measures.find((one) => one.employeeId === id);
+    assert.equal(measured(rei.id)?.room, "atelier");
+    assert.ok(!("room" in measured(sora.id)!));
+    const runs = await readFile(
+      join(
+        dir,
+        "companies",
+        "default",
+        "employees",
+        rei.id,
+        "usage-runs.jsonl",
+      ),
+      "utf8",
+    );
+    assert.match(runs, /"room":"atelier"/u);
+
+    // Their next words are the new room's; what was written stays marked.
+    await store.setSecretary(null);
+    await service.moveToRoom(sora.id, { room: "atelier" });
+    const later = await service.talk(sora.id, { text: "工房に来ました" });
+    await later.done;
+    const after = await store.companyLog();
+    assert.equal(
+      after.find((one) => one.text === "工房に来ました")?.room,
+      "atelier",
+    );
+    assert.equal(
+      after.find((one) => one.text === "オフィスで進めて")?.room,
+      undefined,
+    );
+  } finally {
+    await cleanup();
+  }
+});
