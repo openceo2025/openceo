@@ -2,8 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-17
-- Tasks: まだ発行していません。段階①②の作業は Mind Atlas の OpenCEO スペースの仕事カード「部屋を複数に／受注の部屋と統合の部屋の提案」の下に1枚ずつ並べ、着手するときに `pnpm run id next CO` で番号を取って `tasks/backlog.json` に入れます。
-- 実装の状態（2026-12-17）: 設計だけです。コードは変えていません。
+- Tasks: 段階①は CO-170〜CO-176（CO-177 は使っていません）、CO-178〜CO-181。段階②の作業は Mind Atlas の OpenCEO スペースの仕事カード「部屋を複数に／受注の部屋と統合の部屋の提案」の下に1枚ずつ並べ、着手するときに `pnpm run id next CO` で番号を取って `tasks/backlog.json` に入れます。
+- 実装の状態（2026-12-19）: 段階①（部屋を分ける）は実装済みです。部屋を作る・名前を変える・消す、社員の異動、部屋ごとの席・長さ・秘書・チーム、オフィスで部屋を行き来すること、部屋をまたぐ `assign_work` をサーバーで断ること、社員の説明を自分の部屋に絞ることが動きます。70人・24チームの会社データの写しで、作る→異動→消すを通し、作って消しただけなら会社の姿も描いた画面も元と同じことを確かめました。段階②（ロビー）、子供部屋をつなぐこと、受注の部屋は、まだ実装していません。
 - 関係: [0049](0049-owner-room-and-company-through-mind-atlas.md)、[0066](0066-secretary.md)、[0080](0080-assignments-leave-and-a-quieter-room.md)、[0091](0091-the-childs-room.md)、[0122](0122-seats-moved-by-drag.md)、[0149](0149-a-longer-room.md)、[0153](0153-a-company-that-keeps-moving.md)、[0171](0171-sorted-reports-and-decisions-with-context.md)、[0173](0173-hiring-on-the-owners-words.md)
 
 ## Context

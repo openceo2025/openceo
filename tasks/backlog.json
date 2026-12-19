@@ -12423,6 +12423,55 @@
         "packages/integrations/company/src/two-rooms.test.ts",
         "apps/web/src/office/engine/two-rooms.test.ts"
       ]
+    },
+    {
+      "id": "CO-181",
+      "status": "done",
+      "priority": 410,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-181"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Stage 1 of the rooms, checked on a copy of a company and written down",
+      "allowed_paths": [
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-180"],
+      "outcome": "Making, moving into and removing a room was run on a copy of a company of 70 people, and the ADR and the READMEs say what works and what does not yet.",
+      "scope": [
+        "ADR 0179: the state of the implementation",
+        "README: what works now"
+      ],
+      "non_goals": [
+        "The lobby (stage 2)",
+        "Merging into main and restarting, which the owner decides"
+      ],
+      "invariants": ["INV-001", "INV-006"],
+      "acceptance_criteria": [
+        "No rooms.json, a room made, and the room removed give back the same view and the same picture on a PC and a phone",
+        "The documents do not call the lobby implemented",
+        "Gate passes"
+      ],
+      "evidence": ["docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"]
     }
   ]
 }
