@@ -14,6 +14,17 @@ import { CompanyStore } from "./store.ts";
  * own secretary. The people are made up.
  */
 
+/**
+ * A last note may still be on its way to the folder when a test ends (a
+ * notice, a diagnostic), and Windows then says it is not empty: try again.
+ */
+const GONE = {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 50,
+} as const;
+
 /** Runs stay open until `release`, so an employee can use tools in them. */
 class OpenBridge implements BridgePort {
   readonly started: StartRunRequest[] = [];
@@ -142,7 +153,7 @@ async function twoRooms() {
     cleanup: async () => {
       bridge.release();
       await service.idle();
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, GONE);
     },
   };
 }
@@ -153,10 +164,13 @@ test("each employee is in one room, and no mark is the default room", async () =
   const { service, store, sora, mina, rei, cleanup } = await twoRooms();
   try {
     const view = await service.view();
-    assert.deepEqual(view.rooms, [
-      { id: "main", name: "オフィス" },
-      { id: "atelier", name: "工房" },
-    ]);
+    assert.deepEqual(
+      view.rooms?.map(({ id, name }) => ({ id, name })),
+      [
+        { id: "main", name: "オフィス" },
+        { id: "atelier", name: "工房" },
+      ],
+    );
     assert.deepEqual(
       view.employees.map((one) => [one.id, one.room]).sort(),
       [
@@ -305,6 +319,126 @@ test("an employee hiring on the owner's words names the room", async () => {
       /、部屋「工房」/u,
     );
     assert.equal((await hire()).employee?.room, "オフィス");
+  } finally {
+    await cleanup();
+  }
+});
+
+// -------------------------------- seats, length and how many fit (CO-173)
+
+test("each room keeps its own furniture; the default room's stays in layout.json", async () => {
+  const { service, store, dir, mina, rei, cleanup } = await twoRooms();
+  try {
+    const root = join(dir, "companies", "default");
+    const at = { x: 4, y: 12 };
+    await service.moveFurniture({ key: "shelf-docs", ...at });
+    await service.moveFurniture({
+      key: `seat:${rei.id}`,
+      x: 6,
+      y: 9,
+      room: "atelier",
+    });
+    assert.deepEqual(
+      JSON.parse(await readFile(join(root, "layout.json"), "utf8")),
+      { moved: { "shelf-docs": at } },
+    );
+    assert.deepEqual(
+      JSON.parse(await readFile(join(root, "layouts", "atelier.json"), "utf8")),
+      { moved: { [`seat:${rei.id}`]: { x: 6, y: 9 } } },
+    );
+    const view = await service.view();
+    assert.deepEqual(view.layout, { "shelf-docs": at });
+    assert.deepEqual(view.rooms, [
+      {
+        id: "main",
+        name: "オフィス",
+        secretary: (await store.organization()).secretary,
+        extra: 0,
+        layout: { "shelf-docs": at },
+      },
+      {
+        id: "atelier",
+        name: "工房",
+        secretary: rei.id,
+        extra: 0,
+        layout: { [`seat:${rei.id}`]: { x: 6, y: 9 } },
+      },
+    ]);
+
+    // A seat is in the room its employee works in, and nowhere else.
+    await assert.rejects(
+      service.moveFurniture({
+        key: `seat:${mina.id}`,
+        x: 6,
+        y: 9,
+        room: "atelier",
+      }),
+      /この部屋にいません/u,
+    );
+    await assert.rejects(
+      service.moveFurniture({ key: "shelf-docs", ...at, room: "nowhere" }),
+      /その部屋は見つかりません/u,
+    );
+
+    // Somebody who leaves a room leaves their place in it.
+    await service.moveFurniture({ key: `seat:${mina.id}`, x: 5, y: 8 });
+    await service.moveToRoom(mina.id, { room: "atelier" });
+    assert.deepEqual(await store.layout(), { "shelf-docs": at });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a room's length and how many fit are its own", async () => {
+  const { service, store, mina, rei, cleanup } = await twoRooms();
+  try {
+    await service.setRoomSize({ extra: 1, room: "atelier" });
+    const atelier = async () =>
+      (await service.view()).rooms?.find((one) => one.id === "atelier");
+    assert.equal((await atelier())?.extra, 1);
+    // The default room, and the file it keeps its length in, are as before.
+    assert.equal((await service.view()).roomExtra, undefined);
+    assert.equal((await store.settings()).roomExtra, undefined);
+
+    // Below the first room's floor, only where the room is that long.
+    const low = { key: "shelf-docs", x: 4, y: 30 };
+    await assert.rejects(service.moveFurniture(low), /動かせません/u);
+    await service.moveFurniture({ ...low, room: "atelier" });
+    await assert.rejects(
+      service.setRoomSize({ extra: 0, room: "atelier" }),
+      /机をそのエリアから/u,
+    );
+    await service.moveFurniture({
+      key: "shelf-docs",
+      x: null,
+      y: null,
+      room: "atelier",
+    });
+    await service.setRoomSize({ extra: 0, room: "atelier" });
+    assert.equal((await atelier())?.extra, 0);
+
+    // Fifty in one room: that room is full, and the other is not.
+    const hire = { agency: "anthropic-plan", tool: "claude-code" } as const;
+    for (let n = 0; n < 48; n += 1) {
+      await store.hire({
+        ...hire,
+        name: `社員${String(n)}`,
+        look: "look-d",
+        model: "",
+        effort: "",
+      });
+    }
+    const one = { ...hire, name: "ナオ", look: "look-d" };
+    await assert.rejects(service.hire(one), /50 人まで/u);
+    const nao = await service.hire({ ...one, room: "atelier" });
+    assert.equal(nao.room, "atelier");
+    await assert.rejects(
+      service.moveToRoom(nao.id, { room: "main" }),
+      /「オフィス」に入れるのは 50 人まで/u,
+    );
+    await service.moveToRoom(mina.id, { room: "atelier" });
+    await service.moveToRoom(nao.id, { room: "main" });
+    assert.equal((await atelier())?.secretary, rei.id);
   } finally {
     await cleanup();
   }

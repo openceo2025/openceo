@@ -42,6 +42,14 @@ export interface PublicationBinding {
 export interface RoomView {
   readonly id: string;
   readonly name: string;
+  /** Who takes the owner's requests first there; absent for nobody. */
+  readonly secretary?: string;
+  /** Rooms' worth added below the first (ADR 0149). */
+  readonly extra: number;
+  /** The pieces the owner moved there, as `CompanyView.layout`. */
+  readonly layout: Readonly<
+    Record<string, { readonly x: number; readonly y: number }>
+  >;
 }
 
 export interface EmployeeView {

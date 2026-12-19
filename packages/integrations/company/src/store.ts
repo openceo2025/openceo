@@ -8,7 +8,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   NO_TOKENS,
@@ -114,6 +114,7 @@ import {
 import { orgTableFrom, type OrgTable } from "./org-table.ts";
 import { isArtifactSetting, type ArtifactSetting } from "./room-settings.ts";
 import {
+  DEFAULT_ROOM,
   isRoomId,
   roomMark,
   savedRoomsFrom,
@@ -728,9 +729,19 @@ export class CompanyStore implements CompanyRecords {
     return true;
   }
 
-  async layout(): Promise<RoomLayout> {
+  /**
+   * Where a room's moved pieces are kept (ADR 0179): the default room's in
+   * `layout.json` as ever, another's in a file of its own.
+   */
+  private layoutFile(room: string): string {
+    if (room === DEFAULT_ROOM) return join(this.root, "layout.json");
+    if (!isRoomId(room)) throw new Error("Not a room's id.");
+    return join(this.root, "layouts", `${room}.json`);
+  }
+
+  async layout(room: string = DEFAULT_ROOM): Promise<RoomLayout> {
     const stored = await readJson<{ moved?: Record<string, unknown> }>(
-      join(this.root, "layout.json"),
+      this.layoutFile(room),
     );
     const out: Record<string, { x: number; y: number }> = {};
     for (const [key, at] of Object.entries(stored?.moved ?? {})) {
@@ -744,8 +755,13 @@ export class CompanyStore implements CompanyRecords {
     return out;
   }
 
-  async saveLayout(layout: RoomLayout): Promise<void> {
-    await writeJson(join(this.root, "layout.json"), { moved: layout });
+  async saveLayout(
+    layout: RoomLayout,
+    room: string = DEFAULT_ROOM,
+  ): Promise<void> {
+    const file = this.layoutFile(room);
+    await mkdir(dirname(file), { recursive: true });
+    await writeJson(file, { moved: layout });
   }
 
   /** The broken `rooms.json` already reported, so each is reported once. */

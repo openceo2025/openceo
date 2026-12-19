@@ -627,10 +627,12 @@ export class CompanyClient {
     key: string,
     x: number | null,
     y: number | null,
+    /** Which room, when the company has more than one (ADR 0179). */
+    room?: string,
   ): Promise<unknown> {
     return this.call<unknown>("/layout", {
       method: "POST",
-      body: { key, x, y },
+      body: { key, x, y, ...(room ? { room } : {}) },
     });
   }
 
@@ -646,10 +648,10 @@ export class CompanyClient {
   }
 
   /** The owner makes the room longer or shorter, in whole rooms (ADR 0149). */
-  setRoomSize(extra: number): Promise<{ roomExtra: number }> {
+  setRoomSize(extra: number, room?: string): Promise<{ roomExtra: number }> {
     return this.call<{ roomExtra: number }>("/room", {
       method: "POST",
-      body: { extra },
+      body: { extra, ...(room ? { room } : {}) },
     }).finally(() => {
       this.sent += 1;
       for (const wake of this.wakers) wake();

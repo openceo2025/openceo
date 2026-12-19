@@ -19,6 +19,17 @@ import { CompanyStore } from "./store.ts";
  * on in a new run; the owner chooses the Artifact tools per room.
  */
 
+/**
+ * A last note may still be on its way to the folder when a test ends (a
+ * notice, a diagnostic), and Windows then says it is not empty: try again.
+ */
+const GONE = {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 50,
+} as const;
+
 /** Work runs use a tool many times, then wait until interrupted or released. */
 class StepBridge implements BridgePort {
   started: StartRunRequest[] = [];
@@ -217,7 +228,7 @@ test("a work run past the step cap is cut, and carried on in a new run a minute 
     // next one; the folder goes only once it is done.
     await service.idle();
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, GONE);
   }
 });
 
@@ -272,6 +283,6 @@ test("the owner chooses the Artifact tools per room; the room's settings carry i
     );
     assert.equal(bridge.interrupted.length, 0);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, GONE);
   }
 });

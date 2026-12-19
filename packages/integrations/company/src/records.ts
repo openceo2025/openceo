@@ -33,7 +33,12 @@ import {
   type Role,
 } from "./organization.ts";
 import type { OrgTable } from "./org-table.ts";
-import { roomMark, type RoomsFile, type SavedRooms } from "./rooms.ts";
+import {
+  DEFAULT_ROOM,
+  roomMark,
+  type RoomsFile,
+  type SavedRooms,
+} from "./rooms.ts";
 import { lastRoomRow } from "./limits.ts";
 import { NO_TEAMS, keptTeams, type Teams } from "./teams.ts";
 import { allocateTeamColours, type TeamColourSlots } from "./team-colours.ts";
@@ -324,6 +329,9 @@ export type RoomLayout = Readonly<
   Record<string, { readonly x: number; readonly y: number }>
 >;
 
+/** The key of somebody's seat, before their id (ADR 0088). */
+export const SEAT_KEY = "seat:";
+
 /**
  * A key the office gives a piece of furniture, and a tile inside the room:
  * the room as long as `extra` rooms added make it (ADR 0149).
@@ -566,8 +574,8 @@ export interface CompanyRecords {
    */
   dismiss(id: string): Promise<boolean>;
   /** Where the owner moved the room's furniture, by piece (ADR 0078). */
-  layout(): Promise<RoomLayout>;
-  saveLayout(layout: RoomLayout): Promise<void>;
+  layout(room?: string): Promise<RoomLayout>;
+  saveLayout(layout: RoomLayout, room?: string): Promise<void>;
   /** The rooms the owner made inside the company, if any (ADR 0179). */
   savedRooms(): Promise<RoomsFile>;
   saveRooms(rooms: SavedRooms): Promise<void>;
@@ -887,7 +895,7 @@ export class MemoryRecords implements CompanyRecords {
     this.models = { ...this.models, [id]: model };
   }
 
-  private moved: RoomLayout = {};
+  private readonly moved = new Map<string, RoomLayout>();
   private pairs: Assignment[] = [];
   private later: Schedule[] = [];
   private set: CompanySettings = {};
@@ -1031,12 +1039,15 @@ export class MemoryRecords implements CompanyRecords {
     return true;
   }
 
-  async layout(): Promise<RoomLayout> {
-    return { ...this.moved };
+  async layout(room: string = DEFAULT_ROOM): Promise<RoomLayout> {
+    return { ...this.moved.get(room) };
   }
 
-  async saveLayout(layout: RoomLayout): Promise<void> {
-    this.moved = { ...layout };
+  async saveLayout(
+    layout: RoomLayout,
+    room: string = DEFAULT_ROOM,
+  ): Promise<void> {
+    this.moved.set(room, { ...layout });
   }
 
   private roomsFile: RoomsFile = { state: "none" };

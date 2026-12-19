@@ -12048,6 +12048,60 @@
         "Gate passes"
       ],
       "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
+    },
+    {
+      "id": "CO-173",
+      "status": "done",
+      "priority": 406,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-173"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Seats, length and how many fit, for each room",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "packages/domain/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-172"],
+      "outcome": "Each room has its own furniture, length and number of desks. The default room's stay in layout.json and settings.json; another room's are in layouts/<id>.json and rooms.json.",
+      "scope": [
+        "store.ts and records.ts: the layout of a room",
+        "service.ts: moveFurniture, setRoomSize, hire and moveToRoom count the room, and rooms.json is changed one change at a time, never over one that cannot be read",
+        "CompanyView.rooms carries each room's secretary, length and furniture",
+        "work-cap.test.ts takes its folder away again when Windows says a late note is still in it"
+      ],
+      "non_goals": [
+        "The office still draws one room (R1-7)",
+        "Making rooms (R1-9)"
+      ],
+      "invariants": ["INV-008"],
+      "acceptance_criteria": [
+        "Tests cover two rooms' furniture, length, seats and capacity",
+        "A company of one room behaves and is kept as before",
+        "Gate passes"
+      ],
+      "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
     }
   ]
 }

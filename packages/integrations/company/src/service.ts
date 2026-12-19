@@ -212,12 +212,15 @@ import {
 } from "./organization.ts";
 import {
   DEFAULT_ROOM,
+  DEFAULT_ROOM_NAME,
   isRoomId,
   roomMark,
   roomOfMark,
   roomsFrom,
   type Room,
   type Rooms,
+  type SavedRoom,
+  type SavedRooms,
 } from "./rooms.ts";
 import {
   microUsdOf,
@@ -271,6 +274,7 @@ import {
   DEFAULT_ACCESS,
   grantOf,
   isLayoutMove,
+  SEAT_KEY,
   newestOf,
   resumeOf,
   type Assignment,
@@ -1051,6 +1055,8 @@ export class CompanyService {
    * makes another. The child's room has no others, whatever its folder holds
    * (ADR 0091).
    */
+  private roomWrites: Promise<unknown> = Promise.resolve();
+
   private async rooms(): Promise<Rooms> {
     const [file, organization, settings] = await Promise.all([
       this.child ? null : this.store.savedRooms(),
@@ -1104,7 +1110,17 @@ export class CompanyService {
       name: company.name,
       employees,
       ...(rooms.length > 1
-        ? { rooms: rooms.map(({ id, name }) => ({ id, name })) }
+        ? {
+            rooms: await Promise.all(
+              rooms.map(async ({ id, name, secretary, extra }) => ({
+                id,
+                name,
+                ...(secretary ? { secretary } : {}),
+                extra,
+                layout: await this.store.layout(id),
+              })),
+            ),
+          }
         : {}),
       ...(!this.child
         ? {
@@ -3395,10 +3411,11 @@ export class CompanyService {
     this.refuseInChildRoom();
     const request = parseHire(body);
     const room = await this.requireRoom(request.room ?? DEFAULT_ROOM);
-    // At most fifty a room at once, each with a desk (ADR 0103, ADR 0149).
+    // At most fifty a room's worth at once, each with a desk, counted for the
+    // room they join (ADR 0103, ADR 0149, ADR 0179).
     // Those on leave are still employed; those let go are not.
-    const most = employeesFor((await this.store.settings()).roomExtra ?? 0);
-    if ((await this.store.employees()).length >= most) {
+    const most = employeesFor(room.extra);
+    if ((await this.peopleIn(room.id)).length >= most) {
       throw new ServiceRefusal(
         `同時に雇えるのは ${String(most)} 人までです。雇う前に、だれかを解雇するか、部屋を拡張してください。`,
         409,
@@ -7525,18 +7542,25 @@ export class CompanyService {
   async moveFurniture(body: unknown): Promise<{ layout: RoomLayout }> {
     const input = (body ?? {}) as Record<string, unknown>;
     const key = typeof input["key"] === "string" ? input["key"] : "";
-    const current = { ...(await this.store.layout()) };
+    const room = await this.requireRoom(input["room"] ?? DEFAULT_ROOM);
+    const current = { ...(await this.store.layout(room.id)) };
     if (input["x"] === null && input["y"] === null && key) {
       delete current[key];
     } else {
       const at = { x: input["x"], y: input["y"] };
-      const extra = (await this.store.settings()).roomExtra ?? 0;
-      if (!isLayoutMove(key, at, extra)) {
+      if (!isLayoutMove(key, at, room.extra)) {
         throw new ServiceRefusal("その家具は、そこへは動かせません。");
+      }
+      // Somebody's seat is in the room they work in (ADR 0179).
+      const sitter = key.startsWith(SEAT_KEY)
+        ? await this.store.employee(key.slice(SEAT_KEY.length))
+        : null;
+      if (sitter && (await this.roomOfEmployee(sitter)).id !== room.id) {
+        throw new ServiceRefusal(`${sitter.name} はこの部屋にいません。`, 409);
       }
       current[key] = at as { x: number; y: number };
     }
-    await this.store.saveLayout(current);
+    await this.store.saveLayout(current, room.id);
     return { layout: current };
   }
 
@@ -7858,18 +7882,24 @@ export class CompanyService {
       );
     }
     const extra = roomExtraOf(wanted);
-    const settings = await this.store.settings();
-    if (extra < (settings.roomExtra ?? 0)) {
+    const room = await this.requireRoom(
+      (body as Record<string, unknown>)["room"] ?? DEFAULT_ROOM,
+    );
+    if (extra < room.extra) {
       const last = lastRoomRow(extra);
-      const outside = Object.entries(await this.store.layout()).filter(
+      const outside = Object.entries(await this.store.layout(room.id)).filter(
         ([, at]) => at.y > last,
       );
-      const employees = (await this.store.employees()).length;
+      const employees = (await this.peopleIn(room.id)).length;
       if (outside.length > 0 || employees > employeesFor(extra)) {
         throw new ServiceRefusal("机をそのエリアからなくしてください。", 409);
       }
     }
-    const { roomExtra: _was, ...rest } = settings;
+    if (room.id !== DEFAULT_ROOM) {
+      await this.changeRoom(room.id, { extra });
+      return { roomExtra: extra };
+    }
+    const { roomExtra: _was, ...rest } = await this.store.settings();
     void _was;
     await this.store.saveSettings(
       extra > 0 ? { ...rest, roomExtra: extra } : rest,
@@ -9937,10 +9967,67 @@ export class CompanyService {
   }
 
   /** The room `id` names, or a refusal that the owner can read (ADR 0179). */
-  private async requireRoom(id: string): Promise<Room> {
+  private async requireRoom(id: unknown): Promise<Room> {
     const found = (await this.rooms()).rooms.find((room) => room.id === id);
     if (!found) throw new ServiceRefusal("その部屋は見つかりません。", 404);
     return found;
+  }
+
+  /** The room somebody works in (ADR 0179). */
+  private async roomOfEmployee(profile: HiredEmployee): Promise<Room> {
+    const { rooms } = await this.rooms();
+    const id = roomOfMark(rooms, profile.room);
+    return rooms.find((room) => room.id === id)!;
+  }
+
+  /** Who works in a room (ADR 0179), in the order they were hired. */
+  private async peopleIn(id: string): Promise<HiredEmployee[]> {
+    const { rooms } = await this.rooms();
+    return (await this.store.employees()).filter(
+      (one) => roomOfMark(rooms, one.room) === id,
+    );
+  }
+
+  /**
+   * Changes `rooms.json`, one change at a time (ADR 0179). A file that could
+   * not be read is never written over: its rooms would be lost.
+   */
+  private async changeRooms(
+    change: (now: SavedRooms) => SavedRooms,
+  ): Promise<void> {
+    const write = this.roomWrites.then(async () => {
+      const file = await this.store.savedRooms();
+      if (file.state === "broken") {
+        throw new ServiceRefusal(
+          "部屋の一覧（rooms.json）が読めないので、書き換えませんでした。ファイルを直すか、消してから試してください。",
+          409,
+        );
+      }
+      await this.store.saveRooms(
+        change(
+          file.state === "kept"
+            ? file.rooms
+            : {
+                version: 1,
+                rooms: [{ id: DEFAULT_ROOM, name: DEFAULT_ROOM_NAME }],
+              },
+        ),
+      );
+    });
+    this.roomWrites = write.catch(() => undefined);
+    await write;
+  }
+
+  private async changeRoom(
+    id: string,
+    change: Partial<Omit<SavedRoom, "id">>,
+  ): Promise<void> {
+    await this.changeRooms((now) => ({
+      ...now,
+      rooms: now.rooms.map((room) =>
+        room.id === id ? { ...room, ...change } : room,
+      ),
+    }));
   }
 
   /**
@@ -9973,8 +10060,21 @@ export class CompanyService {
         409,
       );
     }
+    const most = employeesFor(to.extra);
+    if ((await this.peopleIn(to.id)).length >= most) {
+      throw new ServiceRefusal(
+        `「${to.name}」に入れるのは ${String(most)} 人までです。先に、その部屋を拡張してください。`,
+        409,
+      );
+    }
     const moved = await this.store.updateProfile(profile.id, { room: to.id });
     if (!moved) throw new ServiceRefusal("その社員は見つかりません。", 404);
+    // Their seat in the room they left is nobody's now.
+    const seats = { ...(await this.store.layout(from.id)) };
+    if (seats[`${SEAT_KEY}${profile.id}`]) {
+      delete seats[`${SEAT_KEY}${profile.id}`];
+      await this.store.saveLayout(seats, from.id);
+    }
     await this.store.appendLog({
       from: OWNER_SPEAKER,
       to: EVERYBODY,
