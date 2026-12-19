@@ -35,6 +35,7 @@ import {
   scalesFor,
   type ModelShelf,
 } from "./catalogue.ts";
+import { roomIdOf } from "../rooms.ts";
 import { activityLabel, type Person } from "./world.ts";
 
 /**
@@ -377,12 +378,18 @@ function companyScreen(
         rows:
           employees.length === 0
             ? [{ text: TEXT.empty }]
-            : employees.map((one) => ({
-                label: one.name,
-                value: activityLabel(one.state),
-                soft: !one.reachable,
-                into: { id: "person", who: one.id },
-              })),
+            : // By room, once there is more than one (ADR 0179).
+              (company.view?.rooms ?? [null]).flatMap((room) => [
+                ...(room ? [{ heading: room.name }] : []),
+                ...employees
+                  .filter((one) => !room || roomIdOf(one) === room.id)
+                  .map((one) => ({
+                    label: one.name,
+                    value: activityLabel(one.state),
+                    soft: !one.reachable,
+                    into: { id: "person", who: one.id },
+                  })),
+              ]),
       };
 
     case "projects": {

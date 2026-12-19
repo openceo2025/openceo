@@ -3,9 +3,11 @@ import { test } from "node:test";
 
 import {
   DEFAULT_ATLAS_URL,
+  addressOfRoom,
   atlasLink,
   atlasUrl,
   officeSource,
+  roomInAddress,
   seenStore,
   type StorageLike,
 } from "./company-room.ts";
@@ -77,4 +79,14 @@ test("Mind Atlas is opened with the way back to this office", () => {
   assert.equal(link.origin, "http://127.0.0.1:5173");
   assert.equal(link.searchParams.get("from"), "openceo");
   assert.equal(link.searchParams.get("return"), "http://localhost:3000/");
+});
+
+test("the room looked at is in the address, and the default one is not (CO-178)", () => {
+  const at = "http://localhost:3000/?x=1#call=a";
+  assert.equal(roomInAddress(at), null);
+  const there = addressOfRoom(at, "works");
+  assert.equal(there, "/?x=1&room=works#call=a");
+  const full = new URL(there, at).href;
+  assert.equal(roomInAddress(full), "works");
+  assert.equal(addressOfRoom(full, null), "/?x=1#call=a");
 });

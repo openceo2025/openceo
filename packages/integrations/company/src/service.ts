@@ -1127,10 +1127,11 @@ export class CompanyService {
         : {}),
       ...(!this.child
         ? {
-            teams: teams.map(({ id, name, members }) => ({
+            teams: teams.map(({ id, name, members, room }) => ({
               id,
               name,
               members,
+              ...(rooms.length > 1 ? { room: roomOfMark(rooms, room) } : {}),
               ...teamColour(colours[id]!),
             })),
           }

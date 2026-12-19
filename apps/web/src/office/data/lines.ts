@@ -701,6 +701,23 @@ export const LINES = {
       "{name}はいま「{room}」にいます。どの部屋へ移しますか？　記憶と控え室と仕事は、そのまま持っていきます。いまの部屋のチームからは外れます。",
     /** {name}, {room} */
     moved: "{name}は「{room}」へ移りました。",
+    title: "部屋",
+    /** {list} — every room, one per line, from `row` and `here`. */
+    list: "{list}\n\nどの部屋へ行きますか？",
+    /** {name}, {people}, {working}, {calls} — the last from `calls` or "". */
+    row: "{name}：{people}人（作業中 {working}人{calls}）",
+    /** {n} — what waits for the owner there. */
+    calls: "・社長待ち {n}件",
+    /** After the room on the screen. */
+    here: " ← いまここ",
+    /** {room} — a way there. */
+    go: "「{room}」へ行く",
+    /** {room} — for a screen reader, on the button over the room. */
+    button: "いまの部屋は「{room}」。押すと部屋の一覧が出ます",
+    /** {room} — for a screen reader, once there. */
+    entered: "「{room}」に入りました。",
+    /** {title}, {room} — what a setting of one room is called. */
+    of: "{title}（{room}）",
   },
   /** The room made longer or shorter by whole rooms (ADR 0149). */
   room: {

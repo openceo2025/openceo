@@ -23,6 +23,7 @@ import type {
   EmployeeView,
   HireRequest,
   MemoryView,
+  RoomView,
   ModelCatalogue,
   ModelChoices,
   TurnView,
@@ -30,6 +31,7 @@ import type {
 } from "@openceo/integration-company";
 import {
   DEFAULT_AUTONOMY,
+  DEFAULT_ROOM,
   MAX_EMPLOYEE_REQUEST,
   MAX_ROOM_EXTRA,
   attentionCalls,
@@ -46,6 +48,7 @@ import {
 import type { EventDelivery } from "../../client/ports.ts";
 import { CAST, LINES, WORLD } from "../data/index.ts";
 import { emptyFloor, onTheFloor, reduceFloor, type Floor } from "../floor.ts";
+import { roomIdOf, roomShown, viewOfRoom, withRoomChanged } from "../rooms.ts";
 import { createStream, opening, type WrittenEvent } from "./stream.ts";
 import { Painter, newSheets, type Sheets } from "./draw.ts";
 import { PORTRAIT_SIZE, paintPortrait, styleFor } from "./portrait.ts";
@@ -330,8 +333,11 @@ export interface CompanyLink {
   conversation?(): Promise<{ readonly entries: readonly LogEntry[] }>;
   /** The company's ledgers, one per API (ADR 0065). */
   ledgers?(): Promise<{ readonly ledgers: readonly LedgerView[] }>;
-  /** Names the owner's secretary, or nobody (ADR 0066). */
-  setSecretary?(employeeId: string | null): Promise<unknown>;
+  /**
+   * Names the owner's secretary, or nobody (ADR 0066). Somebody named is
+   * their own room's; `room` says whose to put down for nobody (ADR 0179).
+   */
+  setSecretary?(employeeId: string | null, room?: string): Promise<unknown>;
   /** The company's practices and proposals (ADR 0067). */
   improvements?(): Promise<ImprovementsView>;
   decideImprovement?(
@@ -453,8 +459,19 @@ export interface CompanyLink {
   setProjectsRoot?(folder: string): Promise<unknown>;
   /** Turns pressing 許可する on every request on or off (ADR 0147). */
   setAutoApprove?(on: boolean): Promise<unknown>;
-  /** Makes the room `extra` rooms longer than the first (ADR 0149). */
-  setRoomSize?(extra: number): Promise<unknown>;
+  /**
+   * Makes the room `extra` rooms longer than the first (ADR 0149). `room`
+   * says which, where there is more than one (ADR 0179).
+   */
+  setRoomSize?(extra: number, room?: string): Promise<unknown>;
+  /**
+   * The room the owner looks at, kept where a reload finds it (ADR 0179);
+   * null is the default room.
+   */
+  readonly roomChoice?: {
+    get(): string | null;
+    set(room: string | null): void;
+  };
   /** Books a restart for when everybody stops, or takes it back (ADR 0150). */
   reserveRestart?(on: boolean): Promise<unknown>;
   /** Copies words to the clipboard, where there is one (ADR 0085). */
@@ -466,6 +483,8 @@ export interface CompanyLink {
     key: string,
     x: number | null,
     y: number | null,
+    /** Which room, where there is more than one (ADR 0179). */
+    room?: string,
   ): Promise<unknown>;
   /** Sets the owner's budget for an API, in dollars as typed (ADR 0061). */
   setApiBudget?(vendor: "anthropic" | "openai", usd: string): Promise<unknown>;
@@ -823,7 +842,23 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    * The room on top and what is being said under it, like the two screens
    * of a handheld (ADR 0053). Nothing covers the room but the menu.
    */
-  stage.append(canvas, labels, roomStatus, health, alerts, menuButton, menuEl);
+  /**
+   * The room on the screen, by name, and the way to the others (ADR 0179).
+   * Not there at all in a company of one room.
+   */
+  const roomButton = make("button", "office__rooms");
+  roomButton.setAttribute("type", "button");
+  roomButton.hidden = true;
+  stage.append(
+    canvas,
+    labels,
+    roomButton,
+    roomStatus,
+    health,
+    alerts,
+    menuButton,
+    menuEl,
+  );
 
   const status = make("section", "office__card");
   const hud = make("div", "office__hud");
@@ -1371,6 +1406,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   ): void {
     const move = company?.moveFurniture;
     if (!move) return;
+    // The room it is moved in, whichever is on the screen when it is done.
+    const where = roomHere();
     const label =
       LINES.objects.names[thing.id as keyof typeof LINES.objects.names] ??
       thing.label;
@@ -1385,16 +1422,22 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     }
     moving = null;
     move
-      .call(company, thing.key, at?.x ?? null, at?.y ?? null)
+      .call(
+        company,
+        thing.key,
+        at?.x ?? null,
+        at?.y ?? null,
+        ...(where ? ([where.id] as const) : []),
+      )
       .then(() => {
-        const next = { ...layout };
-        if (at) next[thing.key] = at;
-        else delete next[thing.key];
-        layout = next;
-        layoutKey = JSON.stringify(next);
         // The roster takes seats from the layout, so the room is laid out anew.
-        if (companyView) applyView({ ...companyView, layout: next });
-        else furnish();
+        if (companyView) {
+          const id = where?.id ?? null;
+          const next = { ...viewOfRoom(companyView, id).layout };
+          if (at) next[thing.key] = at;
+          else delete next[thing.key];
+          applyView(withRoomChanged(companyView, id, { layout: next }));
+        }
         const name = seatOf ? (employeeOf(seatOf)?.name ?? "") : "";
         const said = seatOf
           ? fill(LINES.objects.seatMoved, { name })
@@ -1454,6 +1497,129 @@ export function mountOffice(options: MountOptions): OfficeHandle {
 
   /** What the company server last said. Null until it first answers. */
   let companyView: CompanyView | null = null;
+  /** The room the owner asked to look at (ADR 0179); null, the default one. */
+  let roomId: string | null = company?.roomChoice?.get() ?? null;
+  let floorFrom: { view: CompanyView; room: string | null } | null = null;
+  let floorMade: CompanyView | null = null;
+  /**
+   * The company as the room on the screen: its people, seats, length,
+   * secretary and teams. What waits for the owner is read from
+   * `companyView`, whichever room is on the screen.
+   */
+  function floorView(): CompanyView | null {
+    if (!companyView) return null;
+    if (floorFrom?.view !== companyView || floorFrom.room !== roomId) {
+      floorFrom = { view: companyView, room: roomId };
+      floorMade = viewOfRoom(companyView, roomId);
+    }
+    return floorMade;
+  }
+
+  /** The room on the screen, or null in a company of one room. */
+  function roomHere(): RoomView | null {
+    return companyView ? roomShown(companyView, roomId) : null;
+  }
+
+  /** What a setting of one room is called: with the room, if there are more. */
+  function ofRoom(title: string): string {
+    const room = roomHere();
+    return room ? fill(LINES.rooms.of, { title, room: room.name }) : title;
+  }
+
+  /**
+   * Shows another room (ADR 0179). Only what is looked at changes: whatever
+   * was open over the last room is closed, words being written are kept.
+   */
+  function enterRoom(id: string): void {
+    const to = companyView?.rooms?.find((room) => room.id === id);
+    if (!companyView || !to || roomHere()?.id === id) return;
+    if (composing) cancelCompose();
+    if (talking.open) closeDialogue();
+    moving = null;
+    letGo();
+    // Candidates came to the door of the room that is left.
+    candidates.splice(0, candidates.length);
+    candidateLooks.clear();
+    roomId = id;
+    company?.roomChoice?.set(id === DEFAULT_ROOM ? null : id);
+    scroll.ease = null;
+    scroll.y = 0;
+    applyView(companyView);
+    mirror.textContent = fill(LINES.rooms.entered, { room: to.name });
+  }
+
+  /**
+   * Somebody as they stand on the floor, going to their room first when it is
+   * another (ADR 0179). For what the owner pressed, never for drawing.
+   */
+  function personOf(employeeId: string): Person | null {
+    const find = () => roster.find((one) => one.id === employeeId) ?? null;
+    const there = find();
+    if (there) return there;
+    const employee = employeeOf(employeeId);
+    if (!employee) return null;
+    enterRoom(roomIdOf(employee));
+    return find();
+  }
+
+  /** Every room in words, one per line, and what waits there. */
+  function roomsText(): string {
+    const here = roomHere();
+    return (companyView?.rooms ?? [])
+      .map((room) => {
+        const people = (companyView?.employees ?? []).filter(
+          (one) => roomIdOf(one) === room.id,
+        );
+        const ids = new Set(people.map((one) => one.id));
+        const n = currentCalls.filter((one) => ids.has(one.employeeId)).length;
+        return (
+          fill(LINES.rooms.row, {
+            name: room.name,
+            people: people.length,
+            working: people.filter(
+              (one) => one.state === "thinking" || one.state === "responding",
+            ).length,
+            calls: n > 0 ? fill(LINES.rooms.calls, { n }) : "",
+          }) + (room.id === here?.id ? LINES.rooms.here : "")
+        );
+      })
+      .join("\n");
+  }
+
+  /** The ways out of this room, as answers. */
+  function waysOut(): Choice[] {
+    const here = roomHere();
+    return (companyView?.rooms ?? [])
+      .filter((room) => room.id !== here?.id)
+      .map((room) => ({
+        label: fill(LINES.rooms.go, { room: room.name }),
+        action: () => {
+          closeDialogue();
+          enterRoom(room.id);
+        },
+      }));
+  }
+
+  function showRooms(): void {
+    say(
+      null,
+      fill(LINES.rooms.list, { list: roomsText() }),
+      [...waysOut(), CLOSE()],
+      LINES.rooms.title,
+    );
+  }
+
+  /** The name of the room on the screen, over it. */
+  function renderRoomButton(): void {
+    const room = roomHere();
+    roomButton.hidden = room === null;
+    if (!room || roomButton.textContent === room.name) return;
+    roomButton.textContent = room.name;
+    roomButton.setAttribute(
+      "aria-label",
+      fill(LINES.rooms.button, { room: room.name }),
+    );
+  }
   /**
    * The 図鑑's AIモデル as last read (ADR 0158). Undefined while the office
    * has no company that can list them; read again each time the 図鑑 opens.
@@ -1696,6 +1862,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         : given;
     notifyCalls(view);
     companyView = view;
+    // What is drawn is one room of it (ADR 0179).
+    const floor = floorView() ?? view;
+    renderRoomButton();
     companyLink = "ok";
     pairingNeeded = false;
     renderTeams();
@@ -1713,16 +1882,16 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     }
     // The room as long as the owner made it (ADR 0149), before anybody is
     // seated in it.
-    if (roomExtraOf(view.roomExtra) !== roomExtra) {
-      roomExtra = roomExtraOf(view.roomExtra);
+    if (roomExtraOf(floor.roomExtra) !== roomExtra) {
+      roomExtra = roomExtraOf(floor.roomExtra);
       resizeRoom();
     }
     const next: Person[] = [];
-    view.employees.forEach((employee, index) => {
+    floor.employees.forEach((employee, index) => {
       const fresh = companyPerson(employee, index, roomExtra);
       const held = roster.find((one) => one.id === employee.id);
       // A seat the owner moved them to, or where they already are (ADR 0088).
-      const seat = (view.layout ?? {})[`seat:${employee.id}`];
+      const seat = (floor.layout ?? {})[`seat:${employee.id}`];
       const at = seat
         ? { x: seat.x + 0.5, y: seat.y + 0.5 }
         : held
@@ -1750,10 +1919,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         company.seen.add(turn.id);
       }
     }
-    const nextLayout = JSON.stringify(view.layout ?? {});
+    const nextLayout = JSON.stringify(floor.layout ?? {});
     if (nextLayout !== layoutKey) {
       layoutKey = nextLayout;
-      layout = view.layout ?? {};
+      layout = floor.layout ?? {};
     }
     furnish();
     if (talking.open && talking.npc && !isCandidate(talking.npc)) {
@@ -1778,7 +1947,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   function renderTeams(): void {
     const teams = companyView?.child
       ? []
-      : [...(companyView?.teams ?? [])].sort(
+      : [...(floorView()?.teams ?? [])].sort(
           (a, b) => Number(a.mark) - Number(b.mark),
         );
     const version = JSON.stringify([
@@ -1875,12 +2044,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     }
     const employeeId = key.split(":")[1] ?? "";
     const employee = employeeOf(employeeId);
-    const person = roster.find((one) => one.id === employeeId);
+    // Cleared first: going to their room takes in the view again.
+    callToOpen = null;
+    const person = personOf(employeeId);
     if (!companyView || !employee || !person) {
       callToOpen = key;
       return;
     }
-    callToOpen = null;
     openedCall =
       attentionCalls(companyView).find((one) => one.key === key) ?? null;
     if (menu.open) closeMenu();
@@ -2141,6 +2311,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   menuHint.addEventListener("click", (() => menuBack()) as (
     event: unknown,
   ) => void);
+  roomButton.addEventListener("click", (() => {
+    if (menu.open) closeMenu();
+    if (composing) cancelCompose();
+    showRooms();
+  }) as (event: unknown) => void);
   menuButton.addEventListener("click", (() => {
     if (menu.open) {
       closeMenu();
@@ -2162,7 +2337,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    */
   stage.addEventListener("pointerdown", ((event: PointerLike) => {
     if (menu.open || event.target?.closest?.(".office__menu")) return;
-    if (event.target?.closest?.(".office__menubutton")) return;
+    if (event.target?.closest?.(".office__menubutton, .office__rooms")) return;
     // A word over somebody takes its own touch (ADR 0083).
     if (event.target?.closest?.(".office__label.tap")) return;
     // So does a mark over the room: a reply's mark once also walked the
@@ -2641,12 +2816,17 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       say(null, LINES.objects.door.child, [CLOSE()], thing.label);
       return;
     }
-    say(
-      null,
+    // With more rooms it is the way to them too (ADR 0179).
+    const out = waysOut();
+    const about =
       candidates.length > 0
         ? LINES.objects.door.waiting
-        : LINES.objects.door.ask,
+        : LINES.objects.door.ask;
+    say(
+      null,
+      out.length > 0 ? `${roomsText()}\n\n${about}` : about,
       [
+        ...out,
         {
           label:
             candidates.length > 0 ? LINES.hire.redraw : LINES.objects.door.call,
@@ -2676,7 +2856,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       return;
     }
     // At most fifty a room at once, each with a desk (ADR 0103, ADR 0149).
-    if ((companyView?.employees.length ?? 0) >= employeesFor(roomExtra)) {
+    if ((floorView()?.employees.length ?? 0) >= employeesFor(roomExtra)) {
       say(
         null,
         fill(LINES.hire.full, { max: employeesFor(roomExtra) }),
@@ -2835,6 +3015,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (!company) return;
     const { agency, tool } = hiring;
     const look = candidateLooks.get(npc.id) ?? HIRE_LOOKS[0] ?? "look-a";
+    // Whoever comes in by this room's door works in it (ADR 0179).
+    const room = roomHere();
     say(npc, LINES.hire.hiring, []);
     company
       .hire({
@@ -2844,6 +3026,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         tool,
         ...(hiring.model?.model ? { model: hiring.model.model } : {}),
         ...(hiring.access ? { access: hiring.access } : {}),
+        ...(room ? { room: room.id } : {}),
       })
       .then((employee) => {
         candidates.splice(0, candidates.length);
@@ -4903,8 +5086,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    * as buttons, and what stands if the owner does not answer in time.
    */
   function showDecision(decision: DecisionView): void {
-    const person = roster.find((one) => one.id === decision.employeeId);
     const answer = company?.answerDecision;
+    const person = answer ? personOf(decision.employeeId) : null;
     if (!person || !answer) return;
     // Past its deadline a small one goes on with its default; one that leads
     // outside waits for the answer (ADR 0175).
@@ -5061,21 +5244,23 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           .filter((one) => one.turnId)
           .slice(0, 6)
           .flatMap((one) => {
-            const person = roster.find((who) => who.id === one.employeeId);
             const employee = employeeOf(one.employeeId);
-            return person && employee
+            return employee
               ? [
                   {
                     label: fill(LINES.kept.open, {
                       name: one.name,
                       at: localTime(one.at),
                     }),
-                    action: () =>
-                      talkToEmployee(
-                        person,
-                        visibleEmployee(employee),
-                        one.turnId,
-                      ),
+                    action: () => {
+                      const person = personOf(one.employeeId);
+                      if (person)
+                        talkToEmployee(
+                          person,
+                          visibleEmployee(employee),
+                          one.turnId,
+                        );
+                    },
                   },
                 ]
               : [];
@@ -5286,35 +5471,36 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   function chooseSecretary(): void {
     const setSecretary = company?.setSecretary;
     if (!setSecretary) return;
-    const employees = companyView?.employees ?? [];
+    // Each room has its own (ADR 0179): the one on the screen.
+    const room = roomHere();
+    const title = ofRoom(LINES.secretary.title);
+    const employees = floorView()?.employees ?? [];
     if (employees.length === 0) {
-      say(null, LINES.secretary.none, [CLOSE()], LINES.secretary.title);
+      say(null, LINES.secretary.none, [CLOSE()], title);
       return;
     }
-    const secretaryId = companyView?.secretary;
+    const secretaryId = floorView()?.secretary;
     const secretary = secretaryId ? employeeOf(secretaryId) : null;
     const person = secretary
       ? (roster.find((one) => one.id === secretary.id) ?? null)
       : null;
     const pick = (employeeId: string | null, done: string) => {
       setSecretary
-        .call(company, employeeId)
+        .call(company, employeeId, ...(room ? ([room.id] as const) : []))
         .then(() => {
           if (companyView) {
-            const { secretary: _previous, ...rest } = companyView;
-            void _previous;
-            companyView = employeeId
-              ? { ...rest, secretary: employeeId }
-              : rest;
+            companyView = withRoomChanged(companyView, room?.id ?? null, {
+              secretary: employeeId,
+            });
           }
-          say(null, done, [CLOSE()], LINES.secretary.title);
+          say(null, done, [CLOSE()], title);
         })
         .catch((error: unknown) => {
           say(
             null,
             fill(LINES.secretary.failed, { error: messageOf(error) }),
             [CLOSE()],
-            LINES.secretary.title,
+            title,
           );
         });
     };
@@ -5349,7 +5535,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           : []),
         CLOSE(),
       ],
-      LINES.secretary.title,
+      title,
     );
   }
 
@@ -7157,7 +7343,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         })),
         CLOSE(),
       ],
-      LINES.room.title,
+      ofRoom(LINES.room.title),
     );
   }
 
@@ -7189,7 +7375,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    */
   function resizeRoomTo(extra: number): void {
     const set = company?.setRoomSize;
-    if (!set || !companyView) return;
+    const floor = floorView();
+    if (!set || !floor) return;
+    const where = roomHere();
+    const title = ofRoom(LINES.room.title);
     const before = roomExtra;
     if (extra < before) {
       const outside = outsideRoom(extra);
@@ -7198,33 +7387,31 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           null,
           fill(LINES.room.desksInside, { names: outside.join("、") }),
           [CLOSE()],
-          LINES.room.title,
+          title,
         );
         return;
       }
-      if (companyView.employees.length > employeesFor(extra)) {
+      if (floor.employees.length > employeesFor(extra)) {
         say(
           null,
           fill(LINES.room.tooMany, {
-            n: companyView.employees.length,
+            n: floor.employees.length,
             max: employeesFor(extra),
           }),
           [CLOSE()],
-          LINES.room.title,
+          title,
         );
         return;
       }
     }
     set
-      .call(company, extra)
+      .call(company, extra, ...(where ? ([where.id] as const) : []))
       .then(() => {
         if (companyView) {
-          const { roomExtra: _was, ...rest } = companyView;
-          void _was;
-          applyView(extra > 0 ? { ...rest, roomExtra: extra } : rest);
+          applyView(withRoomChanged(companyView, where?.id ?? null, { extra }));
         }
         // A longer room shows the floor it gained.
-        if (extra > before) {
+        if (extra > before && roomHere()?.id === where?.id) {
           scroll.ease = {
             from: scroll.y,
             to: clampScroll((lastRoomRow(before) + 1) * TILE - TILE * 2),
@@ -7238,7 +7425,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
             people: employeesFor(extra),
           }),
           [CLOSE()],
-          LINES.room.title,
+          title,
         );
       })
       .catch((error: unknown) => {
@@ -7246,7 +7433,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           null,
           fill(LINES.work.failed, { error: messageOf(error) }),
           [CLOSE()],
-          LINES.room.title,
+          title,
         );
       });
   }
@@ -7976,7 +8163,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   /** The bed somebody asleep lies on: one each, in the order they hired. */
   function bedOf(npc: Person): { x: number; y: number; facing: Facing } | null {
     if (!restingNow(npc)) return null;
-    const sleepers = (companyView?.employees ?? []).filter(
+    const sleepers = (floorView()?.employees ?? []).filter(
       (one) => one.resting,
     );
     const index = sleepers.findIndex((one) => one.id === npc.id);
@@ -8263,7 +8450,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         `${
           // Fallen or asleep is said by the word under the name (ADR 0078).
           load > 1 ? `${npc.name}${fill(TEXT.holding, { n: load })}` : npc.name
-        }${company && companyView?.secretary === npc.id ? LINES.secretary.label : ""}${
+        }${company && floorView()?.secretary === npc.id ? LINES.secretary.label : ""}${
           statusLine(npc) ? `\n${statusLine(npc)}` : ""
         }`,
         screenX,
@@ -8499,7 +8686,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       mark(
         fill(LINES.alerts.urgent, { name: stopped.name }),
         () => {
-          const person = roster.find((one) => one.id === stopped.employeeId);
+          const person = personOf(stopped.employeeId);
           const employee = employeeOf(stopped.employeeId);
           if (person && employee) talkToEmployee(person, employee);
         },
@@ -8528,7 +8715,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const first = waiting[0];
     if (first) {
       mark(approvalLine(first, waiting.length), () => {
-        const person = roster.find((one) => one.id === first.id);
+        const person = personOf(first.id);
         if (person) talkToEmployee(person, employeeOf(first.id) ?? first);
       });
     }
@@ -8542,7 +8729,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (firstUnread) {
       mark(fill(LINES.alerts.replies, { n: unread.length }), () => {
         const { employee, turn } = firstUnread;
-        const person = roster.find((one) => one.id === employee.id);
+        const person = personOf(employee.id);
         if (person) talkToEmployee(person, visibleEmployee(employee), turn.id);
       });
     }
@@ -8672,7 +8859,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     );
     return [
       [ROW.name, companyView?.name ?? state.company],
-      [ROW.place, currentMap().name],
+      [ROW.place, roomHere()?.name ?? currentMap().name],
       [ROW.employees, employees.length],
       [
         ROW.working,

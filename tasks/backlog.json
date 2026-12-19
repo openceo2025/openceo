@@ -12260,6 +12260,62 @@
         "Gate passes"
       ],
       "evidence": ["packages/integrations/company/src/two-rooms.test.ts"]
+    },
+    {
+      "id": "CO-178",
+      "status": "done",
+      "priority": 410,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-178"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "The office draws the room looked at, and the door leads to the others",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-176"],
+      "outcome": "In a company of more than one room the office draws one room: its people, seats, furniture, length, teams and secretary. The door and the room's name over the floor lead to the others, and the address keeps the room. What waits for the owner is in view from every room.",
+      "scope": [
+        "apps/web/src/office/rooms.ts: one room out of the company's view",
+        "The office: the room on the screen, the door, the room's name, going to whoever is spoken to",
+        "Hiring, moving furniture, the room's length and the secretary for the room on the screen"
+      ],
+      "non_goals": [
+        "Making, naming and removing rooms (R1-9)",
+        "The lobby (stage 2), and any figure for the owner"
+      ],
+      "invariants": ["INV-001", "INV-006"],
+      "acceptance_criteria": [
+        "The office of a company of one room is drawn stroke for stroke as before",
+        "Two rooms are drawn apart, and the door goes between them",
+        "A decision or a reply in another room is marked here and opens there",
+        "Gate passes"
+      ],
+      "evidence": [
+        "apps/web/src/office/engine/two-rooms.test.ts",
+        "apps/web/src/office/engine/one-room.test.ts"
+      ]
     }
   ]
 }

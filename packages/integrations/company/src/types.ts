@@ -379,7 +379,10 @@ export interface CompanyView {
   readonly rooms?: readonly RoomView[];
   /** The normal team records plus stable display colours; absent in the child's room. */
   readonly teams?: readonly (Pick<Team, "id" | "name" | "members"> &
-    TeamColour)[];
+    TeamColour & {
+      /** The room the team is in, when there is more than one (ADR 0179). */
+      readonly room?: string;
+    })[];
   readonly bridge: BridgeStatus;
   readonly generatedAt: string;
   /**

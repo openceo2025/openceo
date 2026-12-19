@@ -67,6 +67,22 @@ export function atlasLink(target: string, office: string): string {
   return url.toString();
 }
 
+/** The room an address asks for (`?room=<id>`), or null (ADR 0179). */
+export function roomInAddress(href: string): string | null {
+  return new URL(href).searchParams.get("room") || null;
+}
+
+/**
+ * The address with the room looked at; null, the default room, leaves it as
+ * it always was. A path on the same site, for the address bar.
+ */
+export function addressOfRoom(href: string, room: string | null): string {
+  const url = new URL(href);
+  if (room) url.searchParams.set("room", room);
+  else url.searchParams.delete("room");
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 /** The part of Web Storage this file uses. */
 export interface StorageLike {
   getItem(key: string): string | null;

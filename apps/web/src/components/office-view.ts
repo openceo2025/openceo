@@ -5,9 +5,11 @@ import type { ReactElement } from "react";
 import { callPage } from "@openceo/integration-company";
 import { CompanyClient } from "@openceo/integration-company/client";
 import {
+  addressOfRoom,
   atlasLink,
   atlasUrl,
   officeSource,
+  roomInAddress,
   seenStore,
   type StorageLike,
 } from "../client/company-room.ts";
@@ -210,7 +212,7 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
       liftAccountHold: (account) => client.liftAccountHold(account),
       setRetrospectiveAuto: (auto) => client.setRetrospectiveAuto(auto),
       acceptAtlas: () => client.acceptAtlas(),
-      moveFurniture: (key, x, y) => client.moveFurniture(key, x, y),
+      moveFurniture: (key, x, y, room) => client.moveFurniture(key, x, y, room),
       modelChoices: (agency) => client.modelChoices(agency),
       modelCatalogue: () => client.modelCatalogue(),
       showPath: (path) => client.showPath(path),
@@ -239,7 +241,7 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
       },
       setProjectsRoot: (folder) => client.setProjectsRoot(folder),
       setAutoApprove: (on) => client.setAutoApprove(on),
-      setRoomSize: (extra) => client.setRoomSize(extra),
+      setRoomSize: (extra, room) => client.setRoomSize(extra, room),
       reserveRestart: (on) => client.reserveRestart(on),
       copyText: (text) => navigator.clipboard.writeText(text),
       cancelSchedule: (id) => client.cancelSchedule(id),
@@ -267,7 +269,7 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
         client.decide(requestId, fingerprint, decision),
       conversation: () => client.conversation(),
       ledgers: () => client.ledgers(),
-      setSecretary: (employeeId) => client.setSecretary(employeeId),
+      setSecretary: (employeeId, room) => client.setSecretary(employeeId, room),
       improvements: () => client.improvements(),
       decideImprovement: (id, decision) =>
         client.decideImprovement(id, decision),
@@ -295,6 +297,17 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
       openPermissions: () => window.location.assign("/permissions"),
       openRequests: () => window.location.assign("/requests"),
       seen: reads,
+      // The room looked at is in the address, so a reload is still there
+      // (ADR 0179).
+      roomChoice: {
+        get: () => roomInAddress(window.location.href),
+        set: (room) =>
+          window.history.replaceState(
+            null,
+            "",
+            addressOfRoom(window.location.href, room),
+          ),
+      },
     },
   });
   // Opened from a notification, or one touched while open: its talk opens
