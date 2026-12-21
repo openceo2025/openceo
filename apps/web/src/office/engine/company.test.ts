@@ -5901,6 +5901,65 @@ for (const [agency, label, recipient] of [
   ["claude-duet", "Claude Duet", "Duet"],
 ] as const) {
   test(
+    agency +
+      ": explicit mailbox opening uses the latest answer while the conversation stays pinned",
+    () => {
+      const app = room();
+      const first = turn({
+        id: "first",
+        reply: "一件目の回答",
+        status: "completed",
+        system: true,
+      });
+      const second = turn({
+        id: "second",
+        reply: "二件目の回答",
+        status: "completed",
+        system: true,
+      });
+      const question = (answer: typeof first) => ({
+        id: "question-" + answer.id,
+        title: "相談",
+        source: { origin: "owner" as const },
+        answers: [{ turn: answer, seen: false, pages: [] }],
+      });
+      const one = employee({
+        agency,
+        tool: "outside",
+        mailbox: "/example/mailbox",
+        lastTurn: first,
+        outsideAnswer: first,
+        questions: [question(first)],
+      });
+      app.show(company([one]));
+      app.office.tap(DESK.x, DESK.y);
+      assert.match(app.line(), /一件目の回答/u);
+      app.show(
+        company([
+          {
+            ...one,
+            lastTurn: second,
+            outsideAnswer: second,
+            questions: [question(first), question(second)],
+          },
+        ]),
+      );
+      assert.match(
+        app
+          .find("office__line")
+          .descendants()
+          .map((item) => item.textContent)
+          .join(""),
+        /新しい回答か定期予定の記録があります/u,
+      );
+      assert.match(app.line(), /一件目の回答/u);
+      app.choose("受け箱・直近の回答");
+      assert.match(app.line(), /二件目の回答/u);
+      assert.doesNotMatch(app.line(), /一件目の回答/u);
+    },
+  );
+
+  test(
     agency + ": the owner chooses a mailbox instead of a model",
     async () => {
       const app = room();

@@ -13030,7 +13030,8 @@
       ],
       "evidence": [
         "docs/decisions/0180-outside-employees.md",
-        "2026-12-22 owner report in outside-agents-plan.md section 7.4: manual dot pickup in a fictional company on Windows, one answer, one notice to the recorded colleague, no duplicates or approvals",
+        "2026-12-22 coordinator report in outside-agents-plan.md section 7.4: one-off Web dot pickup at the owner's request in a fictional company on Windows, one answer, one notice to the recorded colleague, no duplicates or approvals",
+        "2026-12-22 coordinator report: the official dot schedule answered the first request correctly on Windows. With the company stopped, the coordinator invoked normal receipt processing and verified the record. The office regression test covers opening the latest mailbox answer while the conversation stays pinned.",
         "packages/integrations/company/src/outside.test.ts, outside-folder.test.ts and outside-service.test.ts (temporary folders, recorded bridge, restart, deadlines, rooms and authority)",
         "packages/integrations/company/src/service.test.ts and apps/web/src/office/engine/company.test.ts (hiring boundaries and office flow)"
       ]
@@ -13093,7 +13094,9 @@
         "Existing tests and gate pass"
       ],
       "evidence": [
-        "docs/development/outside-agents-plan.md section 8, 2026-12-22: Windows Claude Code 2.1.351 required Remote Control in this trial. Two same-session requests and two new same-name answers, prior answer retained. Manual mode required separate one-time approvals for each send and save. Unattended use and other routes unverified.",
+        "docs/development/outside-agents-plan.md section 8, 2026-12-22: Windows Claude Code 2.1.351 required Remote Control in this trial. Two same-session requests and two new same-name answers, prior answer retained. Manual mode required separate one-time approvals for each send and save. Other connection methods remain unverified.",
+        "2026-12-22 coordinator report: restricted Remote Control auto mode needed no confirmation for one send and new answer. Duet routine forwarding could not be registered. The first two-hour Claude Code in-session run preserved prior answers and saved a correct new answer. A separate recorded-bridge office received it once automatically after about six minutes on its five-minute poll. Long-term operation and restart recovery remain unverified.",
+        "Office regression tests for both agencies reproduce stale mailbox answers before the fix and show the latest answer on explicit opening without changing the pinned conversation.",
         "Company stopped during the trial. Owner informed before connection. Offline server.test.ts and server.ts accessOf confirm local PC trust for ordinary owner operations. Publication has a separate device check.",
         "outside-service.test.ts, service.test.ts and office/engine/company.test.ts exercise both agencies with fake dependencies, including owner-only hire, restricted mailbox delivery and pre-connection guidance."
       ]

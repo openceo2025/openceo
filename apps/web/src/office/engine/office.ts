@@ -4192,7 +4192,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         ? [
             {
               label: "受け箱・直近の回答",
-              action: () => showMailbox(person, employee),
+              action: () =>
+                showMailbox(person, employeeOf(employee.id) ?? employee),
             },
           ]
         : []),
