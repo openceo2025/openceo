@@ -814,6 +814,7 @@ export const LINES = {
         question: "質問",
         reply: "返事",
         fallen: "ログイン切れ",
+        credit: "派遣元の残高切れ",
         needed: "社長の操作待ち",
         missed: "始められなかった予定",
         hold: "止めてあるアカウント",
