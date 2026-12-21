@@ -76,6 +76,10 @@ export const LINES = {
     reply: "{name}から返事があります",
     /** {name} */
     fallen: "{name}が倒れています（ログインが切れました）",
+    /** {name} — their agency's money ran out (ADR 0178). */
+    credit: "{name}の派遣元の残高が切れています",
+    creditBody:
+      "入金するか、社員管理でモデルを変えてください。それまで自動では起こしません。",
     /** {name} — a scheduled run could not start (CO-120). */
     missed: "{name}の予定が始まれませんでした",
     /** Under it: what it means. */
@@ -1018,6 +1022,11 @@ export const LINES = {
     /** {name} — a Claude plan employee whose Claude login is gone. */
     fallen:
       "（{name}は倒れています。Claude のログインが切れているようです。起こすと、Claude にログインし直します。）",
+    /** {name} — their agency's money ran out (ADR 0178). */
+    noCredit:
+      "（{name}は派遣元の残高が切れていて、答えられません。入金するか、「これまでの話・社員管理」の「モデル」で別のモデルに変えてください。それまで、知らせ・定期予定・同僚の相談では起こさず、預かっておきます。入金したら、話しかけると戻ります。）",
+    /** {count} — reads every unread answer at once (ADR 0178). */
+    readAll: "未読 {count}件をまとめて既読にする",
     /** Over their head while they sleep. */
     snore: "Zzz…",
     /** {left}, {at} — talking in their sleep. */
@@ -1201,6 +1210,8 @@ export const LINES = {
       waiting: "許可待ち",
       resting: "仮眠中",
       fallen: "倒れた",
+      /** Their agency's money ran out (ADR 0178). */
+      noCredit: "残高切れ",
       idle: "待機中",
       /** Something still open after the talk ended (ADR 0104). */
       open: "結果待ち",

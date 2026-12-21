@@ -2492,7 +2492,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           ? (ask?.command || ask?.reason || "").slice(0, 120)
           : call.kind === "missed"
             ? `${LINES.notify.missedBody}${call.reason ? `（${call.reason}）` : ""}`
-            : "";
+            : call.kind === "credit"
+              ? LINES.notify.creditBody
+              : "";
     return {
       title,
       body: body ? `${which}\n${body}` : which,
@@ -2865,7 +2867,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
             // Only what reached the owner's desk is news (ADR 0171).
             !a.held &&
             !company?.seen?.has(a.turn.id) &&
-            !(employee.resting && a.turn.status === "failed"),
+            !(employee.resting && a.turn.status === "failed") &&
+            !creditFailureBefore(employee, a.turn),
         )?.turn ?? null
       );
     }
@@ -2880,6 +2883,21 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     // says it (ADR 0083).
     if (employee.resting && turn.status === "failed") return null;
     return company?.seen?.has(turn.id) ? null : turn;
+  }
+
+  /**
+   * Out of credit (ADR 0178): the failure that says so is news once; the
+   * failures before it are the same news, and are not called out one by one.
+   */
+  function creditFailureBefore(
+    employee: EmployeeView,
+    turn: TurnView,
+  ): boolean {
+    return (
+      employee.outOfCredit === true &&
+      turn.status === "failed" &&
+      turn.id !== employee.lastTurn?.id
+    );
   }
 
   const hasUnread = (id: string): boolean => {
@@ -3890,7 +3908,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const panel = make("details", "office__replybody");
     const heading = make("summary");
     const entries = employee.questions.flatMap((q) => q.answers);
-    heading.textContent = `質問への回答 ${entries.length}件（未読 ${entries.filter((a) => !a.seen && !company?.seen?.has(a.turn.id)).length}件）・定期予定`;
+    type Entry = NonNullable<
+      EmployeeView["questions"]
+    >[number]["answers"][number];
+    const unread = (list: readonly Entry[]): Entry[] =>
+      list.filter((a) => !a.seen && !company?.seen?.has(a.turn.id));
+    heading.textContent = `質問への回答 ${entries.length}件（未読 ${unread(entries).length}件）・定期予定`;
     panel.append(heading);
     const update = make("button");
     update.textContent = "回答・定期予定の一覧を更新";
@@ -3899,6 +3922,26 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       refreshTalk(person, employeeOf(employee.id) ?? employee);
     });
     panel.append(update);
+    // Several unread at once — a run of failures, as when the money ran out
+    // (ADR 0178) — are read with one press, not one each.
+    const allUnread = unread([
+      ...entries,
+      ...(employee.scheduleDigests ?? []).flatMap((d) => d.entries),
+    ]);
+    if (allUnread.length >= 2 && company?.seen) {
+      const readAll = make("button");
+      readAll.textContent = fill(LINES.company.readAll, {
+        count: allUnread.length,
+      });
+      readAll.addEventListener("click", () => {
+        for (const one of allUnread) company.seen?.add(one.turn.id);
+        selectedAnswer = null;
+        shownKey = "";
+        renderAlerts();
+        refreshTalk(person, employeeOf(employee.id) ?? employee);
+      });
+      panel.append(readAll);
+    }
     const openAnswer = (id: string): void => {
       selectedAnswer = { employeeId: employee.id, turnId: id };
       shownKey = "";
@@ -3964,7 +4007,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   function talkKey(employee: EmployeeView): string {
     const turn = employee.lastTurn;
     const report = ownerReport(employee)?.turn ?? null;
-    return `${employee.id}:${turn?.id ?? ""}:${turn?.status ?? ""}:${turn?.reply.length ?? 0}:${employee.reachable}:${employee.fallen}:${employee.approval?.requestId ?? ""}:${report?.id ?? ""}:${pendingText(employee)}`;
+    return `${employee.id}:${turn?.id ?? ""}:${turn?.status ?? ""}:${turn?.reply.length ?? 0}:${employee.reachable}:${employee.fallen}:${employee.outOfCredit === true}:${employee.approval?.requestId ?? ""}:${report?.id ?? ""}:${pendingText(employee)}`;
   }
 
   function refreshTalk(person: Person, employee: EmployeeView): void {
@@ -4054,6 +4097,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       renderAlerts();
     } else if (employee.resting) {
       text = sleepTalk(employee.resting.until);
+    } else if (employee.outOfCredit) {
+      // Read already: why they do not move, and what wakes them (ADR 0178).
+      text = fill(LINES.company.noCredit, { name: employee.name });
     } else if (
       report !== null &&
       report.status === "completed" &&
@@ -5498,7 +5544,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
             fill(LINES.company.sent, { name: employee?.name ?? person.name }),
             [...(employee ? stopChoice(person, employee) : []), CLOSE()],
           );
-          shownKey = `${employeeId}:${turn.id}:${turn.status}:0:true:false::${turn.id}:${pendingOf(employeeId)}`;
+          // As `talkKey` writes it: reachable, not fallen, not out of credit.
+          shownKey = `${employeeId}:${turn.id}:${turn.status}:0:true:false:false::${turn.id}:${pendingOf(employeeId)}`;
         }
         if (companyView) {
           applyView({
@@ -5779,7 +5826,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
             : fill(LINES.work.sent, { name, project }),
           [CLOSE()],
         );
-        shownKey = `${employeeId}:${turn.id}:${turn.status}:0:true:false::${turn.id}:${pendingOf(employeeId)}`;
+        shownKey = `${employeeId}:${turn.id}:${turn.status}:0:true:false:false::${turn.id}:${pendingOf(employeeId)}`;
         if (companyView && turn.status !== "failed") {
           applyView({
             ...companyView,
@@ -8803,6 +8850,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       unreadShown(npc) ||
       employee.approval !== null ||
       employee.fallen ||
+      employee.outOfCredit === true ||
       Boolean(employee.onLeave) ||
       // Something still open: the name says so (ADR 0104).
       (employee.pending ?? []).length > 0
@@ -8889,37 +8937,39 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       ? LINES.company.onLeaveWord
       : employee.fallen
         ? words.fallen
-        : employee.resting
-          ? // Asleep with a reply waiting: both, in one line (ADR 0083).
-            unreadShown(npc)
-            ? `${words.replied}・${wakeWords(employee.resting.until)}`
-            : wakeWords(employee.resting.until)
-          : employee.approval
-            ? words.waiting
-            : busy ||
-                employee.state === "thinking" ||
-                employee.state === "responding"
-              ? words.working
-              : employee.startingWork
-                ? words.starting
-                : unreadShown(npc)
-                  ? words.replied
-                  : (employee.pending ?? []).some(
-                        (one) =>
-                          one.kind === "waiting" &&
-                          one.ownerAction &&
-                          !one.stale &&
-                          // Passed by the secretary (ADR 0171).
-                          !one.held,
-                      )
-                    ? words.needsOwner
-                    : // A wait out of date is shown in the talk, not over
-                      // their head (CO-108).
-                      (employee.pending ?? []).some(
-                          (one) => one.kind !== "waiting" || !one.stale,
+        : employee.outOfCredit
+          ? words.noCredit
+          : employee.resting
+            ? // Asleep with a reply waiting: both, in one line (ADR 0083).
+              unreadShown(npc)
+              ? `${words.replied}・${wakeWords(employee.resting.until)}`
+              : wakeWords(employee.resting.until)
+            : employee.approval
+              ? words.waiting
+              : busy ||
+                  employee.state === "thinking" ||
+                  employee.state === "responding"
+                ? words.working
+                : employee.startingWork
+                  ? words.starting
+                  : unreadShown(npc)
+                    ? words.replied
+                    : (employee.pending ?? []).some(
+                          (one) =>
+                            one.kind === "waiting" &&
+                            one.ownerAction &&
+                            !one.stale &&
+                            // Passed by the secretary (ADR 0171).
+                            !one.held,
                         )
-                      ? words.open
-                      : words.idle;
+                      ? words.needsOwner
+                      : // A wait out of date is shown in the talk, not over
+                        // their head (CO-108).
+                        (employee.pending ?? []).some(
+                            (one) => one.kind !== "waiting" || !one.stale,
+                          )
+                        ? words.open
+                        : words.idle;
     return word;
   }
 

@@ -5207,6 +5207,68 @@ test("the answer list says something is new only when it is, in local time (CO-0
   assert.match(app.line(), /修復回答A/u, "the opened answer stays");
 });
 
+test("out of credit, only the failure that says so is news, and the rest are read with one press (ADR 0178)", () => {
+  const app = room();
+  const failed = (id: string, minute: number, error: string): TurnView =>
+    turn({
+      id,
+      status: "failed",
+      reply: "",
+      error,
+      startedAt: `2026-12-17T01:${String(minute).padStart(2, "0")}:00.000Z`,
+      finishedAt: `2026-12-17T01:${String(minute).padStart(2, "0")}:02.000Z`,
+    });
+  const older = failed("f1", 1, "うまく答えられませんでした（API Error: 402）");
+  const old = failed("f2", 2, "うまく答えられませんでした（API Error: 402）");
+  const credit = failed(
+    "f3",
+    3,
+    "派遣元の残高が切れています（DeepSeek・deepseek-flash）。入金するか、社員管理の「モデル」で別のモデルに変えてください。",
+  );
+  app.show(
+    company([
+      employee({
+        lastTurn: credit,
+        outOfCredit: true,
+        questions: [
+          {
+            id: "q",
+            title: "知らせ",
+            source: { origin: "system" as const },
+            answers: [older, old, credit].map((one) => ({
+              turn: one,
+              seen: false,
+              pages: [],
+            })),
+          },
+        ],
+        scheduleDigests: [],
+      }),
+    ]),
+  );
+  const unreadAlert = () =>
+    app
+      .find("office__alerts")
+      .children.find((entry) => entry.textContent.startsWith("返事アリ"));
+  // One call: the failure that says what to do.
+  unreadAlert()!.click();
+  assert.match(app.line(), /派遣元の残高が切れています/u);
+  assert.equal(unreadAlert(), undefined, "the failures before it do not call");
+  run(app, 0.2);
+  assert.ok(
+    labelOf(app).some((one) => one.endsWith(LINES.company.status.noCredit)),
+  );
+
+  // The two before it are still unread in the list: one press reads both.
+  const readAll = app
+    .find("office__line")
+    .descendants()
+    .find((one) => one.textContent === "未読 2件をまとめて既読にする");
+  assert.ok(readAll, "the list offers to read them all");
+  readAll.click();
+  assert.ok(app.seen.has("f1") && app.seen.has("f2"));
+});
+
 // ------------------------------------------------------- a longer room
 
 /** Sixty employees, ids e1… in hiring order. */

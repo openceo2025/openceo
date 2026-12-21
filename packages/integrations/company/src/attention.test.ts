@@ -127,6 +127,32 @@ test("an approval, a question, an unread reply and a lost sign-in each call the 
   assert.ok(calls.every((one) => !one.urgent));
 });
 
+test("an employee out of credit calls once for the failure that says so, until it is read (ADR 0178)", () => {
+  const failed = turn({
+    id: "tf",
+    status: "failed",
+    reply: "",
+    error: "派遣元の残高が切れています（DeepSeek・deepseek-flash）。",
+    source: { origin: "schedule", scheduleId: "s1", occurrenceId: "o1" },
+  });
+  const out = employee({ id: "k", name: "コハル", outOfCredit: true });
+  const calls = attentionCalls(view([{ ...out, lastTurn: failed }]));
+  assert.deepEqual(
+    calls.map((one) => one.key),
+    ["credit:k:tf"],
+    "one call, and no missed schedule for the same failure",
+  );
+  assert.match(noteFor(calls[0]!, 1).title, /残高が切れています/u);
+  assert.match(noteFor(calls[0]!, 1).body, /入金するか/u);
+  // Called once only.
+  assert.deepEqual(reminderMinutes(calls[0]!), [0]);
+  // Read: nothing calls any more.
+  assert.deepEqual(
+    attentionCalls(view([{ ...out, lastTurn: failed, lastTurnSeen: true }])),
+    [],
+  );
+});
+
 test("nothing calls for a read reply, a colleague's, a running turn, or somebody on leave", () => {
   assert.deepEqual(
     attentionCalls(

@@ -12832,6 +12832,73 @@
         "packages/integrations/company/src/two-rooms.test.ts",
         "apps/web/src/office/engine/lobby.test.ts"
       ]
+    },
+    {
+      "id": "CO-168",
+      "status": "done",
+      "priority": 403,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-168"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0076-nap-beds.md",
+        "docs/decisions/0083-touchable-words-and-shared-reads.md",
+        "docs/decisions/0110-the-owners-notes-of-11-02-to-11-05.md",
+        "docs/decisions/0171-sorted-reports-and-decisions-with-context.md",
+        "docs/decisions/0178-an-agency-out-of-money.md"
+      ],
+      "title": "An employee whose agency's money ran out is not woken again and again, and the owner is told once",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/office/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "A failure an agency's balance caused (DeepSeek's 402 Insufficient Balance and the like) is told apart from a plan's limit. The employee is passed by for sorting, notices, kept words, schedules, colleagues and autonomy until the owner's own words get through or the owner changes their agency or model; what was for them is kept. The owner is called once, the failure is passed to them by rule, earlier failures are not news one by one, and the answer list reads every unread answer with one press.",
+      "scope": [
+        "packages/integrations/company/src/credit-out.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/attention.ts",
+        "apps/web/src/office/engine/office.ts",
+        "ADR 0178"
+      ],
+      "non_goals": [
+        "No payment, no top-up and no model change by OpenCEO",
+        "Failures already recorded are not marked read by themselves",
+        "No change to how a plan's limit puts an employee to bed (ADR 0076, ADR 0161)",
+        "No restart of the running company"
+      ],
+      "invariants": ["INV-007", "INV-018"],
+      "acceptance_criteria": [
+        "402 Insufficient Balance, a too low credit balance, insufficient_quota and 残高不足 are out of credit; a usage limit, a 429, a 401 and a 400 are not",
+        "An employee out of credit is not started by a schedule, kept words or a colleague; the schedule stays due and is said once after the owner's own words got through",
+        "The owner's own words still reach them; a change of agency or model ends it",
+        "The failure is said once in the owner's words, not tried again in a new session, and calls the owner once",
+        "The office shows only the newest such failure as unread and offers to read several unread answers with one press",
+        "Existing tests and gate pass"
+      ],
+      "evidence": [
+        "2026-12-16/17 real data: the secretary on deepseek-flash failed with 402 Insufficient Balance on more than a dozen sorting turns, notices and a schedule, each a new failed answer",
+        "packages/integrations/company/src/credit-out.test.ts",
+        "packages/integrations/company/src/service.test.ts (ADR 0178)",
+        "packages/integrations/company/src/attention.test.ts (ADR 0178)",
+        "apps/web/src/office/engine/company.test.ts (ADR 0178)"
+      ]
     }
   ]
 }

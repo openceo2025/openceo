@@ -967,6 +967,136 @@ test("a conversation that failed for a revoked login leaves them fallen until wo
   }
 });
 
+/** What DeepSeek's endpoint said through Claude Code on 2026-12-16. */
+const NO_BALANCE =
+  "API Error: 402 Insufficient Balance (request_id: 00000000-0000-0000-0000-000000000000)";
+
+test("an employee whose agency's money ran out is woken by nothing but the owner (ADR 0178)", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: NO_BALANCE };
+  const { store, service, cleanup } = await company(bridge);
+  try {
+    const kohaku = await store.hire({
+      name: "コハク",
+      look: "look-a",
+      agency: "deepseek-api",
+      tool: "claude-code",
+      model: "deepseek-flash",
+      effort: "",
+    });
+    const first = await service.talk(kohaku.id, { text: "おはよう" });
+    await first.done;
+    // Said once, in the owner's words; not tried again in a new session.
+    assert.equal(bridge.started.length, 1);
+    const failed = await service.turn(first.turn.id);
+    assert.equal(failed?.status, "failed");
+    assert.match(failed?.error ?? "", /^派遣元の残高が切れています（/u);
+    assert.match(failed?.error ?? "", /deepseek-flash/u);
+    let view = (await service.view()).employees[0];
+    assert.equal(view?.outOfCredit, true);
+    assert.equal(view?.fallen, false, "not a lost sign-in: no login to offer");
+    assert.equal(view?.resting, undefined, "not a limit: time does not end it");
+
+    // A schedule waits, due, instead of failing once more.
+    const at = new Date(Date.now() - 60_000).toISOString();
+    await store.saveSchedules([
+      {
+        id: "schedule-credit",
+        employeeId: kohaku.id,
+        at,
+        text: "朝の確認",
+        by: "owner",
+        createdAt: at,
+      },
+    ]);
+    assert.equal(await service.runDueSchedules(), 0);
+    assert.equal(bridge.started.length, 1);
+    assert.equal((await store.schedules())[0]?.id, "schedule-credit");
+
+    // The owner's own words go through: the way to try once they have paid.
+    bridge.events = [
+      { kind: "message_completed", text: "入金を確認しました。" },
+    ];
+    bridge.final = { text: "入金を確認しました。" };
+    const again = await service.talk(kohaku.id, { text: "入金したよ" });
+    await again.done;
+    assert.equal(bridge.started.length, 2);
+    view = (await service.view()).employees[0];
+    assert.equal(view?.outOfCredit, undefined);
+    // And what waited is said now, once.
+    assert.equal(await service.runDueSchedules(), 1);
+    for (let tries = 0; tries < 200; tries += 1) {
+      const latest = await store.latestTurn(kohaku.id);
+      if (latest?.status === "completed" || latest?.status === "failed") break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(bridge.started.length, 3);
+    assert.match(wordsOf(bridge.started[2]?.prompt), /朝の確認/u);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("out of credit ends when the owner changes the model or the agency (ADR 0178)", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: NO_BALANCE };
+  const { store, service, cleanup } = await company(bridge);
+  try {
+    const kohaku = await store.hire({
+      name: "コハク",
+      look: "look-a",
+      agency: "deepseek-api",
+      tool: "claude-code",
+      model: "deepseek-flash",
+      effort: "",
+    });
+    const { done } = await service.talk(kohaku.id, { text: "おはよう" });
+    await done;
+    assert.equal((await service.view()).employees[0]?.outOfCredit, true);
+    await store.updateProfile(kohaku.id, { model: "" });
+    assert.equal((await service.view()).employees[0]?.outOfCredit, undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a colleague does not wake an employee out of credit; their words are kept (ADR 0178)", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: NO_BALANCE };
+  const { store, service, cleanup } = await company(bridge);
+  try {
+    const kohaku = await store.hire({
+      name: "コハク",
+      look: "look-a",
+      agency: "deepseek-api",
+      tool: "claude-code",
+      model: "deepseek-flash",
+      effort: "",
+    });
+    const { done } = await service.talk(kohaku.id, { text: "おはよう" });
+    await done;
+    assert.equal(bridge.started.length, 1);
+    // Kept words are not said to them while the money is out.
+    await store.saveQueue([
+      {
+        id: "q-1",
+        to: kohaku.id,
+        from: "openceo",
+        text: "OpenCEO: 預けていた知らせです。",
+        at: new Date().toISOString(),
+      },
+    ]);
+    assert.equal(await service.deliverWaiting(), 0);
+    assert.equal(bridge.started.length, 1);
+    assert.equal((await store.queue()).length, 1);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a run auto mode refused unchecked says so instead of showing Claude's last words (ADR 0159)", async () => {
   const bridge = new ScriptedBridge();
   bridge.events = [{ kind: "lifecycle", status: "failed" }];

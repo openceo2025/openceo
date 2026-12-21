@@ -183,6 +183,12 @@ import {
   type Served,
 } from "./pages.ts";
 import { grantOfTurn, ownersOwnTurn } from "./owner-turns.ts";
+import {
+  creditOutReason,
+  failedForCredit,
+  noCredit,
+  outOfCredit,
+} from "./credit-out.ts";
 import type { CliOptionsPort } from "./cli-options.ts";
 import {
   isToolkitSnapshot,
@@ -1440,7 +1446,11 @@ export class CompanyService {
       heldBy(company?.sorting),
     );
     const state = stateOf(lastTurn, reach);
-    const fallen = await this.fallen(profile, lastTurn);
+    // Fallen is a lost sign-in, which the owner wakes by signing in; out of
+    // credit is the owner's to pay or change, and their words still reach
+    // them (ADR 0178).
+    const fallen = await this.signedOut(profile, lastTurn);
+    const creditOut = this.creditOut(profile, lastTurn);
     const resting = await this.restingOf(profile);
     const access = (await this.store.access())[profile.id] ?? DEFAULT_ACCESS;
     const modelInUse = (await this.store.modelsInUse())[profile.id] ?? "";
@@ -1498,6 +1508,7 @@ export class CompanyService {
         null,
       approval: this.approvalOf(profile.id),
       fallen,
+      ...(creditOut ? { outOfCredit: true } : {}),
       ...(resting ? { resting } : {}),
       access,
       ...(lastTurn && seen.includes(lastTurn.id) ? { lastTurnSeen: true } : {}),
@@ -2364,10 +2375,15 @@ export class CompanyService {
           if (came <= sorting.since || known.has(id) || direct(turn)) continue;
           const profile = everybody.find((one) => one.id === employeeId);
           if (!profile) continue;
-          const rule =
-            turn.status === "failed" &&
-            turn.stopped !== true &&
-            (await this.restingOf(profile)) !== null
+          const rule = failedForCredit(turn)
+            ? // Only the owner can pay or change the model (ADR 0178).
+              {
+                verdict: "pass" as const,
+                why: "派遣元の残高切れです。社長の入金かモデルの変更が要ります",
+              }
+            : turn.status === "failed" &&
+                turn.stopped !== true &&
+                (await this.restingOf(profile)) !== null
               ? {
                   verdict: "hold" as const,
                   why: "利用枠で止まった回です。枠が戻ると自動で続きます",
@@ -4180,9 +4196,20 @@ export class CompanyService {
       throw busy;
     }
 
-    if (await this.fallen(profile, latest)) {
+    if (await this.signedOut(profile, latest)) {
       throw new ServiceRefusal(
         `${profile.name} は倒れています（Claude のログインが切れています）。先に起こしてください。`,
+        409,
+      );
+    }
+    // Out of credit: only the owner's own words go through, to try again
+    // once they have paid (ADR 0178). Everything else is kept by its caller.
+    if (
+      this.creditOut(profile, latest) &&
+      !(base.source?.origin === "owner" && ownersOwnTurn(base))
+    ) {
+      throw new ServiceRefusal(
+        `${profile.name} は派遣元の残高が切れています。社長が入金するかモデルを変えるまで、ほかの社員に頼んでください。`,
         409,
       );
     }
@@ -5244,6 +5271,7 @@ export class CompanyService {
         latest !== null &&
         (latest.status === "starting" || latest.status === "running");
       const fallen = await this.fallen(one, latest);
+      const creditOut = this.creditOut(one, latest);
       const reach = await this.reach(one);
       const resting = await this.restingUntil(one);
       const role = organization.roles[one.id];
@@ -5263,11 +5291,13 @@ export class CompanyService {
         available: !busy && !fallen && reach.ok && resting === null,
         why: busy
           ? "いま別の話に答えています。"
-          : fallen
-            ? "倒れています（ログインが切れています）。"
-            : resting !== null
-              ? `派遣元の利用枠を使い切っています（${resting}）。`
-              : reach.reason,
+          : creditOut
+            ? "派遣元の残高が切れています。社長が入金するかモデルを変えるまで動けません。"
+            : fallen
+              ? "倒れています（ログインが切れています）。"
+              : resting !== null
+                ? `派遣元の利用枠を使い切っています（${resting}）。`
+                : reach.reason,
       });
     }
     return out;
@@ -5846,7 +5876,9 @@ export class CompanyService {
       !parked &&
       !capped &&
       !completed &&
-      OUT_OF_PLAN.test(description?.error || reply);
+      OUT_OF_PLAN.test(description?.error || reply) &&
+      // Money, not a limit: time does not bring it back (ADR 0178).
+      !noCredit(description?.error || reply);
     if (outOfPlan) {
       // The plan ran out: ask Mind Atlas for the windows now, so whoever it
       // is goes to sleep at once rather than at the next minute (ADR 0076).
@@ -5864,6 +5896,10 @@ export class CompanyService {
         OTHER_ACCOUNTS_SESSION.test(description?.error ?? ""));
     const nothingDone =
       nothingSpent &&
+      // No money is not the session's fault: a new one fails the same way,
+      // and the session is kept for when the money is back (ADR 0178).
+      !noCredit(text) &&
+      !noCredit(description?.error ?? "") &&
       (!text ||
         otherAccount ||
         REFUSED_REQUEST.test(text) ||
@@ -5991,7 +6027,7 @@ export class CompanyService {
           ? // No time here: the resume's time moves with the plan's, and the
             // office and the reports show it as it is (ADR 0153).
             `利用枠の上限に達しました。利用枠が戻ったら、自動で続きを始めます（社長がすることはありません）。`
-          : failureReason(description?.error || reply, status),
+          : failureReason(description?.error || reply, status, profile),
       ...(resume ? { resuming: true } : {}),
     });
     if (resume) {
@@ -9897,7 +9933,10 @@ export class CompanyService {
       }
       const waiting =
         (await this.store.onLeave()).includes(profile.id) ||
-        (await this.restingUntil(profile)) !== null;
+        (await this.restingUntil(profile)) !== null ||
+        // Out of credit: kept due, and said once when the owner has acted
+        // (ADR 0178), as for a plan's limit.
+        this.creditOut(profile, await this.store.latestTurn(profile.id));
       if (waiting) continue;
       const missed = one.repeat ? this.missedTimes(one, now) : null;
       const next = missed
@@ -12352,6 +12391,29 @@ ${next.request ?? ""}`
   // ------------------------------------------------------------- waking
 
   /**
+   * Whether nothing but the owner may wake them: signed out, or their
+   * agency's money ran out (ADR 0178). Sorting, notices, schedules,
+   * colleagues and autonomy pass them by; what was for them is kept.
+   */
+  private async fallen(
+    profile: HiredEmployee,
+    lastTurn: TurnView | null,
+  ): Promise<boolean> {
+    return (
+      this.creditOut(profile, lastTurn) ||
+      (await this.signedOut(profile, lastTurn))
+    );
+  }
+
+  /** Whether their agency's money ran out and nothing changed since (ADR 0178). */
+  private creditOut(
+    profile: HiredEmployee,
+    lastTurn: TurnView | null,
+  ): boolean {
+    return outOfCredit(lastTurn, agencyOf(profile.agency).label, profile.model);
+  }
+
+  /**
    * Whether a Claude Code employee on the Anthropic plan is signed out.
    *
    * Either Mind Atlas says Claude Code Pro is not signed in, or their last
@@ -12359,7 +12421,7 @@ ${next.request ?? ""}`
    * since. The second is needed because a revoked login still reads as
    * signed in until it is used.
    */
-  private async fallen(
+  private async signedOut(
     profile: HiredEmployee,
     lastTurn: TurnView | null,
   ): Promise<boolean> {
@@ -12886,7 +12948,15 @@ function shortSaid(text: string): string {
   return line.length > 40 ? `${line.slice(0, 40)}…` : line;
 }
 
-function failureReason(error: string, status: string): string {
+function failureReason(
+  error: string,
+  status: string,
+  profile: HiredEmployee,
+): string {
+  // The agency's money ran out: said once, and it keeps them from being
+  // woken until the owner acts (ADR 0178).
+  if (noCredit(error))
+    return creditOutReason(agencyOf(profile.agency).label, profile.model);
   const old = CLAUDE_TOO_OLD.exec(error);
   if (old) {
     // What to do, in the owner's words (ADR 0081).

@@ -135,6 +135,12 @@ export interface EmployeeView {
    */
   readonly fallen: boolean;
   /**
+   * Their agency's money ran out (ADR 0178): their newest turn failed for it
+   * with the agency and model they have now. Only the owner's own words wake
+   * them; earlier failures are not news. Absent otherwise.
+   */
+  readonly outOfCredit?: boolean;
+  /**
    * A plan employee whose plan window is used up, asleep on the nap bed
    * until it comes back (ADR 0076). `until` is when, in UTC ISO, or "" when
    * nobody knows. Absent while they have some left.
