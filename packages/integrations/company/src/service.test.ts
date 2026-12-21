@@ -1033,6 +1033,9 @@ test("an employee whose agency's money ran out is woken by nothing but the owner
     }
     assert.equal(bridge.started.length, 3);
     assert.match(wordsOf(bridge.started[2]?.prompt), /朝の確認/u);
+    // What the schedule's turn sets going after it ends is done before the
+    // folder goes.
+    await service.idle();
   } finally {
     await cleanup();
   }
