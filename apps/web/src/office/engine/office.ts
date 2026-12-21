@@ -1290,15 +1290,23 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const tiles = new Set<string>();
     const add = (x: number, y: number) =>
       tiles.add(`${String(Math.floor(x))},${String(Math.floor(y))}`);
-    // The seats people are in, and the tile above each, where a busy person
-    // steps (ADR 0103). Seats nobody has yet stay free to move to.
-    for (const spot of roomSeats(roomExtra).slice(0, roster.length)) {
-      add(spot.x, spot.y);
-      add(spot.x, spot.y - 1);
-    }
-    // Wherever people sit now, moved seats included (ADR 0088).
+    // Wherever people sit now, moved seats included (ADR 0088). A seat
+    // nobody sits in now (somebody moved away, or left) is free floor, however
+    // many people the company has (ADR 0174).
+    const sitting = new Set<string>();
     for (const person of roster) {
-      if (`seat:${person.id}` !== except) add(person.x, person.y);
+      if (`seat:${person.id}` === except) continue;
+      add(person.x, person.y);
+      sitting.add(
+        `${String(Math.floor(person.x))},${String(Math.floor(person.y))}`,
+      );
+    }
+    // Above a room seat somebody sits in, the tile a busy person steps to
+    // (ADR 0103).
+    for (const spot of roomSeats(roomExtra)) {
+      const x = Math.floor(spot.x);
+      const y = Math.floor(spot.y);
+      if (sitting.has(`${String(x)},${String(y)}`)) add(x, y - 1);
     }
     for (const at of WORLD.room.candidates) add(at.x, at.y);
     for (const x of WORLD.room.overflow.xs) add(x, WORLD.room.overflow.y);

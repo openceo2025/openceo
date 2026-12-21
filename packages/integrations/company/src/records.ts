@@ -352,6 +352,22 @@ export function isLayoutMove(key: string, value: unknown, extra = 0): boolean {
   );
 }
 
+/**
+ * The layout with only the seats of the people still here (ADR 0174): a
+ * seat (`seat:<id>`) saved for somebody who has since gone is no longer
+ * anybody's, so nothing reads it. The pieces of furniture are kept as they are.
+ */
+export function layoutOfPresent(
+  layout: RoomLayout,
+  present: ReadonlySet<string>,
+): RoomLayout {
+  return Object.fromEntries(
+    Object.entries(layout).filter(
+      ([key]) => !key.startsWith("seat:") || present.has(key.slice(5)),
+    ),
+  );
+}
+
 /** The notebook last seen open, to notice another one taking its place. */
 export interface AtlasBaseline {
   readonly rootId: string;

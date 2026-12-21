@@ -291,6 +291,7 @@ import {
   DEFAULT_ACCESS,
   grantOf,
   isLayoutMove,
+  layoutOfPresent,
   SEAT_KEY,
   newestOf,
   resumeOf,
@@ -1154,7 +1155,11 @@ export class CompanyService {
         : {}),
       openProposals: openProposals(await this.store.improvements()).length,
       retrospectiveAuto: (await this.store.improvements()).auto !== false,
-      layout: await this.store.layout(),
+      // Only the seats of the people here (ADR 0174).
+      layout: layoutOfPresent(
+        await this.store.layout(),
+        new Set(profiles.map((one) => one.id)),
+      ),
       ...(!this.child && (await this.store.settings()).roomExtra
         ? { roomExtra: (await this.store.settings()).roomExtra }
         : {}),
@@ -8041,9 +8046,13 @@ export class CompanyService {
     );
     if (extra < room.extra) {
       const last = lastRoomRow(extra);
-      const outside = Object.entries(await this.store.layout(room.id)).filter(
-        ([, at]) => at.y > last,
-      );
+      // A seat saved for somebody who has gone is in nobody's way (ADR 0174).
+      const outside = Object.entries(
+        layoutOfPresent(
+          await this.store.layout(room.id),
+          new Set((await this.store.employees()).map((one) => one.id)),
+        ),
+      ).filter(([, at]) => at.y > last);
       const employees = (await this.peopleIn(room.id)).length;
       if (outside.length > 0 || employees > employeesFor(extra)) {
         throw new ServiceRefusal("机をそのエリアからなくしてください。", 409);
@@ -10716,6 +10725,13 @@ export class CompanyService {
     });
     if (!(await this.store.dismiss(profile.id))) {
       throw new ServiceRefusal("その社員は見つかりません。", 404);
+    }
+    // Their seat is nobody's now: it does not stay in the layout (ADR 0174).
+    const layout = await this.store.layout(room.id);
+    if (layout[`seat:${profile.id}`]) {
+      const { [`seat:${profile.id}`]: _gone, ...kept } = layout;
+      void _gone;
+      await this.store.saveLayout(kept, room.id);
     }
     // What they had open does not stay open in nobody's name (CO-121).
     await this.closeGoneWorkStates();

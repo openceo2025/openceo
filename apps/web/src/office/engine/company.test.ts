@@ -4445,6 +4445,89 @@ test("a seat dragged onto a wall stays, says why, and a slide off nobody moves n
   assert.deepEqual(moves(), []);
 });
 
+/** The tile somebody sits on, as whole numbers. */
+function seatTile(app: Room, id: string): { x: number; y: number } {
+  const at = app.office.spotOf(id);
+  return { x: Math.floor(at.x), y: Math.floor(at.y) };
+}
+
+test("the seat somebody was moved away from is free floor again (CO-163, ADR 0174)", async () => {
+  const app = room();
+  const people = [employee({ id: "e1" }), employee({ id: "e2", name: "ミナ" })];
+  app.show(company(people));
+  run(app, 1);
+  const left = seatTile(app, "e1");
+  // ソラ moved to another seat: the first seat now looks empty.
+  app.show({ ...company(people), layout: { "seat:e1": { x: 4, y: 12 } } });
+  run(app, 3);
+  assert.deepEqual(seatTile(app, "e1"), { x: 4, y: 12 });
+  const mina = app.office.spotOf("e2");
+  drag(app, { x: mina.x, y: mina.y - 0.3 }, [
+    { x: left.x + 0.5, y: left.y + 0.5 },
+  ]);
+  await settle();
+  assert.deepEqual(
+    app.work.at(-1),
+    `move:seat:e2:${String(left.x)}:${String(left.y)}`,
+  );
+  assert.notEqual(app.line(), LINES.objects.moveBad);
+});
+
+test("the seat of somebody who left, and a seat kept in their name, are free floor (CO-163, ADR 0174)", async () => {
+  const app = room();
+  const sora = employee({ id: "e1" });
+  const people = [
+    sora,
+    employee({ id: "e2", name: "ミナ" }),
+    employee({ id: "e3", name: "ユイ" }),
+  ];
+  app.show(company(people));
+  run(app, 1);
+  const gone = seatTile(app, "e2");
+  // ミナ left; ユイ stays where they sat, and a seat in ミナ's name is still
+  // in the saved layout.
+  app.show({
+    ...company([sora, people[2]!]),
+    layout: { "seat:e2": { x: 4, y: 12 } },
+  });
+  run(app, 3);
+  const from = () => {
+    const at = app.office.spotOf("e1");
+    return { x: at.x, y: at.y - 0.3 };
+  };
+  drag(app, from(), [{ x: gone.x + 0.5, y: gone.y + 0.5 }]);
+  await settle();
+  assert.deepEqual(
+    app.work.at(-1),
+    `move:seat:e1:${String(gone.x)}:${String(gone.y)}`,
+  );
+  drag(app, from(), [{ x: 4.5, y: 12.5 }]);
+  await settle();
+  assert.deepEqual(app.work.at(-1), "move:seat:e1:4:12");
+});
+
+test("somebody's seat, and the tile above a seat somebody sits in, stay taken (ADR 0103, ADR 0174)", async () => {
+  const app = room();
+  const people = [employee({ id: "e1" }), employee({ id: "e2", name: "ミナ" })];
+  app.show(company(people));
+  run(app, 1);
+  const sora = seatTile(app, "e1");
+  const rows = app.office.currentMap().rows;
+  // The tile above is floor, with floor where a desk would go: only being
+  // where a busy person steps keeps it.
+  assert.equal(rows[sora.y - 1]?.[sora.x], ".");
+  const moves = () => app.work.filter((one) => one.startsWith("move:"));
+  const mina = app.office.spotOf("e2");
+  for (const to of [sora, { x: sora.x, y: sora.y - 1 }]) {
+    drag(app, { x: mina.x, y: mina.y - 0.3 }, [
+      { x: to.x + 0.5, y: to.y + 0.5 },
+    ]);
+    await settle();
+    assert.deepEqual(moves(), []);
+    assert.equal(app.line(), LINES.objects.moveBad);
+  }
+});
+
 test("the owner is told when somebody calls: a new reply, or a request, once each (ADR 0088)", () => {
   const app = room();
   // What waited before the office opened is not told: the room shows it.
