@@ -13037,7 +13037,7 @@
     },
     {
       "id": "CO-190",
-      "status": "pending",
+      "status": "done",
       "priority": 411,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -13088,11 +13088,15 @@
         "Read ADR 0180, written in CO-189, before starting",
         "AGENCY_KINDS has claude-duet and the office offers the words to send to Duet",
         "Everything CO-189 holds for a dot holds for a Duet employee, in tests",
-        "Section 8 of the plan records whether Duet reached a Claude Code session on the owner's Windows PC, whether Remote Control was needed, and whether it asked each time (a live check the owner does)",
+        "Section 8 of the plan records whether Duet reached a Claude Code session on the owner's Windows PC, whether Remote Control was needed, and whether it asked each time (reported by the coordinator at the owner’s request)",
         "Whether a Claude Code session reached through Remote Control can call the company's API as the owner is checked; if it can, that is closed or the owner is told before Duet is connected",
         "Existing tests and gate pass"
       ],
-      "evidence": []
+      "evidence": [
+        "docs/development/outside-agents-plan.md section 8, 2026-12-22: Windows Claude Code 2.1.351 required Remote Control in this trial. Two same-session requests and two new same-name answers, prior answer retained. Manual mode required separate one-time approvals for each send and save. Unattended use and other routes unverified.",
+        "Company stopped during the trial. Owner informed before connection. Offline server.test.ts and server.ts accessOf confirm local PC trust for ordinary owner operations. Publication has a separate device check.",
+        "outside-service.test.ts, service.test.ts and office/engine/company.test.ts exercise both agencies with fake dependencies, including owner-only hire, restricted mailbox delivery and pre-connection guidance."
+      ]
     }
   ]
 }

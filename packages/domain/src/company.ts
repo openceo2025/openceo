@@ -24,6 +24,7 @@ export const AGENCY_KINDS = [
   "local-lmstudio",
   "local-llamacpp",
   "chatgpt-dot",
+  "claude-duet",
 ] as const;
 export type AgencyKind = (typeof AGENCY_KINDS)[number];
 
@@ -118,6 +119,13 @@ export const AGENCIES: readonly AgencyDefinition[] = [
     kind: "chatgpt-dot",
     label: "外の社員（ChatGPT dot）",
     vendor: "openai",
+    billing: "monthly",
+    tools: ["outside"],
+  },
+  {
+    kind: "claude-duet",
+    label: "外の社員（Claude Duet）",
+    vendor: "anthropic",
     billing: "monthly",
     tools: ["outside"],
   },

@@ -73,6 +73,20 @@ test("a request addressed to this machine is the owner's", async () => {
   }
 });
 
+test("CO-190: local JSON requests carry no proof of who is at the PC", async () => {
+  // In-memory access decision only. No route, service or network.
+  const local = at("http://localhost/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+  });
+  assert.deepEqual(await accessOf(local, "owner"), {
+    viewer: "pc",
+    device: null,
+  });
+  local.headers.set("origin", "https://example.invalid");
+  assert.equal(await refused(local), 403);
+});
+
 test("only private addresses count as the Wi-Fi, and no name does", () => {
   for (const host of [
     "192.168.1.20",

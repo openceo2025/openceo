@@ -6209,11 +6209,14 @@ test("an employee hires on the owner's words, as many as they said and no more (
       effort: "high",
     };
 
-    assert.match(
-      (await hire({ agency: "chatgpt-dot", tool: "outside", model: "dot" }))
-        .reason ?? "",
-      /社長だけ/u,
-    );
+    for (const agency of ["chatgpt-dot", "claude-duet"]) {
+      for (const tool of ["outside", "claude-code"]) {
+        assert.match(
+          (await hire({ agency, tool, model: "example" })).reason ?? "",
+          /社長だけ/u,
+        );
+      }
+    }
     // What cannot be hired says why, and hires nobody.
     assert.match(
       (await hire({ agency: "anthropic-plan" })).reason ?? "",

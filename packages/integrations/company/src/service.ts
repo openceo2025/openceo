@@ -3541,6 +3541,13 @@ export class CompanyService {
         "このPCのモデルには既定がありません。使うモデルを選んでください。",
       );
     }
+    if (
+      isOutside(request.tool) &&
+      (request.model || request.effort || !request.mailbox)
+    )
+      throw new ServiceRefusal(
+        "外の社員には専用の空のフォルダを指定してください。",
+      );
     if (request.model) await this.requireModel(request.agency, request.model);
     if (request.effort) {
       // Any level the chosen model lists, as the hiring screen offers them.
@@ -3568,13 +3575,9 @@ export class CompanyService {
     const profile =
       request.tool === "outside"
         ? await this.outside.serial(async () => {
-            if (request.model || request.effort || !request.mailbox)
-              throw new ServiceRefusal(
-                "外の社員には専用の空のフォルダを指定してください。",
-              );
             let mailbox: string;
             try {
-              mailbox = await this.outside.prepare(request.mailbox);
+              mailbox = await this.outside.prepare(request.mailbox ?? "");
             } catch {
               throw new ServiceRefusal(
                 "会社の記録やリポジトリの外に、専用の空のフォルダを用意し、絶対パスを指定してください。",
@@ -3606,7 +3609,7 @@ export class CompanyService {
     const raw = ((query ?? {}) as Record<string, unknown>)["agency"];
     if (!isAgencyKind(raw))
       throw new ServiceRefusal("派遣元を選んでください。");
-    if (raw === "chatgpt-dot")
+    if (toolAllowed(raw, "outside"))
       return {
         agency: raw,
         options: [],
@@ -3630,7 +3633,7 @@ export class CompanyService {
     const needs = await this.modelNeedsNow("anthropic-plan");
     const agencies: ModelChoices[] = [];
     for (const kind of AGENCY_KINDS) {
-      if (kind === "chatgpt-dot") continue;
+      if (toolAllowed(kind, "outside")) continue;
       agencies.push(
         isLocalAgency(kind)
           ? await this.localModelChoices(kind)
@@ -4212,7 +4215,7 @@ export class CompanyService {
         !ask.explicitRequest ||
         this.child ||
         !profile.mailbox ||
-        profile.agency !== "chatgpt-dot" ||
+        !toolAllowed(profile.agency, "outside") ||
         ask.publisher ||
         ask.resume ||
         ask.sorting ||
@@ -8782,7 +8785,7 @@ export class CompanyService {
     if (!isAgencyKind(agency)) {
       return {
         hired: false,
-        reason: `agency（派遣元）は ${AGENCY_KINDS.filter((kind) => kind !== "chatgpt-dot").join("、")} のどれかです。社長の言葉どおりに選んでください。`,
+        reason: `agency（派遣元）は ${AGENCY_KINDS.filter((kind) => !toolAllowed(kind, "outside")).join("、")} のどれかです。社長の言葉どおりに選んでください。`,
       };
     }
     const tool = args["tool"] ?? agencyOf(agency).tools[0];

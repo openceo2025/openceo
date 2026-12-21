@@ -12,6 +12,7 @@ import {
   type ScheduleView,
   type TurnComparison,
 } from "@openceo/integration-company";
+import { toolAllowed } from "@openceo/domain";
 import { CompanyClient } from "@openceo/integration-company/client";
 
 /**
@@ -199,7 +200,7 @@ export function PermissionsPanel(): ReactElement {
                       "select",
                       {
                         value: row.model,
-                        disabled: busy || row.agency === "chatgpt-dot",
+                        disabled: busy || toolAllowed(row.agency, "outside"),
                         "aria-label": `${row.name} のモデル`,
                         onChange: (event: { target: { value: string } }) =>
                           void run(
@@ -223,7 +224,7 @@ export function PermissionsPanel(): ReactElement {
                       "select",
                       {
                         value: row.effort,
-                        disabled: busy || row.agency === "chatgpt-dot",
+                        disabled: busy || toolAllowed(row.agency, "outside"),
                         "aria-label": `${row.name} のエフォート`,
                         onChange: (event: { target: { value: string } }) =>
                           void run(
@@ -250,7 +251,7 @@ export function PermissionsPanel(): ReactElement {
                       row,
                       access,
                       row.access,
-                      busy || row.agency === "chatgpt-dot",
+                      busy || toolAllowed(row.agency, "outside"),
                       (value) =>
                         void run(
                           () => client.setPermission(row.id, "access", value),
@@ -265,7 +266,7 @@ export function PermissionsPanel(): ReactElement {
                       row,
                       posting,
                       row.postingLevel,
-                      busy || row.agency === "chatgpt-dot",
+                      busy || toolAllowed(row.agency, "outside"),
                       (value) =>
                         void run(
                           () => client.setPermission(row.id, "posting", value),
@@ -287,7 +288,7 @@ export function PermissionsPanel(): ReactElement {
                       row,
                       artifact,
                       row.artifact,
-                      busy || row.agency === "chatgpt-dot",
+                      busy || toolAllowed(row.agency, "outside"),
                       (value) =>
                         void run(
                           () => client.setPermission(row.id, "artifact", value),

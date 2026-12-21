@@ -5896,66 +5896,91 @@ test("the morning or evening report is a mark and three lines; shown is read (AD
   assert.deepEqual(other.work, [`digest-read:${digest.id}`]);
 });
 
-test("the owner chooses a mailbox instead of a model for a dot", async () => {
-  const app = room();
-  app.show(company([]));
-  app.office.pressB();
-  const hire =
-    app.office.menuScreen()?.rows.findIndex((row) => row.into?.id === "hire") ??
-    -1;
-  app.office.menuPick(hire);
-  app.office.pressB(); // closes the announcement
+for (const [agency, label, recipient] of [
+  ["chatgpt-dot", "ChatGPT dot", "dot"],
+  ["claude-duet", "Claude Duet", "Duet"],
+] as const) {
+  test(
+    agency + ": the owner chooses a mailbox instead of a model",
+    async () => {
+      const app = room();
+      app.show(company([]));
+      app.office.pressB();
+      const hire =
+        app.office
+          .menuScreen()
+          ?.rows.findIndex((row) => row.into?.id === "hire") ?? -1;
+      app.office.menuPick(hire);
+      app.office.pressB(); // closes the announcement
 
-  const first = app.office.currentMap().people[0];
-  assert.ok(first);
-  app.office.tap(first.x, first.y);
-  app.choose(LINES.hire.take);
+      const first = app.office.currentMap().people[0];
+      assert.ok(first);
+      app.office.tap(first.x, first.y);
+      app.choose(LINES.hire.take);
 
-  app.choose("外の社員（ChatGPT dot）");
-  const field = app.find("office__field") as Element & { value: string };
-  field.value = "/example/mailbox";
-  app.find("office__send").click();
-  app.choose(LINES.hire.yes);
-  await settle();
-  assert.equal(app.hired[0]?.tool, "outside");
-  assert.equal(app.hired[0]?.mailbox, "/example/mailbox");
-  assert.equal(app.hired[0]?.model, undefined);
-  assert.match(app.line(), /途中経過・承認・停止・使用量/u);
-  assert.match(app.line(), /outbox/u);
-});
+      app.choose("外の社員（" + label + "）");
+      if (agency === "claude-duet")
+        assert.match(app.line(), /会社 API.*社長扱い.*専用の受け箱/u);
 
-test("the mailbox shows the latest answer separately from a new receipt and copies only the guide", async () => {
-  const copied: string[] = [];
-  const app = room({
-    copyText: async (text) => {
-      copied.push(text);
+      const field = app.find("office__field") as Element & { value: string };
+      field.value = "/example/mailbox";
+      app.find("office__send").click();
+      app.choose(LINES.hire.yes);
+      await settle();
+      assert.equal(app.hired[0]?.agency, agency);
+      assert.equal(app.hired[0]?.tool, "outside");
+      assert.equal(app.hired[0]?.mailbox, "/example/mailbox");
+      assert.equal(app.hired[0]?.model, undefined);
+      assert.match(app.line(), /途中経過・承認・停止・使用量/u);
+      assert.match(app.line(), /outbox/u);
     },
-  });
-  const one = employee({
-    agency: "chatgpt-dot",
-    tool: "outside",
-    mailbox: "/example/mailbox",
-    outsideAnswer: turn({
-      id: "result",
-      status: "completed",
-      reply: "前の相談への回答",
-      system: true,
-    }),
-    lastTurn: turn({
-      id: "receipt",
-      status: "completed",
-      reply: "受け箱に入れました。",
-    }),
-  });
-  app.show(company([one]));
-  app.office.tap(DESK.x, DESK.y);
-  app.choose("受け箱・直近の回答");
-  assert.match(app.line(), /前の相談への回答/u);
-  app.choose("受け箱の場所をコピー");
-  await settle();
-  app.choose("dot への文をコピー");
-  await settle();
-  assert.equal(copied[0], one.mailbox);
-  assert.match(copied[1] ?? "", /outbox/u);
-  assert.doesNotMatch(copied[1] ?? "", /前の相談への回答/u);
-});
+  );
+
+  test(
+    agency +
+      ": the mailbox shows the latest answer separately from a new receipt and copies only the guide",
+    async () => {
+      const copied: string[] = [];
+      const app = room({
+        copyText: async (text) => {
+          copied.push(text);
+        },
+      });
+      const one = employee({
+        agency,
+        tool: "outside",
+        mailbox: "/example/mailbox",
+        outsideAnswer: turn({
+          id: "result",
+          status: "completed",
+          reply: "前の相談への回答",
+          system: true,
+        }),
+        lastTurn: turn({
+          id: "receipt",
+          status: "completed",
+          reply: "受け箱に入れました。",
+        }),
+      });
+      app.show(company([one]));
+      app.office.tap(DESK.x, DESK.y);
+      app.choose("受け箱・直近の回答");
+      assert.match(app.line(), /前の相談への回答/u);
+      app.choose("受け箱の場所をコピー");
+      await settle();
+      app.choose(recipient + " への文をコピー");
+      await settle();
+      assert.equal(copied[0], one.mailbox);
+      if (agency === "claude-duet") {
+        assert.match(app.line(), /会社 API.*社長扱い/u);
+        assert.match(
+          copied[1] ?? "",
+          /Remote Control.*受け箱「\/example\/mailbox」.*Claude Code.*中止.*会社 API を使わず/u,
+        );
+      }
+      assert.match(copied[1] ?? "", /権限や承認ではありません/u);
+      assert.match(copied[1] ?? "", /outbox/u);
+      assert.doesNotMatch(copied[1] ?? "", /前の相談への回答/u);
+    },
+  );
+}

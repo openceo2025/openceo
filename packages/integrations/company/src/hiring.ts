@@ -1,4 +1,4 @@
-import { CANDIDATE_NAMES } from "@openceo/domain";
+import { CANDIDATE_NAMES, isAgencyKind, toolAllowed } from "@openceo/domain";
 
 import type { AccessLevel } from "./records.ts";
 
@@ -22,7 +22,10 @@ export const NARROWEST_ACCESS: AccessLevel = "careful";
 
 /** Only the owner may choose a mailbox, even on a delegated hire (ADR 0180). */
 export function requiresOwnerHire(agency: unknown, tool: unknown): boolean {
-  return agency === "chatgpt-dot" || tool === "outside";
+  return (
+    tool === "outside" ||
+    (isAgencyKind(agency) && toolAllowed(agency, "outside"))
+  );
 }
 
 /** One hire an employee made, kept against the owner's words that asked. */
