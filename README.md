@@ -12,12 +12,12 @@ An employee is not a model. An employee is a continuous memory; the model and th
 
 ## The four repositories
 
-| Repository                                                      | What it is                                                                                                                                | How OpenCEO uses it today                                                                |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **OpenCEO** (this one)                                          | The room, the employees, their rules, schedules and approvals                                                                             |                                                                                          |
-| [Mind Atlas](https://github.com/openceo2025/mind-atlas)         | A tree-shaped notebook that people and agents share, and the bridge that runs Codex and Claude Code on this machine and records every run | Required. Every employee's run goes through its bridge; employees keep their notes there |
-| [Qolony](https://github.com/openceo2025/qolony)                 | A board for teams, tasks, hours, progress and evaluation on a LAN                                                                         | Not connected yet. Planned as the source of teams, projects and tasks                    |
-| [R10 Astra](https://github.com/openceo2025/desktop-task-memory) | A Windows agent that learns procedures from everyday screen operation and repeats them (published as Desktop Task Memory)                 | Employees can read its learned knowledge. Operating the screen is not connected          |
+| Repository                                                      | What it is                                                                                                                                | How OpenCEO uses it today                                                             |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **OpenCEO** (this one)                                          | The room, the employees, their rules, schedules and approvals                                                                             |                                                                                       |
+| [Mind Atlas](https://github.com/openceo2025/mind-atlas)         | A tree-shaped notebook that people and agents share, and the bridge that runs Codex and Claude Code on this machine and records every run | Required. Internal employees run through its bridge; employees keep their notes there |
+| [Qolony](https://github.com/openceo2025/qolony)                 | A board for teams, tasks, hours, progress and evaluation on a LAN                                                                         | Not connected yet. Planned as the source of teams, projects and tasks                 |
+| [R10 Astra](https://github.com/openceo2025/desktop-task-memory) | A Windows agent that learns procedures from everyday screen operation and repeats them (published as Desktop Task Memory)                 | Employees can read its learned knowledge. Operating the screen is not connected       |
 
 ## What runs today
 
@@ -34,6 +34,10 @@ An employee is not a model. An employee is a continuous memory; the model and th
 | Platforms           | Windows 11                                                                                                                                                                                                                                                                                                                                     | The company launcher on macOS and Linux (untested)                                                                                                  |
 
 Tests passing proves what the tests check. It does not prove provider behaviour, security or usefulness.
+
+### An outside employee
+
+The owner can choose **外の社員（ChatGPT dot）** when hiring. Give each dot its own empty local folder outside repositories and company data. Open **受け箱・直近の回答** on the employee to copy the path and instructions for the dot. Only individual request text goes into `inbox/<id>.md`. Never include secrets. The dot may send this text to the cloud. OpenCEO checks `outbox/<id>.md` for a reply and records a timeout after 24 hours. Replies are unverified. Manage progress, approvals, stopping and usage on the dot's own screen. OpenCEO does not start it. [Mailbox rules](docs/decisions/0180-outside-employees.md)
 
 ## Try it
 

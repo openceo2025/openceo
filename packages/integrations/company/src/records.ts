@@ -378,6 +378,7 @@ export interface AtlasBaseline {
 
 /** The company-wide records kept whole by name (ADR 0153). */
 export type RecordName =
+  | "outside-requests"
   | "handoffs"
   | "decisions"
   | "digests"
@@ -521,6 +522,7 @@ export function patchedProfile(
 }
 
 export interface CompanyRecords {
+  readonly dataDir?: string;
   publicationAttempts(): Promise<string[]>;
   notePublicationAttempt(turnId: string): Promise<void>;
   postingProfileVersions(): Promise<PostingProfileVersion[]>;

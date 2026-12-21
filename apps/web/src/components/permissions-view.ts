@@ -199,7 +199,7 @@ export function PermissionsPanel(): ReactElement {
                       "select",
                       {
                         value: row.model,
-                        disabled: busy,
+                        disabled: busy || row.agency === "chatgpt-dot",
                         "aria-label": `${row.name} のモデル`,
                         onChange: (event: { target: { value: string } }) =>
                           void run(
@@ -223,7 +223,7 @@ export function PermissionsPanel(): ReactElement {
                       "select",
                       {
                         value: row.effort,
-                        disabled: busy,
+                        disabled: busy || row.agency === "chatgpt-dot",
                         "aria-label": `${row.name} のエフォート`,
                         onChange: (event: { target: { value: string } }) =>
                           void run(
@@ -250,7 +250,7 @@ export function PermissionsPanel(): ReactElement {
                       row,
                       access,
                       row.access,
-                      busy,
+                      busy || row.agency === "chatgpt-dot",
                       (value) =>
                         void run(
                           () => client.setPermission(row.id, "access", value),
@@ -265,7 +265,7 @@ export function PermissionsPanel(): ReactElement {
                       row,
                       posting,
                       row.postingLevel,
-                      busy,
+                      busy || row.agency === "chatgpt-dot",
                       (value) =>
                         void run(
                           () => client.setPermission(row.id, "posting", value),
@@ -287,7 +287,7 @@ export function PermissionsPanel(): ReactElement {
                       row,
                       artifact,
                       row.artifact,
-                      busy,
+                      busy || row.agency === "chatgpt-dot",
                       (value) =>
                         void run(
                           () => client.setPermission(row.id, "artifact", value),

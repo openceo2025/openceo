@@ -12963,7 +12963,7 @@
     },
     {
       "id": "CO-189",
-      "status": "pending",
+      "status": "done",
       "priority": 410,
       "milestone": "M4",
       "agent_suitability": "high_effort",
@@ -13028,7 +13028,12 @@
         "The office can hire an outside employee, shows the mailbox folder and the words to send to the dot, and says progress, approvals and stopping are on the agent's own screen",
         "ADR 0180 records the decision; existing tests and gate pass"
       ],
-      "evidence": []
+      "evidence": [
+        "docs/decisions/0180-outside-employees.md",
+        "2026-12-22 owner report in outside-agents-plan.md section 7.4: manual dot pickup in a fictional company on Windows, one answer, one notice to the recorded colleague, no duplicates or approvals",
+        "packages/integrations/company/src/outside.test.ts, outside-folder.test.ts and outside-service.test.ts (temporary folders, recorded bridge, restart, deadlines, rooms and authority)",
+        "packages/integrations/company/src/service.test.ts and apps/web/src/office/engine/company.test.ts (hiring boundaries and office flow)"
+      ]
     },
     {
       "id": "CO-190",

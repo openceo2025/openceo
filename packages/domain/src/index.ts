@@ -304,6 +304,7 @@ export {
   cleanName,
   drawCandidates,
   isAgencyKind,
+  isOutside,
   isLocalAgency,
   isToolKind,
   toolAllowed,

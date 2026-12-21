@@ -23,12 +23,17 @@ export const AGENCY_KINDS = [
   "glm-api",
   "local-lmstudio",
   "local-llamacpp",
+  "chatgpt-dot",
 ] as const;
 export type AgencyKind = (typeof AGENCY_KINDS)[number];
 
 /** What an employee can work with. */
-export const TOOL_KINDS = ["claude-code", "codex"] as const;
+export const TOOL_KINDS = ["claude-code", "codex", "outside"] as const;
 export type ToolKind = (typeof TOOL_KINDS)[number];
+
+export function isOutside(tool: ToolKind): boolean {
+  return tool === "outside";
+}
 
 export type Vendor = "anthropic" | "openai" | "deepseek" | "glm" | "local";
 /** `none`: a model running on this PC costs nothing but electricity. */
@@ -109,6 +114,13 @@ export const AGENCIES: readonly AgencyDefinition[] = [
     billing: "none",
     tools: ["claude-code"],
   },
+  {
+    kind: "chatgpt-dot",
+    label: "外の社員（ChatGPT dot）",
+    vendor: "openai",
+    billing: "monthly",
+    tools: ["outside"],
+  },
 ];
 
 /**
@@ -130,6 +142,7 @@ export function isLocalAgency(kind: AgencyKind): boolean {
 export const TOOL_LABELS: Readonly<Record<ToolKind, string>> = {
   "claude-code": "Claude Code",
   codex: "Codex",
+  outside: "外の社員",
 };
 
 export function isAgencyKind(value: unknown): value is AgencyKind {
@@ -159,6 +172,7 @@ export function toolAllowed(agency: AgencyKind, tool: ToolKind): boolean {
 
 /** An employee, as the company keeps them. */
 export interface HiredEmployee {
+  readonly mailbox?: string;
   readonly id: string;
   /** The name the owner gave them. */
   readonly name: string;
@@ -270,6 +284,7 @@ export type EmployeeState = (typeof EMPLOYEE_STATES)[number];
 
 /** One entry in an employee's memory. */
 export interface MemoryEntry {
+  readonly turnId?: string;
   readonly at: string;
   /**
    * `owner` is what the owner said; `self` is what the employee answered;

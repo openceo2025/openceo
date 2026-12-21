@@ -312,6 +312,9 @@ export class CompanyStore implements CompanyRecords {
         ) {
           entries.push({
             at: value["at"],
+            ...(typeof value["turnId"] === "string"
+              ? { turnId: value["turnId"] }
+              : {}),
             kind: value["kind"],
             text: value["text"],
             ...(typeof value["from"] === "string"
@@ -1545,6 +1548,9 @@ function profileFrom(raw: Record<string, unknown>): HiredEmployee | null {
     look,
     agency,
     tool,
+    ...(tool === "outside" && text("mailbox")
+      ? { mailbox: text("mailbox")! }
+      : {}),
     model: text("model") ?? "",
     effort: text("effort") ?? "",
     hiredAt,

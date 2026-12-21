@@ -98,6 +98,8 @@ export interface LobbyView {
 }
 
 export interface EmployeeView {
+  readonly outsideAnswer?: TurnView;
+  readonly mailbox?: string;
   /** The room they work in, when the company has more than one (ADR 0179). */
   readonly room?: string;
   readonly questions?: readonly AnswerThread[];
@@ -619,6 +621,7 @@ export type TurnStatus = "starting" | "running" | "completed" | "failed";
 
 /** One exchange: what the owner said, and what came back. */
 export interface TurnView {
+  readonly outsideRequestId?: string;
   readonly source?: TurnSource;
   readonly scheduleResult?: ScheduleResult;
   readonly id: string;
@@ -764,6 +767,7 @@ export interface ColleagueAnswer {
 }
 
 export interface HireRequest {
+  readonly mailbox?: string;
   readonly name: string;
   readonly look: string;
   readonly agency: AgencyKind;

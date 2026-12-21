@@ -115,6 +115,7 @@ export function companyService(options?: {
       ? new PublicationReviews(join(dataDir, "publication-reviews"), "default")
       : undefined;
   const service = new CompanyService({
+    pollMailboxes: true,
     ...(publicationReviews ? { publicationReviews } : {}),
     publisher:
       !recorded && !childMode() && process.env["OPENCEO_PUBLISHER_DIR"]?.trim()
