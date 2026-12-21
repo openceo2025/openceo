@@ -12960,6 +12960,130 @@
         "apps/web/src/office/engine/company.test.ts CO-163 tests",
         "packages/integrations/company/src/service.test.ts CO-163 test"
       ]
+    },
+    {
+      "id": "CO-189",
+      "status": "pending",
+      "priority": 410,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-189"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/development/outside-agents-plan.md",
+        "docs/decisions/0153-a-company-that-keeps-moving.md",
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "An outside employee, such as a dot, answers through a mailbox folder (stage 2 of the outside agents plan)",
+      "allowed_paths": [
+        "packages/domain/**",
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "The owner can hire an outside employee whose work is done by an agent outside OpenCEO (a ChatGPT dot first). Whatever reaches them is written as inbox/<id>.md in a folder the owner chose; an answer in outbox/<id>.md comes back as that employee's finished turn, and a colleague who asked is told. OpenCEO never starts the outside agent.",
+      "scope": [
+        "packages/domain/src/company.ts",
+        "packages/integrations/company/src/outside.ts",
+        "packages/integrations/company/src/outside-folder.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/store.ts",
+        "packages/integrations/company/src/records.ts",
+        "packages/integrations/company/src/hiring.ts",
+        "packages/integrations/company/src/colleague-mcp.ts",
+        "apps/web/src/office/engine/office.ts",
+        "docs/decisions/0180-outside-employees.md"
+      ],
+      "non_goals": [
+        "No MCP server, key or API route for the outside employee (section 7 of the plan says why)",
+        "No change to Mind Atlas",
+        "No real dot, ChatGPT or network in tests",
+        "Duet (CO-190) and Muse Code"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "TOOL_KINDS has outside and AGENCY_KINDS has chatgpt-dot; hire_colleague cannot hire an outside employee",
+        "A turn for an outside employee writes the request into the mailbox (temporary name, then renamed) and ends at once instead of calling the bridge; it is not left working",
+        "Only answers to requests OpenCEO placed are read: regular files only, at most 64KB, read once their size is the same twice, never read again once taken",
+        "An answer becomes that employee's finished turn and a WorkNotice for a colleague who asked; text in it never counts as the owner's words or an approval",
+        "A request not answered within its deadline (24 hours by default) is told to whoever asked",
+        "Autonomy, talking to everybody, furnishing, runRequest and Publisher pass outside employees by; sending stays forbidden",
+        "The office can hire an outside employee, shows the mailbox folder and the words to send to the dot, and says progress, approvals and stopping are on the agent's own screen",
+        "ADR 0180 records the decision; existing tests and gate pass"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "CO-190",
+      "status": "pending",
+      "priority": 411,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-190"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/development/outside-agents-plan.md"],
+      "title": "Claude Duet as an outside employee through the same mailbox (stage 3 of the outside agents plan)",
+      "allowed_paths": [
+        "packages/domain/**",
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "README.ja.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-189"],
+      "outcome": "The owner can hire a Duet employee the same way as a dot: requests go to the mailbox folder, and a Claude Code session the owner's Duet reaches through Remote Control answers them.",
+      "scope": [
+        "packages/domain/src/company.ts",
+        "packages/integrations/company/src/outside.ts",
+        "apps/web/src/office/engine/office.ts",
+        "docs/development/outside-agents-plan.md"
+      ],
+      "non_goals": [
+        "No connector that opens the company's server to the internet",
+        "No real Duet, claude.ai or network in tests",
+        "Changing the owner's Remote Control or Claude settings"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Read ADR 0180, written in CO-189, before starting",
+        "AGENCY_KINDS has claude-duet and the office offers the words to send to Duet",
+        "Everything CO-189 holds for a dot holds for a Duet employee, in tests",
+        "Section 8 of the plan records whether Duet reached a Claude Code session on the owner's Windows PC, whether Remote Control was needed, and whether it asked each time (a live check the owner does)",
+        "Existing tests and gate pass"
+      ],
+      "evidence": []
     }
   ]
 }
