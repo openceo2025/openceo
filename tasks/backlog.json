@@ -12472,6 +12472,366 @@
         "Gate passes"
       ],
       "evidence": ["docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"]
+    },
+    {
+      "id": "CO-182",
+      "status": "done",
+      "priority": 411,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-182"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Every room of the company, read as one lobby",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-181"],
+      "outcome": "The company's view says, for each room, its name, secretary, how many people are there, work, and sleep, what waits for the owner, how many decisions are open, and the newest answer in one line. The lobby keeps only its name, its furniture and who is at its counter.",
+      "scope": [
+        "lobby.ts: the lobby as a pure reading of CompanyView",
+        "types.ts: LobbyView and LobbyRoomView",
+        "service.ts: view().lobby once there is more than one room"
+      ],
+      "non_goals": [
+        "Drawing the lobby in the office",
+        "The detached child's room",
+        "Choosing who is at the counter"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "A company of one room is shown as it always was",
+        "The lobby has no people and no records of its own",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/lobby.test.ts",
+        "packages/integrations/company/src/two-rooms.test.ts"
+      ]
+    },
+    {
+      "id": "CO-183",
+      "status": "pending",
+      "priority": 412,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-183"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/architecture/overview.md"],
+      "title": "The company's view does not read every publication review again for each employee",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "GET /api/company answers in about a second for a company of seventy people and two thousand publication reviews.",
+      "scope": [
+        "publication-review.ts: read the reviews once for a view, not once for each employee"
+      ],
+      "non_goals": ["Changing what the view says", "Deleting old reviews"],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The view is the same, character for character, before and after",
+        "A test counts how often the reviews are read for one view",
+        "Gate passes"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "CO-184",
+      "status": "done",
+      "priority": 413,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-184"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "The lobby on the screen: a window for each room, and its floor",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-182"],
+      "outcome": "A company of more than one room has a lobby on the screen: a window and a door for each room with its name, people and what waits there, a counter nobody stands at yet, and the way back. The owner touches a window to go in and may move the lobby's furniture.",
+      "scope": [
+        "lobby-scene.ts: the lobby's map, windows and furniture, pure",
+        "office.ts: entering and leaving the lobby, and touching what is in it",
+        "service.ts: the lobby's furniture is kept in rooms.json"
+      ],
+      "non_goals": [
+        "Drawing the rooms in their windows",
+        "The decision desk, usage and the secretary at the counter"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "A company of one room has no lobby and is drawn stroke for stroke as before",
+        "Nobody stands in the lobby for the owner",
+        "Furniture does not move when a room is made or removed",
+        "Gate passes"
+      ],
+      "evidence": [
+        "apps/web/src/office/engine/lobby.test.ts",
+        "packages/integrations/company/src/two-rooms.test.ts"
+      ]
+    },
+    {
+      "id": "CO-185",
+      "status": "done",
+      "priority": 414,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-185"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Each room seen small through its window in the lobby",
+      "allowed_paths": ["apps/web/src/**", "docs/**", "tasks/backlog.json"],
+      "depends_on": ["CO-184"],
+      "outcome": "A window in the lobby shows the room itself, small and moving: its floor, desks, people and the pictures over their heads, looking at whoever is at work. It costs a phone little, because a window is painted five times a second and no frame paints more than one.",
+      "scope": [
+        "office.ts: the one drawing of a room, used for each window in turn",
+        "lobby-scene.ts: how much of a room a window shows, and where it looks",
+        "office.css: the layer the windows are on"
+      ],
+      "non_goals": [
+        "Names and thoughts in a window",
+        "The detached child's room"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The room on the screen is drawn stroke for stroke as before",
+        "Looking through a window moves nobody's seat and does not change the room chosen",
+        "The cost with and without the windows is measured at the size of a phone",
+        "Gate passes"
+      ],
+      "evidence": [
+        "apps/web/src/office/engine/lobby.test.ts",
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ]
+    },
+    {
+      "id": "CO-186",
+      "status": "done",
+      "priority": 415,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-186"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "A decision desk in the lobby: what waits for the owner in every room, in one list",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-185"],
+      "outcome": "The lobby has a desk with the number of things waiting for the owner over it. Touched, it lists them from every room with the room's name, the urgent first and then the newest, and touching one opens it where it is always answered.",
+      "scope": [
+        "lobby.ts: ownerCalls, the calls the windows count as one list",
+        "office.ts: the desk, its number and its list",
+        "rooms.ts: the desk is furniture of the lobby"
+      ],
+      "non_goals": [
+        "Answering anything on the desk itself",
+        "Changing what calls the owner"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The list is as long as the windows count, and the held accounts",
+        "Nothing is answered from the list",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/lobby.test.ts",
+        "apps/web/src/office/engine/lobby.test.ts"
+      ]
+    },
+    {
+      "id": "CO-187",
+      "status": "done",
+      "priority": 416,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-187"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "What is left of the plans, and how much each room used, in the lobby",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-186"],
+      "outcome": "A board in the lobby says what is left of every plan, the same figures as the strip, that all rooms share them, and how many turns and tokens each room used today and in the last seven days.",
+      "scope": [
+        "usage.ts: roomUsage from the turn measures and their room marks",
+        "service.ts: usage.rooms in a company of more than one room",
+        "office.ts: the board and what it says"
+      ],
+      "non_goals": ["A limit for each room", "Money for each room"],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The rooms' rows add up to the company's turns",
+        "A company of one room says what it said before",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/usage.test.ts",
+        "packages/integrations/company/src/service.test.ts",
+        "apps/web/src/office/engine/lobby.test.ts"
+      ]
+    },
+    {
+      "id": "CO-188",
+      "status": "done",
+      "priority": 417,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-188"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0179-rooms-in-one-company-and-a-lobby.md"
+      ],
+      "title": "Somebody at the lobby's counter, who asks each room through its secretary",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/src/**",
+        "docs/**",
+        "tasks/backlog.json",
+        "README.md",
+        "README.ja.md"
+      ],
+      "depends_on": ["CO-187"],
+      "outcome": "The owner names who is at the lobby's counter, sees them behind it and talks to them by a touch. They are told how every room is, and pass a request to a room's secretary.",
+      "scope": [
+        "service.ts: the counter named and cleared, who it reaches, and how each room is in list_colleagues",
+        "rooms.ts: the counter's own brief, and the counter in everybody else's",
+        "lobby.ts, apps/web rooms.ts: one person is seen in one place",
+        "office.ts, lobby-scene.ts: the person behind the counter, and choosing them"
+      ],
+      "non_goals": [
+        "Hiring somebody for the counter",
+        "Work assigned from the counter into a room",
+        "Any way from the counter to the child's room"
+      ],
+      "invariants": ["INV-001", "INV-002"],
+      "acceptance_criteria": [
+        "The counter reaches a room only through its secretary, refused by the server otherwise",
+        "No room's secretary is at the counter, and nobody is seen twice",
+        "A company of one room has no counter and is drawn as before",
+        "Gate passes"
+      ],
+      "evidence": [
+        "packages/integrations/company/src/two-rooms.test.ts",
+        "apps/web/src/office/engine/lobby.test.ts"
+      ]
     }
   ]
 }

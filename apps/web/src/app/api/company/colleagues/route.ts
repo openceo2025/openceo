@@ -7,11 +7,13 @@ import { companyService, respond } from "@openceo/integration-company/server";
 export async function POST(request: Request): Promise<Response> {
   return respond(
     request,
-    async () => ({
-      colleagues: await companyService().colleagues(
-        request.headers.get("x-openceo-run-token"),
-      ),
-    }),
+    async () => {
+      const token = request.headers.get("x-openceo-run-token");
+      const colleagues = await companyService().colleagues(token);
+      // How every room is, for whoever is at the lobby's counter (ADR 0179).
+      const rooms = await companyService().roomsNow(token);
+      return { colleagues, ...(rooms ? { rooms } : {}) };
+    },
     "pc",
   );
 }

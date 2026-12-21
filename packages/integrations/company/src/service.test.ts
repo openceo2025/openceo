@@ -3603,6 +3603,26 @@ test("the usage the office shows lists each employee's turns and tokens of the l
         spentMicroUsd: null,
       },
     ]);
+    // One room has nobody to share the plans with (ADR 0179).
+    assert.equal(usage && "rooms" in usage, false);
+
+    await app.service.makeRoom({ name: "工房" });
+    app.advance(61_000);
+    const shared = (await app.service.view()).usage;
+    assert.deepEqual(
+      shared?.rooms?.map(({ name, day, week }) => [name, day, week]),
+      [
+        ["オフィス", { turns: 1, tokens: 1230 }, { turns: 1, tokens: 1230 }],
+        ["工房", { turns: 0, tokens: 0 }, { turns: 0, tokens: 0 }],
+      ],
+    );
+    // What is left is the company's, as before a room was made.
+    assert.deepEqual(shared?.items, usage?.items);
+    // Past midnight on the owner's clock, today begins again.
+    app.advance(24 * 60 * 60_000);
+    const next = (await app.service.view()).usage?.rooms?.[0];
+    assert.deepEqual(next?.day, { turns: 0, tokens: 0 });
+    assert.deepEqual(next?.week, { turns: 1, tokens: 1230 });
   } finally {
     await app.cleanup();
   }

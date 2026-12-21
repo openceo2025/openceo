@@ -325,6 +325,16 @@ export class Painter {
     }
   }
 
+  /**
+   * A room's window in the lobby's wall (ADR 0179): a lit frame, gold where
+   * something in the room waits for the owner, around dark glass.
+   */
+  window(x: number, y: number, w: number, h: number, calls: boolean): void {
+    this.px(x, y, w, h, "#15121e");
+    this.px(x + 1, y + 1, w - 2, h - 2, calls ? ICON_INK : "#8fb0f0");
+    this.px(x + 3, y + 3, w - 6, h - 6, "#12161f");
+  }
+
   /** The badge over somebody who is waiting for an answer. */
   badge(cx: number, cy: number): void {
     const x = Math.round(cx) + 4;

@@ -33,6 +33,7 @@ import type {
 import {
   DEFAULT_AUTONOMY,
   DEFAULT_ROOM,
+  LOBBY,
   MAX_EMPLOYEE_REQUEST,
   MAX_ROOM_EXTRA,
   attentionCalls,
@@ -41,6 +42,7 @@ import {
   lastRoomRow,
   roomExtraOf,
   nextCall,
+  ownerCalls,
   type AttentionCall,
   type AttentionView,
   type Called,
@@ -50,7 +52,7 @@ import type { EventDelivery } from "../../client/ports.ts";
 import { CAST, LINES, WORLD } from "../data/index.ts";
 import { emptyFloor, onTheFloor, reduceFloor, type Floor } from "../floor.ts";
 import {
-  roomIdOf,
+  placeIdOf,
   roomShown,
   viewOfRoom,
   withRoomChanged,
@@ -58,6 +60,20 @@ import {
 } from "../rooms.ts";
 import { createStream, opening, type WrittenEvent } from "./stream.ts";
 import { Painter, newSheets, type Sheets } from "./draw.ts";
+import {
+  LOBBY_MAP,
+  lobbyPlace,
+  lobbyScene,
+  lobbyTouch,
+  paneSize,
+  paneTop,
+  roomCalls,
+  windowWords,
+  type LobbyFurniture,
+  type LobbyScene,
+  type LobbyWindow,
+  type PaneSize,
+} from "./lobby-scene.ts";
 import { PORTRAIT_SIZE, paintPortrait, styleFor } from "./portrait.ts";
 import { MODELS, modelOrder, type ModelShelf } from "./catalogue.ts";
 import {
@@ -709,6 +725,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   canvas.width = VIEW;
   canvas.height = VIEW;
 
+  // Behind the words, over the canvas: each room seen through its window in
+  // the lobby (CO-185). Empty anywhere else.
+  const panes = make("div", "office__panes");
   const labels = make("div", "office__labels");
   const menuEl = make("div", "office__menu");
   menuEl.hidden = true;
@@ -862,6 +881,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   roomButton.hidden = true;
   stage.append(
     canvas,
+    panes,
     labels,
     roomButton,
     roomStatus,
@@ -1001,19 +1021,19 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   /** How long bringing somebody to the middle takes, in seconds (ADR 0149). */
   const SCROLL_EASE_S = 0.5;
 
-  /** Whether a map is the owner's room made longer than the screen. */
+  /** Whether a map is the owner's room, or the lobby, longer than the screen. */
   function scrolls(map: OfficeMap): boolean {
     return (
       Boolean(company) &&
-      map.id === WORLD.start.map &&
+      (map.id === WORLD.start.map || map.id === LOBBY_MAP) &&
       map.rows.length * TILE > VIEW
     );
   }
 
   /** A scroll the owner's room can be at: half a screen past either end. */
   function clampScroll(y: number): number {
-    const room = maps[WORLD.start.map];
-    if (!room || !scrolls(room)) return 0;
+    const room = currentMap();
+    if (!scrolls(room)) return 0;
     return clamp(y, -VIEW / 2, room.rows.length * TILE - VIEW / 2);
   }
 
@@ -1542,11 +1562,15 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    * was open over the last room is closed, words being written are kept.
    */
   function enterRoom(id: string): void {
-    const to = companyView?.rooms?.find((room) => room.id === id);
-    if (!companyView || !to || roomHere()?.id === id) return;
+    const to =
+      id === LOBBY
+        ? companyView?.lobby
+        : companyView?.rooms?.find((room) => room.id === id);
+    if (!companyView || !to || hereId() === id) return;
     if (composing) cancelCompose();
     if (talking.open) closeDialogue();
     moving = null;
+    movingPiece = null;
     letGo();
     // Candidates came to the door of the room that is left.
     candidates.splice(0, candidates.length);
@@ -1559,27 +1583,570 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     mirror.textContent = fill(LINES.rooms.entered, { room: to.name });
   }
 
+  // --------------------------------------------------- the lobby (ADR 0179)
+
+  /** The lobby as it is drawn, while it is on the screen. */
+  let lobby: LobbyScene | null = null;
+  /** The piece of it being moved: the next tap on its floor puts it there. */
+  let movingPiece: LobbyFurniture | null = null;
+
+  /** What is on the screen: a room's id, the lobby, or null for the one room. */
+  function hereId(): string | null {
+    return lobby ? LOBBY : (roomHere()?.id ?? null);
+  }
+
+  /** The name of what is on the screen, or null in a company of one room. */
+  function hereName(): string | null {
+    return lobby ? lobby.map.name : (roomHere()?.name ?? null);
+  }
+
+  /**
+   * Draws the lobby from the view just taken in, or the floor of a room. A
+   * company down to one room has no lobby to stand in.
+   */
+  function settleLobby(): void {
+    const view = companyView?.lobby;
+    if (roomId === LOBBY && view) {
+      const who = view.secretary ? employeeOf(view.secretary) : null;
+      lobby = lobbyScene(view, who ? companyPerson(who, 0) : null);
+      maps[LOBBY_MAP] = lobby.map;
+      world.mapId = LOBBY_MAP;
+      scroll.y = clampScroll(scroll.y);
+      return;
+    }
+    if (roomId === LOBBY) {
+      roomId = null;
+      company?.roomChoice?.set(null);
+    }
+    lobby = null;
+    movingPiece = null;
+    world.mapId = WORLD.start.map;
+    if (paneOf.size > 0) {
+      paneOf.clear();
+      panes.replaceChildren();
+    }
+  }
+
+  // ------------------------------------- the rooms in their windows (CO-185)
+
+  /**
+   * One room as everything that draws a room reads it: whose room it is, how
+   * long, its furniture and who sits where. The office draws one room at a
+   * time from these; a window in the lobby is the same drawing with another
+   * room's put in their place for a moment.
+   */
+  interface Floor {
+    readonly roomId: string | null;
+    readonly mapId: string;
+    readonly map: OfficeMap | undefined;
+    readonly written: OfficeMap | undefined;
+    readonly extra: number;
+    readonly layout: Readonly<Record<string, { x: number; y: number }>>;
+    readonly layoutKey: string;
+    readonly people: readonly Person[];
+    readonly scrollY: number;
+    readonly ease: typeof scroll.ease;
+  }
+
+  function keepFloor(): Floor {
+    return {
+      roomId,
+      mapId: world.mapId,
+      map: maps[WORLD.start.map],
+      written: writtenRoom,
+      extra: roomExtra,
+      layout,
+      layoutKey,
+      people: [...roster],
+      scrollY: scroll.y,
+      ease: scroll.ease,
+    };
+  }
+
+  function takeFloor(floor: Floor): void {
+    roomId = floor.roomId;
+    world.mapId = floor.mapId;
+    if (floor.map) maps[WORLD.start.map] = floor.map;
+    writtenRoom = floor.written;
+    roomExtra = floor.extra;
+    layout = floor.layout;
+    layoutKey = floor.layoutKey;
+    roster.splice(0, roster.length, ...floor.people);
+    rebuildFloor();
+    scroll.y = floor.scrollY;
+    scroll.ease = floor.ease;
+  }
+
+  /** A room's window: its own canvas, and the room as it was last settled. */
+  interface Pane {
+    readonly canvas: ElementLike;
+    readonly painter: Painter | null;
+    size: PaneSize;
+    floor: Floor | null;
+    /** How far down the room it looks, in map pixels. */
+    top: number;
+    /** When it was last painted, in office seconds. */
+    at: number;
+  }
+  const paneOf = new Map<string, Pane>();
+  /**
+   * How often a window is painted again, in seconds. The room on the screen
+   * moves every frame; seen from the lobby, a few times a second is enough to
+   * tell who is at work, and a phone has several to paint.
+   */
+  const PANE_SECONDS = 0.2;
+
+  /** Runs `what` with a room in the place of the one on the screen. */
+  function throughPane(id: string, pane: Pane, what: () => void): void {
+    const here = keepFloor();
+    try {
+      if (pane.floor) takeFloor(pane.floor);
+      else {
+        roomId = id;
+        world.mapId = WORLD.start.map;
+      }
+      what();
+      pane.floor = keepFloor();
+    } finally {
+      takeFloor(here);
+    }
+  }
+
+  /** Seats the people of every room behind its window, from the view. */
+  function settlePanes(scene: LobbyScene): void {
+    const shown = new Set(scene.windows.map((one) => one.room.id));
+    for (const id of [...paneOf.keys()]) if (!shown.has(id)) paneOf.delete(id);
+    for (const one of scene.windows) {
+      const size = paneSize(one);
+      let pane = paneOf.get(one.room.id);
+      if (!pane || pane.size.pixels !== size.pixels) {
+        const element = make("canvas", "office__pane") as ElementLike & {
+          width: number;
+          height: number;
+          getContext(kind: "2d"): CanvasRenderingContext2D | null;
+        };
+        element.width = VIEW;
+        element.height = size.pixels;
+        element.setAttribute("aria-hidden", "true");
+        const context = element.getContext("2d");
+        pane = {
+          canvas: element,
+          painter: context ? new Painter(context, sheets) : null,
+          size,
+          floor: pane?.floor ?? null,
+          top: 0,
+          at: Number.NEGATIVE_INFINITY,
+        };
+        paneOf.set(one.room.id, pane);
+      }
+      pane.size = size;
+      const { style } = pane.canvas;
+      style.width = `${String((size.width / VIEW) * 100)}%`;
+      style.height = `${String((size.height / VIEW) * 100)}%`;
+      const held = pane;
+      throughPane(one.room.id, held, () => {
+        settleFloor(floorView());
+        held.top = paneTop(
+          roster.map((person) => ({
+            y: person.y,
+            lively: activityOf(person.id) !== "idle" || unreadShown(person),
+          })),
+          currentMap().rows.length,
+          size,
+        );
+      });
+    }
+    panes.replaceChildren(
+      ...scene.windows.flatMap((one) => paneOf.get(one.room.id)?.canvas ?? []),
+    );
+  }
+
+  /**
+   * Paints the window that has waited longest, if it is due: one a frame at
+   * the most, so that no frame pays for all of them.
+   */
+  function paintPane(seconds: number): void {
+    if (!lobby) return;
+    const camera = cameraOf(lobby.map);
+    let next: { id: string; pane: Pane } | null = null;
+    for (const { room, y, height } of lobby.windows) {
+      const pane = paneOf.get(room.id);
+      const top = y * TILE - camera.y;
+      if (!pane?.painter || top > VIEW || top + height * TILE < 0) continue;
+      if (seconds - pane.at < PANE_SECONDS) continue;
+      if (!next || pane.at < next.pane.at) next = { id: room.id, pane };
+    }
+    if (!next) return;
+    const { id, pane } = next;
+    pane.at = seconds;
+    throughPane(id, pane, () => {
+      place(seconds);
+      if (pane.painter) {
+        paint(pane.painter, currentMap(), { x: 0, y: pane.top }, []);
+      }
+    });
+  }
+
+  /**
+   * Does what is done in one room. In the lobby, which has no seats, the
+   * owner says which room first, and goes there; `here` are the answers that
+   * are the lobby's own.
+   */
+  function inARoom(
+    title: string,
+    run: () => void,
+    here: readonly Choice[] = [],
+  ): void {
+    if (!lobby) {
+      run();
+      return;
+    }
+    say(
+      null,
+      LINES.lobby.whichRoom,
+      [
+        ...here,
+        ...(companyView?.rooms ?? []).map((room) => ({
+          label: room.name,
+          action: () => {
+            closeDialogue();
+            enterRoom(room.id);
+            run();
+          },
+        })),
+        CLOSE(),
+      ],
+      title,
+    );
+  }
+
+  /** A tap in the lobby, in map pixels: a room, a piece, or the way out. */
+  function tapLobby(scene: LobbyScene, px: number, py: number): void {
+    if (movingPiece) {
+      const at = lobbyPlace(
+        scene,
+        movingPiece,
+        Math.floor(px / TILE),
+        Math.floor(py / TILE),
+      );
+      if (at) movePiece(movingPiece, at);
+      else line.textContent = LINES.objects.moveBad;
+      return;
+    }
+    const touched = lobbyTouch(scene, px, py);
+    if (!touched) {
+      if (talking.open) closeDialogue();
+      return;
+    }
+    if (composing) cancelCompose();
+    if (touched.kind === "room") enterRoom(touched.room.id);
+    else if (touched.kind === "door") showRooms();
+    else if (touched.kind === "person") talkTo(touched.person);
+    else usePiece(touched.piece);
+  }
+
+  function usePiece(piece: LobbyFurniture): void {
+    if (piece.key === "decisions" && companyView) {
+      showDesk(piece, companyView, 0);
+      return;
+    }
+    if (piece.key === "usage") {
+      showShared(piece);
+      return;
+    }
+    showCounter(piece);
+  }
+
+  /**
+   * The lobby's counter: who is at it, who else may be, and where it stands
+   * (CO-188). Talking to them is touching them, as with anybody.
+   */
+  function showCounter(piece: LobbyFurniture): void {
+    const words = LINES.lobby.counter;
+    const id = companyView?.lobby?.secretary;
+    const who = id ? employeeOf(id) : null;
+    const person = who ? personOf(who.id) : null;
+    say(
+      null,
+      who
+        ? fill(LINES.lobby.about.staffed, { name: who.name })
+        : LINES.lobby.about.counter,
+      [
+        ...(who && person
+          ? [
+              {
+                label: fill(LINES.secretary.talk, { name: who.name }),
+                action: () => talkToEmployee(person, who),
+              },
+            ]
+          : []),
+        ...(company?.setSecretary
+          ? [
+              {
+                label: who ? words.change : words.choose,
+                action: () => chooseCounter(piece),
+              },
+            ]
+          : []),
+        ...(who && company?.setSecretary
+          ? [
+              {
+                label: words.stop,
+                action: () => nameCounter(piece, null, words.stopped),
+              },
+            ]
+          : []),
+        ...pieceMoves(piece),
+        CLOSE(),
+      ],
+      piece.label,
+    );
+  }
+
+  /** Somebody who is no room's secretary: one person is in one place. */
+  function chooseCounter(piece: LobbyFurniture): void {
+    const words = LINES.lobby.counter;
+    const rooms = companyView?.rooms ?? [];
+    // The newest first: the owner hires somebody for this.
+    const free = (companyView?.employees ?? [])
+      .filter(
+        (one) =>
+          one.id !== companyView?.lobby?.secretary &&
+          !rooms.some((room) => room.secretary === one.id),
+      )
+      .sort((a, b) => b.hiredAt.localeCompare(a.hiredAt));
+    say(
+      null,
+      free.length > 0 ? words.ask : words.none,
+      [
+        ...free.map((one) => ({
+          label: one.name,
+          action: () =>
+            nameCounter(piece, one.id, fill(words.chosen, { name: one.name })),
+        })),
+        CLOSE(),
+      ],
+      piece.label,
+    );
+  }
+
+  function nameCounter(
+    piece: LobbyFurniture,
+    id: string | null,
+    done: string,
+  ): void {
+    company?.setSecretary
+      ?.call(company, id, LOBBY)
+      .then(() => {
+        if (companyView?.lobby) {
+          const { secretary: _was, ...rest } = companyView.lobby;
+          void _was;
+          applyView({
+            ...companyView,
+            lobby: { ...rest, ...(id ? { secretary: id } : {}) },
+          });
+        }
+        say(null, done, [CLOSE()], piece.label);
+      })
+      .catch((error: unknown) =>
+        say(
+          null,
+          fill(LINES.lobby.counter.failed, { error: messageOf(error) }),
+          [CLOSE()],
+          piece.label,
+        ),
+      );
+  }
+
+  function pieceMoves(piece: LobbyFurniture): Choice[] {
+    return company?.moveFurniture
+      ? [{ label: LINES.objects.move, action: () => startPieceMove(piece) }]
+      : [];
+  }
+
+  /**
+   * What is left of the plans every room shares, and how much each room used
+   * of them (CO-187, ADR 0179).
+   */
+  function showShared(piece: LobbyFurniture): void {
+    const words = LINES.lobby.usage;
+    const usage = companyView?.usage;
+    const rooms = usage?.rooms ?? [];
+    const all = rooms.reduce((sum, one) => sum + one.week.tokens, 0);
+    const used = (one: { turns: number; tokens: number }) =>
+      fill(words.used, { turns: one.turns, tokens: tokensText(one.tokens) });
+    say(
+      null,
+      [
+        LINES.lobby.about.usage,
+        "",
+        ...(usage?.items.map((item) =>
+          fill(words.left, {
+            label: item.label,
+            value: item.value,
+            reset: item.resetAt
+              ? fill(LINES.usage.reset, { at: localTime(item.resetAt) })
+              : "",
+          }),
+        ) ?? [LINES.usage.unknown]),
+        words.rooms,
+        ...(rooms.length === 0
+          ? [words.none]
+          : rooms.map((one) =>
+              fill(words.room, {
+                name: one.room === null ? words.gone : one.name,
+                day: used(one.day),
+                week: used(one.week),
+                share:
+                  all > 0
+                    ? fill(words.share, {
+                        percent: Math.round((one.week.tokens / all) * 100),
+                      })
+                    : "",
+              }),
+            )),
+      ].join("\n"),
+      [
+        { label: words.more, action: () => showUsage() },
+        ...pieceMoves(piece),
+        CLOSE(),
+      ],
+      piece.label,
+    );
+  }
+
+  /** How many of what waits are listed at once. */
+  const DESK_ROWS = 8;
+
+  /**
+   * What waits for the owner in every room, in one list (CO-186, ADR 0179).
+   * It only points: touching one opens it where it is always answered.
+   */
+  function showDesk(
+    piece: LobbyFurniture,
+    view: CompanyView,
+    from: number,
+  ): void {
+    const words = LINES.lobby.desk;
+    const waiting = ownerCalls(view, currentCalls);
+    const left = waiting.length - from - DESK_ROWS;
+    say(
+      null,
+      waiting.length > 0
+        ? fill(words.ask, { n: waiting.length })
+        : LINES.lobby.about.decisions,
+      [
+        ...waiting.slice(from, from + DESK_ROWS).map((one) => ({
+          label: fill(words.row, {
+            room: one.room ? fill(words.room, { room: one.room }) : "",
+            kind: `${one.urgent ? words.urgent : ""}${words.kinds[one.kind]}`,
+            name: one.name,
+            what: one.what ? fill(words.what, { what: one.what }) : "",
+            at: one.at ? fill(words.at, { at: localTime(one.at) }) : "",
+          }),
+          action: () => {
+            // Answered meanwhile, here or on another device: the list as it
+            // is now.
+            if (currentCalls.some((call) => call.key === one.key))
+              openCall(one.key);
+            else showDesk(piece, companyView ?? view, 0);
+          },
+        })),
+        ...(left > 0
+          ? [
+              {
+                label: fill(words.more, { n: left }),
+                action: () =>
+                  showDesk(piece, companyView ?? view, from + DESK_ROWS),
+              },
+            ]
+          : []),
+        ...pieceMoves(piece),
+        CLOSE(),
+      ],
+      piece.label,
+    );
+  }
+
+  function startPieceMove(piece: LobbyFurniture): void {
+    movingPiece = piece;
+    say(
+      null,
+      fill(LINES.objects.moveWhere, { label: piece.label }),
+      [
+        ...(piece.moved
+          ? [
+              {
+                label: LINES.objects.moveBack,
+                action: () => movePiece(piece, null),
+              },
+            ]
+          : []),
+        {
+          label: LINES.objects.moveCancel,
+          action: () => {
+            movingPiece = null;
+            closeDialogue();
+          },
+        },
+      ],
+      piece.label,
+    );
+  }
+
+  /** Puts a piece on a tile of the lobby's floor, or back where it was. */
+  function movePiece(
+    piece: LobbyFurniture,
+    at: { x: number; y: number } | null,
+  ): void {
+    const { label } = piece;
+    movingPiece = null;
+    company?.moveFurniture
+      ?.call(company, piece.key, at?.x ?? null, at?.y ?? null, LOBBY)
+      .then(() => {
+        if (companyView?.lobby) {
+          const furniture = { ...companyView.lobby.furniture };
+          if (at) furniture[piece.key] = at;
+          else delete furniture[piece.key];
+          applyView({
+            ...companyView,
+            lobby: { ...companyView.lobby, furniture },
+          });
+        }
+        say(null, fill(LINES.objects.moved, { label }), [CLOSE()], label);
+      })
+      .catch((error: unknown) =>
+        say(
+          null,
+          fill(LINES.objects.moveFailed, { error: messageOf(error) }),
+          [CLOSE()],
+          label,
+        ),
+      );
+  }
+
   /**
    * Somebody as they stand on the floor, going to their room first when it is
-   * another (ADR 0179). For what the owner pressed, never for drawing.
+   * another, or from the lobby (ADR 0179). For what the owner pressed, never
+   * for drawing.
    */
   function personOf(employeeId: string): Person | null {
     const find = () => roster.find((one) => one.id === employeeId) ?? null;
     const there = find();
     if (there) return there;
     const employee = employeeOf(employeeId);
-    if (!employee) return null;
-    enterRoom(roomIdOf(employee));
+    if (!employee || !companyView) return null;
+    enterRoom(placeIdOf(companyView, employee));
     return find();
   }
 
   /** Every room in words, one per line, and what waits there. */
   function roomsText(): string {
-    const here = roomHere();
+    const here = hereId();
     return (companyView?.rooms ?? [])
       .map((room) => {
         const people = (companyView?.employees ?? []).filter(
-          (one) => roomIdOf(one) === room.id,
+          (one) => companyView && placeIdOf(companyView, one) === room.id,
         );
         const ids = new Set(people.map((one) => one.id));
         const n = currentCalls.filter((one) => ids.has(one.employeeId)).length;
@@ -1591,7 +2158,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
               (one) => one.state === "thinking" || one.state === "responding",
             ).length,
             calls: n > 0 ? fill(LINES.rooms.calls, { n }) : "",
-          }) + (room.id === here?.id ? LINES.rooms.here : "")
+          }) + (room.id === here ? LINES.rooms.here : "")
         );
       })
       .join("\n");
@@ -1599,9 +2166,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
 
   /** The ways out of this room, as answers. */
   function waysOut(): Choice[] {
-    const here = roomHere();
-    return (companyView?.rooms ?? [])
-      .filter((room) => room.id !== here?.id)
+    const here = hereId();
+    const lobbyView = companyView?.lobby;
+    return [
+      ...(companyView?.rooms ?? []),
+      ...(lobbyView ? [{ id: LOBBY, name: lobbyView.name }] : []),
+    ]
+      .filter((room) => room.id !== here)
       .map((room) => ({
         label: fill(LINES.rooms.go, { room: room.name }),
         action: () => {
@@ -1776,14 +2347,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
 
   /** The name of the room on the screen, over it. */
   function renderRoomButton(): void {
-    const room = roomHere();
+    const room = hereName();
     roomButton.hidden = room === null;
-    if (!room || roomButton.textContent === room.name) return;
-    roomButton.textContent = room.name;
-    roomButton.setAttribute(
-      "aria-label",
-      fill(LINES.rooms.button, { room: room.name }),
-    );
+    if (!room || roomButton.textContent === room) return;
+    roomButton.textContent = room;
+    roomButton.setAttribute("aria-label", fill(LINES.rooms.button, { room }));
   }
   /**
    * The 図鑑's AIモデル as last read (ADR 0158). Undefined while the office
@@ -2032,6 +2600,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         : given;
     notifyCalls(view);
     companyView = view;
+    settleLobby();
     // What is drawn is one room of it (ADR 0179).
     const floor = floorView() ?? view;
     renderRoomButton();
@@ -2050,6 +2619,40 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         steps.length > 0 ? steps : employee.doing ? [employee.doing] : [],
       );
     }
+    settleFloor(floor);
+    if (lobby) settlePanes(lobby);
+    // What this browser read before the server kept reads is told once, so
+    // the phone and the PC agree from now on (ADR 0083).
+    for (const employee of view.employees) {
+      const turn = employee.lastTurn;
+      if (
+        turn &&
+        !employee.lastTurnSeen &&
+        !toldSeen.has(turn.id) &&
+        company?.seen?.has(turn.id)
+      ) {
+        toldSeen.add(turn.id);
+        company.seen.add(turn.id);
+      }
+    }
+    if (talking.open && talking.npc && !isCandidate(talking.npc)) {
+      const person = roster.find((one) => one.id === talking.npc?.id);
+      const employee = employeeOf(talking.npc.id);
+      // Refreshed while writing to them too (the words typed stay), but not
+      // over another text box, such as a new name.
+      const writingHere = composing
+        ? composing.employeeId === employee?.id
+        : compose.hidden;
+      if (person && employee && writingHere) refreshTalk(person, employee);
+    }
+    renderHud();
+    renderLog();
+    if (callToOpen) openCall(callToOpen);
+  }
+
+  /** Seats a room's people and stands its furniture, from the view of it. */
+  function settleFloor(floor: CompanyView | null): void {
+    if (!floor) return;
     // The room as long as the owner made it (ADR 0149), before anybody is
     // seated in it.
     if (roomExtraOf(floor.roomExtra) !== roomExtra) {
@@ -2075,39 +2678,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     });
     roster.splice(0, roster.length, ...next);
     rebuildFloor();
-    // What this browser read before the server kept reads is told once, so
-    // the phone and the PC agree from now on (ADR 0083).
-    for (const employee of view.employees) {
-      const turn = employee.lastTurn;
-      if (
-        turn &&
-        !employee.lastTurnSeen &&
-        !toldSeen.has(turn.id) &&
-        company?.seen?.has(turn.id)
-      ) {
-        toldSeen.add(turn.id);
-        company.seen.add(turn.id);
-      }
-    }
     const nextLayout = JSON.stringify(floor.layout ?? {});
     if (nextLayout !== layoutKey) {
       layoutKey = nextLayout;
       layout = floor.layout ?? {};
     }
     furnish();
-    if (talking.open && talking.npc && !isCandidate(talking.npc)) {
-      const person = roster.find((one) => one.id === talking.npc?.id);
-      const employee = employeeOf(talking.npc.id);
-      // Refreshed while writing to them too (the words typed stay), but not
-      // over another text box, such as a new name.
-      const writingHere = composing
-        ? composing.employeeId === employee?.id
-        : compose.hidden;
-      if (person && employee && writingHere) refreshTalk(person, employee);
-    }
-    renderHud();
-    renderLog();
-    if (callToOpen) openCall(callToOpen);
   }
 
   /** A call to open once the company's view has the one it is from. */
@@ -2115,11 +2691,13 @@ export function mountOffice(options: MountOptions): OfficeHandle {
 
   /** Names and permanent numbers as well as colour; never over a desk or a call. */
   function renderTeams(): void {
-    const teams = companyView?.child
-      ? []
-      : [...(floorView()?.teams ?? [])].sort(
-          (a, b) => Number(a.mark) - Number(b.mark),
-        );
+    // The lobby has no desks to tell the teams of (ADR 0179).
+    const teams =
+      companyView?.child || lobby
+        ? []
+        : [...(floorView()?.teams ?? [])].sort(
+            (a, b) => Number(a.mark) - Number(b.mark),
+          );
     const version = JSON.stringify([
       teams,
       companyView?.employees.map(({ id, name }) => [id, name]),
@@ -2729,6 +3307,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   /** A tap on the room, in map pixels. */
   function tapAt(px: number, py: number): void {
     if (menu.open) return;
+    if (lobby) {
+      tapLobby(lobby, px, py);
+      return;
+    }
     if (moving) {
       moveTo(moving, { x: Math.floor(px / TILE), y: Math.floor(py / TILE) });
       return;
@@ -3857,7 +4439,12 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           ]
         : []),
       // Only where there is another room to go to (ADR 0179).
-      ...(settings && company?.moveToRoom && !busy && current.room
+      // Whoever is at the lobby's counter leaves it first (CO-188).
+      ...(settings &&
+      company?.moveToRoom &&
+      !busy &&
+      current.room &&
+      companyView?.lobby?.secretary !== current.id
         ? [
             {
               label: LINES.rooms.move,
@@ -7253,7 +7840,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     // closes and they walk in by the door.
     if (company && at.id === "hire") {
       closeMenu();
-      startHiring();
+      inARoom(LINES.hire.speaker, startHiring);
       return;
     }
     if (company && at.id === "projectAdd") {
@@ -7278,7 +7865,14 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     }
     if (company && at.id === "secretary") {
       closeMenu();
-      askSecretary();
+      const counter = lobby?.furniture.find((one) => one.key === "counter");
+      inARoom(
+        LINES.secretary.title,
+        askSecretary,
+        counter
+          ? [{ label: counter.label, action: () => showCounter(counter) }]
+          : [],
+      );
       return;
     }
     if (company && at.id === "improve") {
@@ -7307,7 +7901,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     }
     if (company && at.id === "roomSize") {
       closeMenu();
-      askRoomSize();
+      inARoom(LINES.room.title, askRoomSize);
       return;
     }
     if (company && at.id === "rooms") {
@@ -8450,13 +9044,27 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const map = currentMap();
     const camera = cameraOf(map);
     shownLabels.clear();
-    if (painter) paint(painter, map, camera);
+    if (painter) paint(painter, map, camera, lobby?.windows ?? []);
     placeLabels(map, camera);
   }
 
-  /** The room and everybody in it, onto the canvas. */
-  function paint(painter: Painter, map: OfficeMap, camera: Camera): void {
+  /** The room and everybody in it, onto a canvas. */
+  function paint(
+    painter: Painter,
+    map: OfficeMap,
+    camera: Camera,
+    windows: readonly LobbyWindow[],
+  ): void {
     painter.room(map, camera);
+    for (const one of windows) {
+      painter.window(
+        one.x * TILE - camera.x,
+        one.y * TILE - camera.y,
+        one.width * TILE,
+        one.height * TILE,
+        roomCalls(one.room),
+      );
+    }
     if (company && map.id === WORLD.start.map) {
       for (const desk of map.objects as readonly Furniture[]) {
         if (desk.id !== "desk" || !desk.teams?.length) continue;
@@ -8538,6 +9146,71 @@ export function mountOffice(options: MountOptions): OfficeHandle {
    * pixels, so they are placed whether or not there is a canvas to paint.
    */
   function placeLabels(map: OfficeMap, camera: Camera): void {
+    // Each window says whose it is, at its foot by the door: over the top of
+    // it the calls hang on a phone. A touch on the words is on the window
+    // (ADR 0179).
+    for (const one of lobby?.windows ?? []) {
+      const label = positionLabel(
+        `window:${one.room.id}`,
+        windowWords(one.room),
+        (one.x + one.width / 2) * TILE - camera.x,
+        (one.y + one.height) * TILE - 4 - camera.y,
+        `window${roomCalls(one.room) ? " badge" : ""}`,
+      );
+      label.style.setProperty(
+        "max-width",
+        `${String(((one.width * TILE - 8) / VIEW) * 100)}%`,
+      );
+      const pane = paneOf.get(one.room.id);
+      if (!pane) continue;
+      const { style } = pane.canvas;
+      style.left = `${String(((pane.size.x - camera.x) / VIEW) * 100)}%`;
+      style.top = `${String(((pane.size.y - camera.y) / VIEW) * 100)}%`;
+    }
+    // The other pieces say what they are, unless one is being moved.
+    for (const piece of lobby?.furniture ?? []) {
+      if (piece.key === "decisions" || movingPiece?.key === piece.key) continue;
+      // The counter is who is behind it: their name, and what they are there.
+      const who = piece.key === "counter" ? map.people[0] : undefined;
+      if (who) {
+        positionLabel(
+          `feet:${who.id}`,
+          `${fill(LINES.lobby.counter.feet, { name: who.name })}\n${modelOf(who.id)}・${who.effort ?? LINES.company.effortDefault}`,
+          (piece.x + piece.width / 2) * TILE - camera.x,
+          (piece.y + 1) * TILE + 2 - camera.y,
+          "thing model below feet",
+        );
+        continue;
+      }
+      positionLabel(
+        `desk:${piece.key}`,
+        piece.label,
+        (piece.x + piece.width / 2) * TILE - camera.x,
+        piece.y * TILE - camera.y,
+        "",
+      );
+    }
+    const desk = lobby?.furniture.find((one) => one.key === "decisions");
+    if (desk && movingPiece?.key !== desk.key) {
+      // As many as `ownerCalls` lists, counted every frame.
+      const n = currentCalls.filter((one) => one.kind !== "digest").length;
+      positionLabel(
+        "desk:decisions",
+        fill(LINES.lobby.desk.count, { n }),
+        (desk.x + desk.width / 2) * TILE - camera.x,
+        desk.y * TILE - camera.y,
+        n > 0 ? "badge" : "",
+      );
+    }
+    if (movingPiece) {
+      positionLabel(
+        `thing:${movingPiece.key}`,
+        `▶${movingPiece.label}`,
+        (movingPiece.x + movingPiece.width / 2) * TILE - camera.x,
+        (movingPiece.y + 1) * TILE - camera.y,
+        "thing",
+      );
+    }
     // Fewer words on the room (ADR 0080): furniture says what it is when it
     // is touched. Under everybody's feet, always, their name, model and
     // effort (ADR 0103), so the owner writing to somebody need not touch
@@ -9045,7 +9718,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     );
     return [
       [ROW.name, companyView?.name ?? state.company],
-      [ROW.place, roomHere()?.name ?? currentMap().name],
+      [ROW.place, hereName() ?? currentMap().name],
       [ROW.employees, employees.length],
       [
         ROW.working,
@@ -9113,6 +9786,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     last = now;
     elapsed += dt;
     stepScroll(elapsed);
+    paintPane(elapsed);
     place(elapsed);
     render();
     if (win?.requestAnimationFrame) {

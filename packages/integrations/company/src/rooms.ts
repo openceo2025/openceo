@@ -28,6 +28,24 @@ export const DEFAULT_ROOM_NAME = "オフィス";
 /** What the lobby is called until the owner names it. */
 export const DEFAULT_LOBBY_NAME = "ロビー";
 
+/**
+ * What the lobby is called where a room's id is asked for: which room to
+ * show, whose furniture moved. No room can have it, since an id has no
+ * underscore.
+ */
+export const LOBBY = "_lobby";
+
+/** What stands in the lobby and can be moved, by key. */
+export const LOBBY_PIECES = ["counter", "decisions", "usage"] as const;
+export type LobbyPiece = (typeof LOBBY_PIECES)[number];
+
+/**
+ * The lobby's floor, in tiles inside its walls. It is the same however many
+ * rooms have a window over it, and furniture is placed from its corner, so a
+ * room made or removed moves nothing on it.
+ */
+export const LOBBY_FLOOR = { columns: 18, rows: 5 } as const;
+
 /** More than this is a file gone wrong, not a company. */
 export const MAX_ROOMS = 12;
 
@@ -217,6 +235,20 @@ export function roomOfMark(
     : DEFAULT_ROOM;
 }
 
+/** Whether `key` is a piece of the lobby's and `at` a tile of its floor. */
+export function isLobbyMove(
+  key: string,
+  at: { readonly x: unknown; readonly y: unknown },
+): key is LobbyPiece {
+  const within = (n: unknown, size: number) =>
+    typeof n === "number" && Number.isInteger(n) && n >= 0 && n < size;
+  return (
+    LOBBY_PIECES.some((one) => one === key) &&
+    within(at.x, LOBBY_FLOOR.columns) &&
+    within(at.y, LOBBY_FLOOR.rows)
+  );
+}
+
 /** The mark to write for `room`: the default room's things carry none. */
 export function roomMark(room: string): { room?: string } {
   return room === DEFAULT_ROOM ? {} : { room };
@@ -237,8 +269,12 @@ export function roomsBrief(
     readonly room?: string;
   }[],
   self: string,
+  lobby: Pick<Lobby, "name" | "secretary"> | null = null,
 ): string[] {
   if (rooms.length < 2) return [];
+  const counter = employees.find((one) => one.id === lobby?.secretary);
+  if (lobby && counter?.id === self)
+    return counterBrief(rooms, employees, lobby.name);
   const me = employees.find((one) => one.id === self);
   const home = roomOfMark(rooms, me?.room);
   const mine = rooms.find((room) => room.id === home);
@@ -246,7 +282,10 @@ export function roomsBrief(
   const nameOf = (id: string | null) =>
     employees.find((one) => one.id === id)?.name;
   const here = employees.filter(
-    (one) => one.id !== self && roomOfMark(rooms, one.room) === home,
+    (one) =>
+      one.id !== self &&
+      one.id !== counter?.id &&
+      roomOfMark(rooms, one.room) === home,
   );
   const secretary = nameOf(mine.secretary);
   return [
@@ -265,6 +304,43 @@ export function roomsBrief(
         (room) =>
           `  - 「${room.name}」の秘書: ${nameOf(room.secretary) ?? "まだいません"}`,
       ),
+    ...(lobby && counter
+      ? [
+          `- 「${lobby.name}」の総合窓口の秘書: ${counter.name}（どの部屋の話か決まっていない社長の頼みを受けて、部屋の秘書に回す人です）`,
+        ]
+      : []),
+    ``,
+  ];
+}
+
+/**
+ * The same part of the brief of whoever is at the lobby's counter (CO-188,
+ * ADR 0179): every room and its secretary, and that nothing is done from
+ * here but asking them.
+ */
+function counterBrief(
+  rooms: readonly Pick<Room, "name" | "secretary">[],
+  employees: readonly { readonly id: string; readonly name: string }[],
+  lobby: string,
+): string[] {
+  const nameOf = (id: string | null) =>
+    employees.find((one) => one.id === id)?.name;
+  return [
+    `# あなたは総合窓口の秘書です`,
+    ``,
+    `会社の中は、いくつかの部屋に分かれています。あなたは、全部の部屋が見える「${lobby}」の総合窓口に立っています。どの部屋の話か決まっていない社長の頼みを、最初に受けるのがあなたです。`,
+    ``,
+    `- 頼まれたら、どの部屋の仕事かを決めて、その部屋の秘書に talk_to_colleague で頼んでください。だれがするかは、その部屋の秘書が決めます。いくつかの部屋にまたがるときは、部屋ごとに分けて頼み、答えをまとめて社長に返します。`,
+    `- 頼むときは、社長の言葉をそのまま伝えて、あなたの補足とは分けてください。あなたの言葉は、社長の承認ではありません。`,
+    `- 部屋の社員に、直接 assign_work や talk_to_colleague はできません。秘書がいない部屋のことは、社長に回してください。`,
+    `- 各部屋の今の様子（人数・作業中・社長待ち・いちばん新しい返事）は、list_colleagues の rooms で分かります。様子を聞かれたら、思い出しで答えず、そのとき読んでください。`,
+    `- 部屋の仕事を自分で抱えないでください。部屋を作る・社員を迎える・異動は、社長と、その部屋の秘書かリーダーの仕事です。`,
+    `- 社長の言う「${lobby}」は、この、全部の部屋が見える所のことです。同じ名前の社員がいても、その人のことではありません。`,
+    `- 部屋と秘書:`,
+    ...rooms.map(
+      (room) =>
+        `  - 「${room.name}」の秘書: ${nameOf(room.secretary) ?? "まだいません"}`,
+    ),
     ``,
   ];
 }

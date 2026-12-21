@@ -159,6 +159,44 @@ async function twoRooms(now: () => Date = () => new Date()) {
   };
 }
 
+test("the view shows every room at once, until there is one room again (CO-182)", async () => {
+  const { service, store, dir, rei, cleanup } = await twoRooms();
+  try {
+    const { lobby } = await service.view();
+    assert.equal(lobby?.name, "ロビー");
+    assert.equal(lobby?.secretary, undefined);
+    assert.deepEqual(
+      lobby?.rooms.map(({ id, people }) => [id, people]),
+      [
+        ["main", 2],
+        ["atelier", 1],
+      ],
+    );
+    // What the lobby keeps is a name, its furniture and who is at the counter.
+    const saved = (await store.savedRooms()) as { rooms: SavedRooms };
+    await store.saveRooms({
+      ...saved.rooms,
+      lobby: {
+        name: "玄関",
+        secretary: rei.id,
+        furniture: { counter: { x: 3, y: 4 } },
+      },
+    });
+    const named = (await service.view()).lobby;
+    assert.equal(named?.name, "玄関");
+    assert.equal(named?.secretary, rei.id);
+    assert.deepEqual(named?.furniture, { counter: { x: 3, y: 4 } });
+    // They are seen at the counter, not at a desk too; their records stay.
+    assert.equal(named?.rooms[1]?.people, 0);
+    assert.equal((await service.view()).rooms?.[1]?.id, "atelier");
+
+    await rm(join(dir, "companies", "default", "rooms.json"));
+    assert.equal("lobby" in (await service.view()), false);
+  } finally {
+    await cleanup();
+  }
+});
+
 // ------------------------------------------- who is in which room (CO-172)
 
 test("each employee is in one room, and no mark is the default room", async () => {
@@ -385,6 +423,61 @@ test("each room keeps its own furniture; the default room's stays in layout.json
     await service.moveFurniture({ key: `seat:${mina.id}`, x: 5, y: 8 });
     await service.moveToRoom(mina.id, { room: "atelier" });
     assert.deepEqual(await store.layout(), { "shelf-docs": at });
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the lobby keeps where its own furniture stands, and no room's moves (CO-184)", async () => {
+  const { service, store, cleanup } = await twoRooms();
+  try {
+    const before = (await service.view()).layout;
+    await service.moveFurniture({ key: "counter", x: 2, y: 3, room: "_lobby" });
+    const after = await service.view();
+    assert.deepEqual(after.lobby?.furniture, { counter: { x: 2, y: 3 } });
+    assert.deepEqual(after.layout, before);
+    assert.deepEqual(after.rooms?.[1]?.layout, {});
+    // What the lobby is called is kept beside it.
+    const kept = await store.savedRooms();
+    assert.ok(kept.state === "kept");
+    await store.saveRooms({
+      ...kept.rooms,
+      lobby: { ...kept.rooms.lobby, name: "玄関" },
+    });
+    await service.moveFurniture({
+      key: "counter",
+      x: null,
+      y: null,
+      room: "_lobby",
+    });
+    const back = (await service.view()).lobby;
+    assert.deepEqual([back?.name, back?.furniture], ["玄関", {}]);
+
+    for (const body of [
+      { key: "shelf-docs", x: 2, y: 3 },
+      { key: "counter", x: 18, y: 3 },
+      { key: "counter", x: 2, y: 5 },
+      { key: "counter", x: 2.5, y: 1 },
+      { key: "counter", x: 2, y: null },
+    ]) {
+      await assert.rejects(
+        service.moveFurniture({ ...body, room: "_lobby" }),
+        /動かせません/u,
+      );
+    }
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a company of one room has no lobby to furnish (CO-184)", async () => {
+  const { root, service, cleanup } = await oneRoom();
+  try {
+    await assert.rejects(
+      service.moveFurniture({ key: "counter", x: 2, y: 3, room: "_lobby" }),
+      /2つ以上/u,
+    );
+    await assert.rejects(readFile(join(root, "rooms.json"), "utf8"));
   } finally {
     await cleanup();
   }
@@ -890,6 +983,163 @@ test("each room's secretary sorts their own room's, and no other's", async () =>
 });
 
 // ------------------------------------ what each employee is told (CO-179)
+
+test("the owner names who is at the lobby's counter, and no room's secretary is (CO-188)", async () => {
+  const { service, store, mina, sora, rei, cleanup } = await twoRooms();
+  try {
+    const counter = async () => (await service.view()).lobby?.secretary;
+    const name = (employeeId: string | null) =>
+      service.setSecretary({ employeeId, room: "_lobby" });
+    await name(mina.id);
+    assert.equal(await counter(), mina.id);
+    // Both rooms keep the secretary they had.
+    assert.deepEqual(
+      (await service.view()).rooms?.map((one) => one.secretary),
+      [sora.id, rei.id],
+    );
+    // One person is in one place.
+    await assert.rejects(name(sora.id), /ソラ は「オフィス」の秘書です/u);
+    await assert.rejects(
+      service.setSecretary({ employeeId: mina.id }),
+      /総合窓口の秘書です/u,
+    );
+    assert.equal(await counter(), mina.id);
+    // 「秘書」 as their title takes no room's post from anybody.
+    await service.setRole(mina.id, { text: "秘書" });
+    assert.equal((await store.organization()).secretary, sora.id);
+
+    // Where the furniture stands is kept when somebody else is named.
+    await service.moveFurniture({ key: "counter", x: 6, y: 1, room: "_lobby" });
+    await name(null);
+    assert.equal(await counter(), undefined);
+    assert.deepEqual((await service.view()).lobby?.furniture, {
+      counter: { x: 6, y: 1 },
+    });
+
+    // Somebody who leaves the company leaves the counter.
+    await name(mina.id);
+    await service.dismiss(mina.id, { confirm: true });
+    assert.equal(await counter(), undefined);
+    assert.equal(
+      ((await store.savedRooms()) as { rooms: SavedRooms }).rooms.lobby
+        ?.secretary,
+      undefined,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a company of one room has no counter (CO-188)", async () => {
+  const { service, dir, mina, cleanup } = await twoRooms();
+  try {
+    await rm(join(dir, "companies", "default", "rooms.json"));
+    await assert.rejects(
+      service.setSecretary({ employeeId: mina.id, room: "_lobby" }),
+      /総合窓口はありません/u,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the counter asks each room through its secretary, and knows how each is (CO-188)", async () => {
+  const { service, bridge, dir, sora, rei, mina, token, cleanup } =
+    await twoRooms();
+  try {
+    await service.addProject({ text: `野菜\n${dir}` });
+    const luna = await service.hire({
+      name: "ルナ",
+      look: "look-d",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+    });
+    await service.setSecretary({ employeeId: luna.id, room: "_lobby" });
+    await service.talk(luna.id, { text: "会社の様子は？" });
+    const lunas = token();
+    // Each room's secretary, and nobody else: not even the room their own
+    // records are in.
+    assert.deepEqual(
+      (await service.colleagues(lunas))
+        .map((one) => [one.name, one.room, one.mayAssign])
+        .sort(),
+      [
+        ["ソラ", "オフィス", false],
+        ["レイ", "工房", false],
+      ].sort(),
+    );
+    assert.deepEqual(
+      (await service.roomsNow(lunas))?.map(({ name, people }) => [
+        name,
+        people,
+      ]),
+      [
+        ["オフィス", 2],
+        ["工房", 1],
+      ],
+    );
+    const ask = (from: string, name: string) =>
+      service.askColleague(from, { name, message: "様子を教えてください" });
+    assert.match((await ask(lunas, "ミナ")).reason, /秘書の ソラ に/u);
+    // Work is the room's secretary's to give out.
+    const assigned = (await service.useTool(lunas, {
+      tool: "assign_work",
+      args: { name: "ソラ", project: "野菜", request: "調べて" },
+    })) as { answered: boolean; reason: string };
+    assert.equal(assigned.answered, false);
+    assert.match(assigned.reason, /秘書の ソラ に、talk_to_colleague で/u);
+
+    // Anybody finds the counter, and is told of no other room's state.
+    await service.talk(mina.id, { text: "おはよう" });
+    const minas = token();
+    assert.ok(
+      (await service.colleagues(minas)).some(
+        (one) => one.name === "ルナ" && one.room === "ロビー",
+      ),
+    );
+    assert.equal(await service.roomsNow(minas), null);
+
+    bridge.release();
+    assert.equal((await ask(lunas, "ソラ")).answered, true);
+    assert.equal((await ask(lunas, "レイ")).answered, true);
+    void sora;
+    void rei;
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the counter's brief names every room's secretary, and the others are told of the counter (CO-188)", async () => {
+  const { service, store, bridge, mina, cleanup } = await twoRooms();
+  try {
+    const luna = await service.hire({
+      name: "ルナ",
+      look: "look-d",
+      agency: "anthropic-plan",
+      tool: "claude-code",
+    });
+    bridge.release();
+    const briefOf = async (id: string) => {
+      await service.talk(id, { text: "おはよう" });
+      await service.idle();
+      return await readFile(join(store.roomOf(id), "CLAUDE.md"), "utf8");
+    };
+    assert.ok(!(await briefOf(mina.id)).includes("総合窓口"));
+    await service.setSecretary({ employeeId: luna.id, room: "_lobby" });
+
+    const lunas = await briefOf(luna.id);
+    assert.match(lunas, /# あなたは総合窓口の秘書です/u);
+    assert.match(lunas, / {2}- 「オフィス」の秘書: ソラ\n/u);
+    assert.match(lunas, / {2}- 「工房」の秘書: レイ\n/u);
+    assert.ok(!lunas.includes("の人です。頼まれたこと"));
+
+    const minas = await briefOf(mina.id);
+    assert.match(minas, /- この部屋の仲間: ソラ\n/u);
+    assert.match(minas, /- 「ロビー」の総合窓口の秘書: ルナ/u);
+  } finally {
+    await cleanup();
+  }
+});
 
 test("an employee is told of their own room, and of the others only the secretary", async () => {
   const { service, store, bridge, mina, sora, rei, cleanup } = await twoRooms();

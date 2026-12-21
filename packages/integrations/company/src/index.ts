@@ -6,7 +6,7 @@
  * the browser bundle never contains the file store or the bridge client.
  */
 export type { ScheduleProgress, ScheduleRunsView } from "./schedule-runs.ts";
-export type { ApiVendor, UsageItem, UsageView } from "./usage.ts";
+export type { ApiVendor, RoomUsage, UsageItem, UsageView } from "./usage.ts";
 export type { Role } from "./organization.ts";
 export type { OrgCell, OrgMerge, OrgTable } from "./org-table.ts";
 export { ORG_LIMITS, cellKey, textGrid } from "./org-table.ts";
@@ -73,10 +73,14 @@ export {
 } from "./limits.ts";
 export {
   DEFAULT_ROOM,
+  LOBBY,
+  LOBBY_FLOOR,
   MAX_ROOMS,
   ROOM_NAME_LIMIT,
   roomOfMark,
+  type LobbyPiece,
 } from "./rooms.ts";
+export { ownerCalls, type OwnerCall } from "./lobby.ts";
 export { attentionCalls, callPage, nextCall, worksThePc } from "./attention.ts";
 export type { AttentionCall, CallKind, Called } from "./attention.ts";
 export { DEFAULT_AUTONOMY, intervalText } from "./autonomy.ts";
@@ -104,6 +108,8 @@ export type {
   DigestView,
   RoomView,
   RoomsChangedView,
+  LobbyRoomView,
+  LobbyView,
   ScheduleView,
   ServiceError,
   TalkRequest,

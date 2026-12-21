@@ -748,6 +748,83 @@ export const LINES = {
     failed: "できませんでした。{error}",
     unwired: "この画面からは部屋を作れません。",
   },
+  /** Every room seen at once (ADR 0179). */
+  lobby: {
+    /** What is on its floor, by key. */
+    pieces: { counter: "総合窓口", decisions: "判断の机", usage: "利用枠" },
+    about: {
+      counter:
+        "総合窓口です。まだだれもいません。部屋のことは、窓か扉を押してその部屋に入り、そこの秘書に話してください。",
+      /** {name} — who is at the counter now. */
+      staffed:
+        "総合窓口にいるのは{name}です。どの部屋の話か決まっていない頼みを受けて、部屋の秘書に回し、答えをまとめます。",
+      decisions: "いま、社長を待っているものはありません。",
+      usage: "利用枠は、全部の部屋で分け合います。部屋を増やしても増えません。",
+    },
+    /** Whoever is at the counter (CO-188). */
+    counter: {
+      /** {name} — under their feet. */
+      feet: "{name}・総合窓口",
+      choose: "窓口に立つ人を選ぶ",
+      change: "窓口の人を替える",
+      ask: "どの部屋の秘書でもない人から選びます。選んだ人は、部屋の席を離れて、ロビーの窓口に立ちます。",
+      none: "窓口に立てる人がいません。どの部屋の秘書でもない人が要ります。先に社員を迎えてください。",
+      /** {name} */
+      chosen: "{name}が総合窓口に立ちました。押すと話せます。",
+      stop: "窓口に人を置かない",
+      stopped: "総合窓口は空きました。立っていた人は、元の部屋に戻りました。",
+      /** {error} */
+      failed: "（窓口の人を決められませんでした。{error}）",
+    },
+    /** The plans every room shares, and who used them. */
+    usage: {
+      /** {label}, {value}, {reset} — what is left, by agency. */
+      left: "・{label}：残り {value}{reset}",
+      rooms: "\n部屋ごとに使った量",
+      /** {name}, {day}, {week}, {share} */
+      room: "・{name}：今日 {day}／この7日 {week}{share}",
+      /** {turns}, {tokens} */
+      used: "{turns}回・{tokens}トークン",
+      /** {percent} — of what the whole company used in those days. */
+      share: "（全体の {percent}%）",
+      gone: "もうない部屋",
+      none: "部屋ごとの量は、まだ分かりません。",
+      more: "くわしく（社員ごと・予算）",
+    },
+    /** What waits for the owner in every room, in one list. */
+    desk: {
+      /** {n} — over the desk. */
+      count: "判断の机 {n}件",
+      /** {n} */
+      ask: "全部の部屋で、社長を待っているものが {n}件あります。急ぎが先で、あとは新しい順です。押すと開きます。",
+      /** {room}, {kind}, {name}, {what}, {at} — one of them. */
+      row: "{room}{kind}・{name}{what}{at}",
+      room: "［{room}］",
+      urgent: "急ぎ・",
+      what: "「{what}」",
+      at: "（{at}）",
+      more: "ほか {n}件を見る",
+      kinds: {
+        decision: "判断",
+        approval: "許可",
+        question: "質問",
+        reply: "返事",
+        fallen: "ログイン切れ",
+        needed: "社長の操作待ち",
+        missed: "始められなかった予定",
+        hold: "止めてあるアカウント",
+        digest: "報告",
+      },
+    },
+    door: "ロビーの扉",
+    /** {people}, {working} — in a room, on its window: short, as a phone has three side by side. */
+    people: "{people}人・作業中{working}",
+    /** {n} — decisions asked of the owner in a room. */
+    decisions: "判断{n}",
+    /** {n} — what else waits for the owner there. */
+    waiting: "待ち{n}",
+    whichRoom: "これは部屋ごとに決めます。どの部屋にしますか？",
+  },
   /** The room made longer or shorter by whole rooms (ADR 0149). */
   room: {
     title: "部屋を拡張する",

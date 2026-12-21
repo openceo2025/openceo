@@ -539,6 +539,20 @@ canvas {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
+/* The rooms behind the lobby's windows (CO-185, ADR 0179): each drawn at
+   the room's own size and made small by the browser, so that a face is still
+   a face. A touch goes through to the window. */
+.office__panes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.office__pane {
+  position: absolute;
+  display: block;
+  image-rendering: auto;
+}
 .office__labels {
   position: absolute;
   inset: 0;
@@ -664,6 +678,20 @@ canvas {
 }
 .office__label.feet.edge-right {
   transform: translate(calc(-100% + 12px), 0);
+}
+/* What a room's window in the lobby says, at its foot (ADR 0179). */
+.office__label.window,
+.office__label.window.edge-left,
+.office__label.window.edge-right {
+  transform: translate(-50%, -100%);
+  padding: 2px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-color: transparent;
+  letter-spacing: 0;
+}
+.office__label.window.badge {
+  border-color: var(--accent);
 }
 /* A thought over somebody's head: short, and gone in a few seconds. */
 .office__label.bubble {
