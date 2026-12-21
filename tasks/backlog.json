@@ -13051,7 +13051,10 @@
         }
       ],
       "blocked_reason": null,
-      "docs_to_read": ["docs/development/outside-agents-plan.md"],
+      "docs_to_read": [
+        "docs/development/outside-agents-plan.md",
+        "docs/development/duet-through-openceo.md"
+      ],
       "title": "Claude Duet as an outside employee through the same mailbox (stage 3 of the outside agents plan)",
       "allowed_paths": [
         "packages/domain/**",
@@ -13081,6 +13084,7 @@
         "AGENCY_KINDS has claude-duet and the office offers the words to send to Duet",
         "Everything CO-189 holds for a dot holds for a Duet employee, in tests",
         "Section 8 of the plan records whether Duet reached a Claude Code session on the owner's Windows PC, whether Remote Control was needed, and whether it asked each time (a live check the owner does)",
+        "Whether a Claude Code session reached through Remote Control can call the company's API as the owner is checked; if it can, that is closed or the owner is told before Duet is connected",
         "Existing tests and gate pass"
       ],
       "evidence": []

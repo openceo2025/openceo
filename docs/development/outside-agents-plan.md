@@ -260,6 +260,8 @@ Duet から PC の Claude Code へ届く道を用意するため、オーナー�
 | 同時の書き込み    | 何十個も同時に起動すると、`~/.claude.json` へ同時に書く。8秒ずつ間をあけた                                                                                                                                                                               |
 | Duet から届くか   | **未確認**。30か所とも「Connected」になったところまで確かめた。Duet から話しかけた記録はまだない                                                                                                                                                         |
 
+Duet とつなぐほかの道の比べは [duet-through-openceo.md](duet-through-openceo.md) にあります。
+
 OpenCEO から見ると、Remote Control は「Duet が来られる入口」をオーナーの PC に開けておく仕組みです。OpenCEO の社員として使うには、Duet にその入口から受け箱を見に来てもらう必要があります（段階3）。
 
 ## 9. 段階4 — Muse Code を社員にする
