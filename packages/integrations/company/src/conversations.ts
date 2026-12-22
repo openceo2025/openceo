@@ -144,6 +144,24 @@ function validJob(j: Job) {
     (j.recorded === undefined || typeof j.recorded === "boolean")
   );
 }
+function dedicatedRefusal(o: Observation, now: number) {
+  const c = o.dedicated;
+  if (o.agency !== "claude-duet" || !c) return "";
+  if (!c.nativeCodingOnly) return "Duet 本人内の専用枠の対象外です。";
+  if (c.expiresAt && Date.parse(c.expiresAt) <= now)
+    return "Duet の特典期限が切れています。";
+  if (c.remaining === 0 || c.limit === 0)
+    return "Duet の専用週次枠は残り0です。";
+  if (c.day !== "none" && c.day?.remaining === 0)
+    return "Duet の専用24時間枠は残り0です。";
+  return "";
+}
+function visibleState(job: Job, now: Date) {
+  return (job.state === "claimed" || job.state === "accepted") &&
+    job.deadline <= now.toISOString()
+    ? "unknown"
+    : job.state;
+}
 function refuse(j: Job, error: string) {
   j.state = "refused";
   j.error = error;
@@ -339,6 +357,8 @@ export class Conversations {
         return "dot は予約を含め全体で最大5体です。";
     } else {
       const c = o.dedicated;
+      if (c?.expiresAt && Date.parse(c.expiresAt) <= now)
+        return "Duet の専用特典期限が切れています。";
       if (c?.remaining === 0) return "Duet の専用クレジット残が0です。";
       if (c?.day && c.day !== "none" && c.day.remaining === 0)
         return "Duet の専用枠の24時間制限に達しました。";
@@ -535,16 +555,8 @@ export class Conversations {
       if (!o.connected) return "本人の会話は利用できません。";
       if (o.agency === "chatgpt-dot" && (running(o.agents)?.length ?? 0) >= 5)
         return "dot は稼働5体です。";
-      const c = o.dedicated;
-      if (
-        c &&
-        (!c.nativeCodingOnly ||
-          c.remaining === 0 ||
-          c.limit === 0 ||
-          (c.day !== "none" && c.day?.remaining === 0) ||
-          (c.expiresAt && Date.parse(c.expiresAt) <= now))
-      )
-        return "Duet の専用枠は残り0、期間終了、または対象外です。";
+      const reason = dedicatedRefusal(o, now);
+      if (reason) return reason;
     }
     const current = data.jobs.filter(
       (j) =>
@@ -587,7 +599,29 @@ export class Conversations {
       ).length
     );
   }
-  private relay?: { target: Target; close: () => void; id?: string };
+  private relay?: {
+    target: Target;
+    close: () => void;
+    continuous: boolean;
+    paused: boolean;
+    ids: Set<string>;
+    observed: string;
+  };
+  revokeRelay(employeeId: string) {
+    if (this.relay?.target.employeeId === employeeId) this.stopRelay();
+  }
+  private blockedBy(jobs: Job[]) {
+    const session = this.relay;
+    if (!session) return undefined;
+    return jobs.find(
+      (j) =>
+        session.ids.has(j.id) &&
+        (!session.continuous ||
+          j.state === "claimed" ||
+          j.state === "unknown" ||
+          (j.state === "accepted" && j.deadline <= this.now().toISOString())),
+    );
+  }
   private stopRelay() {
     this.relay?.close();
     delete this.relay;
@@ -634,12 +668,13 @@ export class Conversations {
       };
       await this.observe(sample);
       desk.last = sample;
+      session.observed = at;
       const full = (running(sample.agents)?.length ?? 0) >= 5;
       if (full)
         for (const j of jobs)
           if (
             j.state === "draft" ||
-            (j.id === session.id &&
+            (session.ids.has(j.id) &&
               j.state === "claimed" &&
               j.deadline > this.now().toISOString())
           )
@@ -656,8 +691,15 @@ export class Conversations {
         reason: this.check(target, data.jobs),
       };
     }
+    const blocker = this.blockedBy(jobs);
     if (action === "peek") {
-      if (session.id) return { ok: true, state: "claimed", id: session.id };
+      if (blocker)
+        return {
+          ok: true,
+          state: visibleState(blocker, this.now()),
+          id: blocker.id,
+        };
+      if (session.paused) return { ok: false, state: "paused" };
       const first = jobs.find(
         (j) => j.state === "draft" && j.deadline > this.now().toISOString(),
       );
@@ -668,11 +710,16 @@ export class Conversations {
     const job = jobs.find((j) => j.id === id);
     if (!job) return { ok: false };
     if (action === "take") {
-      if (session.id || job.state !== "draft" || this.check(target, data.jobs))
+      if (
+        blocker ||
+        session.paused ||
+        job.state !== "draft" ||
+        this.check(target, data.jobs)
+      )
         return { ok: false };
       const packet = await this.claim({ ...target, id: job.id }, true);
       if (!packet) return { ok: false };
-      session.id = packet.id;
+      session.ids.add(packet.id);
       if (this.check(target, data.jobs, job.id)) return { ok: false };
       this.observations.delete(target.agency);
       return {
@@ -685,17 +732,9 @@ export class Conversations {
         body: packet.body,
       };
     }
-    if (session.id !== job.id) return { ok: false };
+    if (!session.ids.has(job.id)) return { ok: false };
     if (action === "status")
-      return {
-        ok: true,
-        id,
-        state:
-          (job.state === "claimed" || job.state === "accepted") &&
-          job.deadline <= this.now().toISOString()
-            ? "unknown"
-            : job.state,
-      };
+      return { ok: true, id, state: visibleState(job, this.now()) };
     const payload = fields(args["payload"]);
     if (
       payload["id"] !== id ||
@@ -707,11 +746,16 @@ export class Conversations {
     const address = { ...target, id: job.id };
     if (
       action === "accept" &&
+      !session.paused &&
       job.state === "claimed" &&
       job.deadline > this.now().toISOString() &&
+      Date.parse(session.observed) >= Date.parse(job.deadline) - 60000 &&
       !this.check(target, data.jobs, job.id)
-    )
-      return { ok: await this.result({ ...address, state: "accepted" }) };
+    ) {
+      const ok = await this.result({ ...address, state: "accepted" });
+      this.observations.delete(target.agency);
+      return { ok };
+    }
     if (action === "refuse")
       return { ok: await this.result({ ...address, state: "refused" }) };
     const answer = payload["answer"];
@@ -764,14 +808,24 @@ export class Conversations {
       };
     }
     const action = args["action"];
-    if (action === "relay" || action === "disconnect") {
+    if (
+      action === "relay" ||
+      action === "disconnect" ||
+      action === "pause" ||
+      action === "resume"
+    ) {
       if (
         p.agency !== "chatgpt-dot" ||
         args["confirmed"] !== true ||
         desks.some((x) => x.agency === p.agency && !same(x, target))
       )
         throw new ServiceRefusal("Dot 本人の席を確認してください。");
-      if (action === "disconnect") this.stopRelay();
+      if (action === "pause" || action === "resume") {
+        if (!this.relay?.continuous || !same(target, this.relay.target))
+          throw new ServiceRefusal("この席の継続窓口を確認してください。");
+        this.relay.paused = action === "pause";
+        this.observations.delete(target.agency);
+      } else if (action === "disconnect") this.stopRelay();
       else {
         const folder = args["folder"];
         if (!openRelay || this.relay || typeof folder !== "string")
@@ -783,7 +837,14 @@ export class Conversations {
             this.receive(target, body),
           );
           this.observations.delete(p.agency);
-          this.relay = { target, close };
+          this.relay = {
+            target,
+            close,
+            continuous: args["continuous"] === true,
+            paused: false,
+            ids: new Set(),
+            observed: "",
+          };
         } catch {
           throw new ServiceRefusal(
             "空の専用フォルダとWindowsの窓口を確認してください。",
@@ -829,6 +890,10 @@ export class Conversations {
         };
         await this.observe(sample);
         desk.last = this.observations.get(p.agency)!;
+        const reason = dedicatedRefusal(desk.last, this.now().getTime());
+        if (reason)
+          for (const j of data.jobs)
+            if (same(target, j) && j.state === "draft") refuse(j, reason);
       }
       try {
         await this.save(data);
@@ -933,11 +998,22 @@ export class Conversations {
       this.now().getTime() - Date.parse(live.at) < 60000,
     );
     const relay = this.relay !== undefined && same(this.relay.target, target);
+    const session = relay ? this.relay : undefined;
+    const blocker = session ? this.blockedBy(jobs) : undefined;
     const last = desk.last;
     const count = running(last?.agents)?.length ?? null;
     return {
       panel: {
         relay,
+        continuous: session?.continuous ?? false,
+        paused: session?.paused ?? false,
+        observed: session?.observed ?? "",
+        handoffs: session
+          ? jobs
+              .filter((j) => session.ids.has(j.id))
+              .slice(-10)
+              .map((j) => ({ id: j.id, state: visibleState(j, this.now()) }))
+          : [],
         url: desk.url,
         items,
         last: last ?? null,
@@ -945,9 +1021,14 @@ export class Conversations {
         pc: running(last?.pcTasks)?.length ?? null,
         reserved: this.reservations(last, jobs) - (count ?? 0),
         fresh,
-        reason:
-          relay && this.relay?.id
-            ? "PC窓口で1件確保済みです。"
+        reason: session?.paused
+          ? "新規受付を停止中です。"
+          : blocker
+            ? visibleState(blocker, this.now()) === "unknown"
+              ? "送信結果を同じIDで照合してください。"
+              : session?.continuous
+                ? "親Dotの受理・拒否待ちです。"
+                : "単発窓口で1件確保済みです。"
             : !desk.url && !relay
               ? "普段の会話URLを登録してください。"
               : !fresh

@@ -379,13 +379,34 @@ export function mountConversationDesk(
   );
   url.hidden = true;
   actions.append(url);
-  const relay = fold("接続PCから親Dotへ1件だけ渡す");
-  const folder = input(relay, "非共有の空フォルダ（毎回新しい絶対パス）");
+  const relay = fold("接続PCのDot窓口を設定");
+  const folder = input(relay, "専用の非共有フォルダ（開設時に空の絶対パス）");
   const open = confirmAction(
-    "この席で窓口を開く",
+    "単発で1件だけ開く",
     "指定フォルダを読める担当がDotの下書き1件を取得し、観測・回答を取り次げます。非共有の場所か確認してください。",
     () => void run("relay", { confirmed: true, folder: folder.value.trim() }),
   );
+  const continuous = confirmAction(
+    "継続して受け付ける",
+    "この席の下書きを、会社の今回の起動中に限り、同じフォルダを読める担当へ1件ずつ渡します。親Dotを自動で呼び出す機能はありません。専用の非共有フォルダを確認してください。",
+    () =>
+      void run("relay", {
+        confirmed: true,
+        continuous: true,
+        folder: folder.value.trim(),
+      }),
+  );
+  const pause = confirmAction(
+    "新規受付を停止",
+    "受け取った依頼への回答・拒否は引き続き照合できます。",
+    () => void run("pause", { confirmed: true }),
+  );
+  const resume = confirmAction(
+    "受付を再開",
+    "再度親Dotの確認が必要です。",
+    () => void run("resume", { confirmed: true }),
+  );
+  const transfers = el("div");
   const close = confirmAction(
     "PC窓口を閉じる",
     "Dotの受け取りを停止します。未解決の依頼は社長が同じIDで照合してください。",
@@ -397,7 +418,11 @@ export function mountConversationDesk(
       "受渡担当の判断・実装は禁止。親Dotが確認・判断します。閉じると再取得できません。未解決の回答は社長がIDを照合してください。",
     ),
     open,
+    continuous,
+    pause,
+    resume,
     close,
+    transfers,
   );
   if (dot) actions.append(relay);
   let key = "";
@@ -412,11 +437,24 @@ export function mountConversationDesk(
     )
       clearPacket();
     update?.(p.items);
-    open.hidden = folder.disabled = form.hidden = Boolean(p.relay);
+    open.hidden =
+      continuous.hidden =
+      folder.disabled =
+      form.hidden =
+        Boolean(p.relay);
+    pause.hidden = !p.continuous || p.paused;
+    resume.hidden = !p.continuous || !p.paused;
+    transfers.replaceChildren(
+      ...(p.handoffs ?? []).map((x) =>
+        el("p", (states[x.state] ?? unknown) + "　" + x.id),
+      ),
+    );
     close.hidden = !p.relay;
     relay.querySelector("summary")!.textContent = p.relay
-      ? "PC窓口を開いています・1件限定"
-      : "接続PCから親Dotへ1件だけ渡す";
+      ? "PC窓口・" +
+        (p.continuous ? (p.paused ? "新規受付停止中" : "継続受付") : "単発") +
+        "（停止・解除と履歴）"
+      : "接続PCのDot窓口を設定";
     const o = p.last,
       c = o?.dedicated;
     const title = el(
@@ -453,6 +491,21 @@ export function mountConversationDesk(
       status.querySelector("details")?.open,
     );
     status.replaceChildren(title, count);
+    if (p.relay)
+      status.append(
+        el(
+          "p",
+          (p.paused ? "新規停止中" : p.continuous ? "継続窓口" : "単発窓口") +
+            "　" +
+            (p.observed
+              ? "親Dot申告 " + time(p.observed)
+              : "開設済み・親Dot未確認") +
+            "　" +
+            (p.handoffs.length
+              ? "直近 " + states[p.handoffs.at(-1)!.state]
+              : "受け渡しなし"),
+        ),
+      );
     if (!dot) {
       status.append(
         el(

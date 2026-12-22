@@ -946,9 +946,17 @@ export class CompanyService {
               input &&
               typeof input === "object" &&
               "action" in input &&
-              ["observe", "refuse", "answer"].includes(String(input.action))
+              reply &&
+              typeof reply === "object" &&
+              "ok" in reply &&
+              reply.ok === true &&
+              (["refuse", "answer"].includes(String(input.action)) ||
+                (input.action === "observe" &&
+                  "active" in reply &&
+                  typeof reply.active === "number" &&
+                  reply.active >= 5))
             )
-              await this.deliverNotices().catch(() => undefined);
+              await this.deliverNotices("chatgpt-dot").catch(() => undefined);
             return reply;
           },
           this.dotListener,
@@ -959,9 +967,16 @@ export class CompanyService {
       body &&
       typeof body === "object" &&
       "action" in body &&
-      ["reply", "cancel", "unsent"].includes(String(body.action))
+      (["reply", "cancel", "unsent"].includes(String(body.action)) ||
+        (body.action === "observe" &&
+          "agency" in body &&
+          body.agency === "claude-duet"))
     )
-      await this.deliverNotices();
+      await this.deliverNotices(
+        "agency" in body && body.agency === "claude-duet"
+          ? "claude-duet"
+          : "chatgpt-dot",
+      );
     return answer;
   }
   conversationPort() {
@@ -7026,7 +7041,7 @@ export class CompanyService {
    * notices are kept in the company's records until answered, so neither a
    * restart nor a plan running out loses one.
    */
-  async deliverNotices(): Promise<void> {
+  async deliverNotices(only?: "chatgpt-dot" | "claude-duet"): Promise<void> {
     // Kept for after a booked restart (ADR 0150).
     if (await this.restartHeld()) return;
     if (!this.child)
@@ -7041,6 +7056,12 @@ export class CompanyService {
       const everybody = await this.store.employees();
       const assigner = everybody.find((one) => one.id === notice.to);
       const ended = await this.store.turn(notice.turnId);
+      if (
+        only &&
+        (!ended?.outsideRequestId ||
+          everybody.find((one) => one.id === ended.employeeId)?.agency !== only)
+      )
+        continue;
       if (
         !assigner ||
         !ended ||
@@ -10598,7 +10619,12 @@ export class CompanyService {
         409,
       );
     }
-    await this.store.setLeave(profile.id, on);
+    if (on && profile.tool === "outside")
+      await this.outside.serial(async () => {
+        this.outside.conversations.revokeRelay(profile.id);
+        await this.store.setLeave(profile.id, on);
+      });
+    else await this.store.setLeave(profile.id, on);
     await this.store.appendLog({
       from: OWNER_SPEAKER,
       to: EVERYBODY,
@@ -11060,6 +11086,10 @@ export class CompanyService {
       kind: "note",
       text: "社長があなたを解雇しました。記憶は元社員の記録として残ります。",
     });
+    if (profile.tool === "outside")
+      await this.outside.serial(async () => {
+        this.outside.conversations.revokeRelay(profile.id);
+      });
     if (!(await this.store.dismiss(profile.id))) {
       throw new ServiceRefusal("その社員は見つかりません。", 404);
     }

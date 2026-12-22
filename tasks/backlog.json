@@ -13319,6 +13319,56 @@
         "One claimed packet with private short-lived manual fallback",
         "Refresh credit and activity with explicit owner confirmation"
       ]
+    },
+    {
+      "id": "CO-197",
+      "evidence": [
+        "In-memory single and continuous relay tests, three independent IDs, fresh reservation checks, immediate attributed notifications and distinct Duet refusal reasons."
+      ],
+      "status": "done",
+      "priority": 418,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-197"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0184-dot-relay.md",
+        "docs/decisions/0185-verified-conversation-copy.md"
+      ],
+      "title": "Continuous owner-selected Dot relay during the office session",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-196"],
+      "outcome": "One scoped relay admits independent handoffs with a fresh parent roster before each step",
+      "scope": [
+        "Relay session, reservation reconciliation, notices and desk status"
+      ],
+      "non_goals": [
+        "Operational startup, external automation or unattended revival without a verified private directory"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Single mode stays available, continuous mode blocks unresolved delivery and duplicate IDs",
+        "Report precise weekly, daily and expiration refusals to colleagues"
+      ]
     }
   ]
 }

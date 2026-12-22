@@ -795,8 +795,17 @@ for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
           name: worker.name,
           message: "調査の相談",
         });
+      if (agency === "claude-duet") {
+        await observe({ dedicated: { ...credit, used: 50000 } });
+        assert.match(
+          (await service.talk(worker.id, { text: "追加" })).turn.error,
+          /残り0/u,
+        );
+        await assert.rejects(call("copy", { id: "absent", reviewed: true }));
+        await observe({ dedicated: null });
+      }
       assert.match((await ask()).reason, /下書き/u);
-      const id = (await store.latestTurn(worker.id))!.id;
+      const id = (await call("view")).panel!.items[0]!.id;
       assert.match((await ask()).reason, /同じ依頼/u);
       await assert.rejects(call("copy", { id, reviewed: true }));
       await assert.rejects(call("view", { room: "wrong" }));
@@ -815,12 +824,6 @@ for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
         await assert.rejects(
           observe({ dedicated: { ...credit, source: "estimate" } }),
         );
-        await observe({ dedicated: { ...credit, used: 50000 } });
-        assert.match(
-          (await service.talk(worker.id, { text: "追加" })).turn.error,
-          /残り0/u,
-        );
-        await assert.rejects(call("copy", { id, reviewed: true }));
       }
       await observe();
       const again = f.boot(),
@@ -1070,4 +1073,133 @@ test("Dot relay rejects wrong seat, unsafe folders, substitution and stale handl
   const { link } = await import("node:fs/promises");
   await link(path, join(folder, "copy"));
   await assert.rejects(send("peek"));
+});
+
+test("continuous Dot relay admits independent work only after a fresh decision and reconciles by ID", async (t) => {
+  const { f, call, folder, send, observe } = await fakeDot(t);
+  const { asker, token } = await colleague(f);
+  const { service, worker, store } = f;
+  const open = await call("relay", {
+    confirmed: true,
+    folder,
+    continuous: true,
+  });
+  assert.equal(open.panel!.continuous, true);
+  assert.equal(open.panel!.observed, "");
+  assert.deepEqual(await send("peek"), { ok: true, state: "empty" });
+  assert.equal(f.bridge.started.length, 0);
+  async function ask(message: string) {
+    assert.match(
+      (await service.askColleague(token, { name: worker.name, message }))
+        .reason,
+      /下書き/u,
+    );
+    return (await call("view")).panel!.items.find(
+      (item) => item.body === message,
+    )!.id;
+  }
+  const first = await ask("相談1"),
+    second = await ask("相談2"),
+    third = await ask("相談3");
+  const decide = (action: string, id: string, answer?: string) =>
+    send(action, id, { agency: "chatgpt-dot", id, action, answer });
+  const sample = async (sec: number, n = 0) => {
+    f.advance(1000);
+    assert.equal(
+      (
+        await observe(
+          new Date(
+            Date.parse("2026-01-01T00:00:00Z") + sec * 1000,
+          ).toISOString(),
+          n,
+        )
+      ).ok,
+      true,
+    );
+  };
+  await sample(1, 3);
+  assert.equal((await send("take", first)).id, first);
+  await sample(2, 3);
+  assert.equal((await send("take", second)).ok, false);
+  assert.equal((await decide("accept", first)).ok, true);
+  assert.equal((await send("take", second)).ok, false);
+  await sample(3, 3);
+  assert.equal((await send("take", first)).ok, false);
+  assert.equal((await send("take", second)).ok, true);
+  await sample(4, 3);
+  assert.equal((await decide("accept", second)).ok, true);
+  assert.equal((await call("view")).panel!.reserved, 2);
+  await sample(5, 3);
+  assert.equal((await send("take", third)).ok, false);
+  await call("pause", { confirmed: true });
+  assert.equal((await send("take", third)).ok, false);
+  assert.equal((await decide("answer", second, "二番目")).ok, true);
+  await service.idle();
+  assert.equal(
+    (await store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + second,
+    ).length,
+    1,
+  );
+  assert.equal((await decide("answer", second, "重複")).ok, false);
+  assert.equal((await send("status", first)).state, "accepted");
+  await call("resume", { confirmed: true });
+  assert.equal((await send("take", third)).ok, false);
+  await sample(6, 3);
+  assert.equal((await send("take", third)).ok, true);
+  f.advance(61000);
+  assert.equal((await send("peek")).state, "unknown");
+  assert.equal((await send("take", third)).ok, false);
+  assert.equal((await decide("answer", third, "遅れて照合")).ok, true);
+  await service.idle();
+  assert.equal((await decide("answer", first, "一番目")).ok, true);
+  await service.idle();
+  assert.equal((await store.turn("outside-" + first))?.reply, "一番目");
+  assert.equal((await store.turn("outside-" + second))?.reply, "二番目");
+  assert.equal((await store.turn("outside-" + third))?.reply, "遅れて照合");
+  assert.deepEqual(await send("peek"), { ok: true, state: "empty" });
+  const panel = (await call("view")).panel!;
+  assert.equal(panel.reserved, 0);
+  assert.equal(panel.handoffs.length, 3);
+  assert.equal(
+    (await manualDesk(f, f.boot().service).call("view")).panel!.relay,
+    false,
+  );
+  await f.service.setLeave(worker.id, { onLeave: true });
+  await f.service.setLeave(worker.id, { onLeave: false });
+  assert.equal((await call("view")).panel!.relay, false);
+});
+test("Duet tells the colleague which dedicated condition blocked their draft immediately", async (t) => {
+  const f = await fixture("claude-duet", true);
+  t.after(f.close);
+  const { service, worker, store } = f,
+    { asker, token } = await colleague(f),
+    { call, observe, credit } = manualDesk(f);
+  await service.setConversations({ on: true });
+  const ask = () =>
+    service.askColleague(token, { name: worker.name, message: "実装相談" });
+  for (const [change, reason] of [
+    [{ used: 50000 }, /週次枠.*残り0/u],
+    [
+      { day: { remaining: 0, resetsAt: "2026-01-02T00:00:00Z" } },
+      /24時間枠.*残り0/u,
+    ],
+    [{ expiresAt: "2025-12-31T23:00:00Z" }, /特典期限/u],
+  ] as const) {
+    await observe();
+    assert.match((await ask()).reason, /下書き/u);
+    const id = (await call("view")).panel!.items.find(
+      (x) => x.state === "draft",
+    )!.id;
+    await observe({ dedicated: { ...credit, ...change } });
+    await service.idle();
+    await assert.rejects(call("copy", { id, reviewed: true }));
+    assert.match((await store.turn("outside-" + id))!.error, reason);
+    const notices = (await store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    );
+    assert.equal(notices.length, 1);
+    assert.match(notices[0]!.said, reason);
+    assert.match((await ask()).reason, reason);
+  }
 });
