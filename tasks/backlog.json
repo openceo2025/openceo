@@ -13795,6 +13795,57 @@
       "acceptance_criteria": [
         "Only confirmed idle upgrades, busy and unknown continue startup, explicit opt-out takes precedence"
       ]
+    },
+    {
+      "id": "CO-207",
+      "evidence": [
+        "45 offline outside-service tests passed, including five Duet draft cases. ADR 0195. No live adapter."
+      ],
+      "status": "done",
+      "priority": 428,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-207"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/development/duet-through-openceo.md",
+        "docs/development/outside-agents-plan.md",
+        "docs/decisions/0182-owner-conversation-delivery.md"
+      ],
+      "title": "Deliver Duet requests through a restricted draft port",
+      "allowed_paths": [
+        "packages/integrations/company/src/duet-drafts.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "docs/decisions/0195-duet-drafts.md",
+        "docs/development/duet-through-openceo.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-206"],
+      "outcome": "One eligible request and verified draft reply through a fake adapter",
+      "scope": ["Opt-in native adult Duet handoff and fake roundtrip"],
+      "non_goals": [
+        "Live access, broad mailbox access, sending, UI and schedules"
+      ],
+      "invariants": ["INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Require fresh official usage and local owner binding",
+        "Never resend uncertain jobs or trust a subject alone"
+      ]
     }
   ]
 }

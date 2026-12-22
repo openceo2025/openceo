@@ -1,3 +1,4 @@
+import type { Binding, DuetDraftPort } from "./duet-drafts.ts";
 import {
   delegation,
   implementationRequest,
@@ -1047,6 +1048,25 @@ export class CompanyService {
           : "chatgpt-dot",
       );
     return answer;
+  }
+  // In-process owner composition only. Never registered as a company route or employee tool.
+  configureDuetDrafts(
+    connection: { binding: Binding; port: DuetDraftPort } | null,
+  ) {
+    this.refuseInChildRoom();
+    const c = this.outside.conversations;
+    return this.outside.serial(async () => {
+      c.stopDuet();
+      if (connection) await c.connectDuet(connection.binding, connection.port);
+    });
+  }
+  async refreshDuetDrafts() {
+    this.refuseInChildRoom();
+    const changed = await this.outside
+      .serial(() => this.outside.conversations.syncDuet())
+      .catch(() => false);
+    if (changed) this.notifyOutside("claude-duet");
+    return changed;
   }
   conversationPort() {
     this.refuseInChildRoom();
@@ -4546,6 +4566,16 @@ export class CompanyService {
           ...(ask.source?.origin === "schedule" ? { system: true } : {}),
           source: ask.source ?? { origin: from ? "colleague" : "owner" },
         });
+        if (
+          profile.agency === "claude-duet" &&
+          !this.child &&
+          turn.status === "completed"
+        ) {
+          const work = this.refreshDuetDrafts()
+            .then(() => undefined)
+            .finally(() => this.dispatches.delete(work));
+          this.dispatches.add(work);
+        }
         return { turn, done: Promise.resolve() };
       });
     }

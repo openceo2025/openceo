@@ -1,3 +1,14 @@
+import {
+  digest,
+  duetUrl,
+  envelope,
+  reconcile,
+  safeText,
+  usageUrl,
+  type Binding,
+  type DuetDraftPort,
+  type Receipt,
+} from "./duet-drafts.ts";
 import type { FixedRelay } from "./dot-private.ts";
 export type OpenRelay = (
   folder: string,
@@ -78,6 +89,8 @@ export interface Observation extends Target {
   } | null;
 }
 interface Job extends Address {
+  route?: string;
+  gmail?: Receipt;
   state:
     | "draft"
     | "waiting"
@@ -129,6 +142,14 @@ function utc(s: unknown) {
 function validJob(j: Job) {
   return (
     Boolean(j) &&
+    (j.route === undefined || /^[a-f0-9]{64}$/u.test(j.route)) &&
+    (j.gmail === undefined ||
+      (Boolean(j.route) &&
+        j.agency === "claude-duet" &&
+        j.state !== "draft" &&
+        /^[a-f0-9-]{36}$/u.test(j.gmail.nonce) &&
+        Boolean(utc(j.gmail.at)) &&
+        /^[a-f0-9]{64}$/u.test(j.gmail.hash))) &&
     agency(j.agency) &&
     typeof j.id === "string" &&
     /^[a-f0-9-]{36}$/u.test(j.id) &&
@@ -240,6 +261,7 @@ export class Conversations {
     await this.save({ ...data, on });
     if (!on) {
       this.stopRelay();
+      this.stopDuet();
       this.observations.clear();
     }
     return { on };
@@ -317,6 +339,8 @@ export class Conversations {
       jobs: (await this.read()).jobs.map((j) => {
         const job = { ...j };
         delete job.answer;
+        delete job.route;
+        delete job.gmail;
         if (this.now().toISOString() >= j.deadline) {
           if (job.state === "waiting")
             refuse(job, "本人の会話の受理期限が過ぎました。");
@@ -398,6 +422,171 @@ export class Conversations {
     }
     return "";
   }
+  private gmail?: { binding: Binding; port: DuetDraftPort } | undefined;
+  async connectDuet(binding: Binding, port: DuetDraftPort) {
+    const b = Object.freeze({ ...binding });
+    if (
+      !this.manual ||
+      !(await this.enabled()) ||
+      b.agency !== "claude-duet" ||
+      b.employeeId !== b.destination ||
+      b.url !== duetUrl ||
+      !/^[a-zA-Z0-9_-]{1,80}$/u.test(b.account) ||
+      !matches(await this.store.employee(b.employeeId), b) ||
+      (await this.store.onLeave()).includes(b.employeeId) ||
+      port.authorized(b) !== true
+    )
+      throw new ServiceRefusal("Duet の接続権限と席を確認してください。");
+    this.gmail = { binding: b, port };
+  }
+  stopDuet() {
+    this.gmail = undefined;
+  }
+  private route(t: TurnView, b: Binding) {
+    return digest(
+      b.account,
+      b.employeeId,
+      b.room,
+      b.destination,
+      b.url,
+      t.id,
+      t.from ?? null,
+      t.source?.origin,
+      t.said,
+    );
+  }
+  private eligible(t: TurnView) {
+    return (
+      !t.system &&
+      (t.from
+        ? t.source?.origin === "colleague"
+        : t.source?.origin === "owner") &&
+      safeText(t.said)
+    );
+  }
+  async syncDuet() {
+    if (!this.gmail || !(await this.enabled())) return false;
+    const { binding: b, port } = this.gmail;
+    const data = await this.read();
+    const open = data.jobs.filter(
+      (j) =>
+        j.agency === "claude-duet" &&
+        !["answered", "refused"].includes(j.state),
+    );
+    const j =
+      open.find((x) => x.state !== "draft") ??
+      open.find((x) => x.route && same(x, b));
+    if (!j || !j.route || !same(j, b) || port.authorized(b) !== true)
+      return false;
+    const t = await this.store.turn(j.id);
+    if (
+      !t ||
+      !this.eligible(t) ||
+      this.route(t, b) !== j.route ||
+      (await this.invalid(j, t, Boolean(j.gmail))) ||
+      (t.from && (await this.store.onLeave()).includes(t.from))
+    )
+      return false;
+    if (!j.gmail) {
+      if (j.state !== "draft" || port.mayExport(t.said) !== true) return false;
+      const sample = port.usage();
+      if (
+        !sample ||
+        sample.source !== usageUrl ||
+        sample.account !== b.account ||
+        !utc(sample.at)
+      )
+        return false;
+      if (
+        data.jobs.some(
+          (x) => x.gmail && Date.parse(x.gmail.at) >= Date.parse(sample.at),
+        )
+      )
+        return false;
+      const age = this.now().getTime() - Date.parse(sample.at);
+      if (age < 0 || age >= 60000) return false;
+      const o: Observation = {
+        agency: b.agency,
+        employeeId: b.employeeId,
+        room: b.room,
+        destination: b.destination,
+        at: sample.at,
+        connected: true,
+        source: usageUrl,
+        dedicated: sample.dedicated ?? null,
+      };
+      const c = o.dedicated;
+      if (!c || typeof c.nativeCodingOnly !== "boolean") return false;
+      const reason = dedicatedRefusal(o, this.now().getTime());
+      if (
+        reason ||
+        (units(c.used) !== null &&
+          units(c.limit) !== null &&
+          c.used! >= c.limit!)
+      ) {
+        refuse(j, reason || "Duet の専用週次枠は残り0です。");
+        await this.save(data);
+        return true;
+      }
+      if (
+        c.limit === null ||
+        c.used === null ||
+        c.remaining !== c.limit - c.used ||
+        !c.day
+      )
+        return false;
+      const until = Math.min(
+        Date.parse(o.at) + 60000,
+        Date.parse(c.expiresAt),
+        Date.parse(c.resetsAt),
+        c.day === "none" ? Infinity : Date.parse(c.day.resetsAt),
+      );
+      if (!(until > this.now().getTime())) return false;
+      // Scope the automatic observation to this claim. It must not enable manual copying.
+      const previous = this.observations.get(b.agency);
+      let prepared: ReturnType<typeof envelope> | undefined;
+      try {
+        await this.observe(o);
+        await this.claim({ ...b, id: j.id }, true, (packet) => {
+          prepared = envelope(j.id, o.at, formatRequest(packet));
+          return prepared.receipt;
+        });
+      } finally {
+        if (previous) this.observations.set(b.agency, previous);
+        else this.observations.delete(b.agency);
+      }
+      if (!prepared) return false;
+
+      if (
+        port.authorized(b) !== true ||
+        port.mayExport(t.said) !== true ||
+        this.now().getTime() >= until ||
+        this.now().getTime() < Date.parse(o.at)
+      )
+        return false;
+      // The durable claim already includes the nonce. Never retry even if this throws.
+      port.create(prepared.draft, until);
+    }
+    if (port.authorized(b) !== true) return false;
+
+    const current = await this.read(),
+      job = current.jobs.find((x) => x.id === j.id);
+    if (
+      !job?.gmail ||
+      job.route !== j.route ||
+      (j.gmail && job.gmail.nonce !== j.gmail.nonce) ||
+      port.authorized(b) !== true
+    )
+      return false;
+    const pinned = job.gmail.draftId;
+    const text = reconcile(port, b.account, job.id, job.gmail);
+    if (!pinned && job.gmail.draftId) {
+      await this.save(current);
+    }
+    const reply = readAnswer(text, job);
+    if (!reply || port.authorized(b) !== true) return false;
+    return this.result({ ...b, id: j.id, ...reply }, true);
+  }
   async place(p: HiredEmployee, t: TurnView) {
     const data = await this.read();
     if (!agency(p.agency)) throw new ServiceRefusal("派遣元が違います。");
@@ -438,6 +627,9 @@ export class Conversations {
       data.jobs.push({
         ...target,
         id: t.id,
+        ...(this.gmail && same(target, this.gmail.binding) && this.eligible(t)
+          ? { route: this.route(t, this.gmail.binding) }
+          : {}),
         state: this.manual ? "draft" : "waiting",
         deadline: new Date(
           this.now().getTime() + (this.manual ? 86400000 : 60000),
@@ -448,7 +640,13 @@ export class Conversations {
     await this.store.saveTurn(receipt);
     return receipt;
   }
-  async claim(target: Target & { id?: string }, manual = false) {
+  async claim(
+    target: Target & { id?: string },
+    manual = false,
+    stamp?: (
+      packet: Address & { instructions: string; body: string },
+    ) => Receipt,
+  ) {
     const data = await this.read();
     const matches = data.jobs.filter(
       (x) =>
@@ -468,9 +666,8 @@ export class Conversations {
     }
     j.state = "claimed";
     j.deadline = new Date(this.now().getTime() + 60000).toISOString();
-    await this.save(data);
     const { agency, employeeId, room, destination, id } = j;
-    return {
+    const packet = {
       agency,
       employeeId,
       room,
@@ -483,6 +680,13 @@ export class Conversations {
           ? "同時サブエージェントは全体で最大5体。稼働5体なら同僚からの依頼を断る。1依頼につき最大1体。"
           : "特典を使い切ると通常枠へ移る可能性があるため、不足する前に中止してください。Duet 本人内のコーディングのみ。高速モードや追加クレジットが必要な長文設定など、専用枠の対象外は使わない。Claude Code への転送や Cowork は禁止。週次と24時間制限を再確認し専用クレジットだけを使用。残が0、不明、期限切れなら断り、別枠や追加課金を使わない。"),
     };
+    if (stamp) {
+      if (!this.gmail || this.route(t, this.gmail.binding) !== j.route)
+        return null;
+      j.gmail = stamp(packet);
+    }
+    await this.save(data);
+    return packet;
   }
   async invalid(j: Job, t: TurnView | null, reconciling = false) {
     if (!reconciling && this.now().toISOString() >= j.deadline)
@@ -511,11 +715,13 @@ export class Conversations {
       state: "accepted" | "answered" | "refused" | "unknown";
       answer?: string;
     },
+    gmail = false,
   ) {
     const data = await this.read();
     const j = data.jobs.find((x) => x.id === r.id && same(x, r));
     if (
       !j ||
+      Boolean(j.gmail) !== gmail ||
       !(
         j.state === "claimed" ||
         j.state === "unknown" ||
@@ -634,6 +840,7 @@ export class Conversations {
     opened: number;
   };
   async revokeRelay(employeeId: string) {
+    if (this.gmail?.binding.employeeId === employeeId) this.stopDuet();
     if (this.relay?.target.employeeId === employeeId) this.stopRelay();
     const data = await this.read();
     const desk = data.desks?.find(
@@ -1110,6 +1317,7 @@ export class Conversations {
           );
       } else if (
         action === "unsent" &&
+        !job.gmail &&
         args["confirmed"] === true &&
         (job.state === "claimed" || job.state === "unknown")
       ) {

@@ -1,3 +1,4 @@
+import type { Evidence, DuetDraftPort } from "./duet-drafts.ts";
 import type { VerifyPrivate } from "./dot-private.ts";
 import { duplexPair } from "node:stream";
 import { exchange, serveOne } from "./dot-relay.ts";
@@ -1637,4 +1638,231 @@ test("a backlog for one busy employee stays intact and needs one history scan pe
   assert.equal(scans.mock.callCount(), 1);
   assert.deepEqual(await store.notices(), notices);
   assert.equal(f.bridge.started.length, 0);
+});
+
+async function fakeDrafts(t: TestContext) {
+  const f = await fixture("claude-duet", true);
+  t.after(f.close);
+  await f.service.setConversations({ on: true });
+  const binding = {
+    employeeId: f.worker.id,
+    agency: "claude-duet",
+    destination: f.worker.id,
+    room: "main",
+    url: "https://claude.ai/duet",
+    account: "test-account",
+  } as const;
+  const sample: NonNullable<ReturnType<DuetDraftPort["usage"]>> = {
+    source: "https://claude.ai/settings/usage",
+    at: "2026-01-01T00:00:00Z",
+    account: binding.account,
+    dedicated: { ...manualDesk(f).credit, remaining: 48766, day: "none" },
+  };
+  const drafts: Evidence[] = [],
+    replies: Evidence[] = [];
+  const state = { connected: true, fail: false, allowed: true };
+  const port: DuetDraftPort = {
+    authorized: (b) => b.account === binding.account && state.connected,
+    mayExport: () => state.allowed,
+    usage: () => sample,
+    create(draft) {
+      drafts.push({
+        ...draft,
+        draftId: "request",
+        messageId: "first",
+        state: "draft",
+        origin: "local",
+      });
+      if (state.fail) throw Error("unknown");
+    },
+    inspect: (req, reply) => ({
+      account: binding.account,
+      requests: drafts.filter((d) => d.subject === req),
+      replies: replies.filter((d) => d.subject === reply),
+    }),
+  };
+  const connect = (s = f.service) => s.configureDuetDrafts({ binding, port });
+  await connect();
+  function answer(id: string) {
+    const d = drafts[0]!;
+    const reply: Evidence = {
+      ...d,
+      subject: d.subject.replace("Duet ", "Duet Reply "),
+      draftId: "reply",
+      messageId: "second",
+      origin: "native-duet",
+      text: "OpenCEO claude-duet " + id + " 回答\n合成の回答",
+    };
+    replies.push(reply);
+    return reply;
+  }
+  return {
+    ...f,
+    connect,
+    sample,
+    drafts,
+    replies,
+    state,
+    answer,
+    binding,
+    port,
+  };
+}
+test("Duet drafts: colleague request, no recipients, one authenticated result and notice", async (t) => {
+  const f = await fakeDrafts(t);
+  const { asker, token } = await colleague(f);
+  await f.service.askColleague(token, {
+    name: f.worker.name,
+    message: "例の関数を実装",
+  });
+  await f.service.idle();
+  assert.equal(f.drafts.length, 1);
+  const d = f.drafts[0]!;
+  assert.deepEqual([d.to, d.cc, d.bcc, d.attachments], [[], [], [], []]);
+  assert.match(
+    d.text,
+    /【固定指示】[\s\S]*【依頼本文・JSON文字列】\n"例の関数を実装"/u,
+  );
+  const id = d.subject.split(" ")[2]!;
+  f.answer(id);
+  await Promise.all([
+    f.service.refreshDuetDrafts(),
+    f.service.refreshDuetDrafts(),
+  ]);
+  await f.service.idle();
+  assert.equal((await f.store.turn("outside-" + id))?.reply, "合成の回答");
+  assert.equal(
+    (await f.store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    ).length,
+    1,
+  );
+  assert.equal(f.drafts.length, 1);
+});
+test("Duet drafts: ambiguous creation, restart, tampering and late exact answer", async (t) => {
+  const f = await fakeDrafts(t);
+  f.state.fail = true;
+  const { turn } = await f.service.talk(f.worker.id, { text: "例を実装" });
+  await f.service.idle();
+  assert.equal(f.drafts.length, 1);
+  f.advance(70000);
+  const s = f.boot().service;
+  await assert.rejects(
+    manualDesk(f, s).call("unsent", { id: turn.id, confirmed: true }),
+  );
+  assert.equal(await s.refreshDuetDrafts(), false);
+  await f.connect(s);
+  const r = f.answer(turn.id),
+    d = f.drafts[0]!;
+  const clean = { ...r };
+  for (const bad of [
+    { to: ["x"] },
+    { cc: ["x"] },
+    { bcc: ["x"] },
+    { attachments: ["x"] },
+    { state: "sent" },
+    { origin: "local" },
+    { text: r.text.replace(turn.id, "wrong") },
+  ]) {
+    Object.assign(r, bad);
+    assert.equal(await s.refreshDuetDrafts(), false);
+    Object.assign(r, clean);
+  }
+  f.replies.push(r);
+  assert.equal(await s.refreshDuetDrafts(), false);
+  f.replies.pop();
+  d.messageId = "replaced";
+  assert.equal(await s.refreshDuetDrafts(), false);
+  d.messageId = "first";
+  f.state.connected = false;
+  assert.equal(await s.refreshDuetDrafts(), false);
+  f.state.connected = true;
+  assert.equal(await s.refreshDuetDrafts(), true);
+  await s.idle();
+  assert.equal((await f.store.turn("outside-" + turn.id))?.reply, "合成の回答");
+  assert.equal(f.drafts.length, 1);
+});
+test("Duet drafts: hold stale or unknown usage, reject exhausted and expired before export", async (t) => {
+  const f = await fakeDrafts(t);
+  const c = f.sample.dedicated!;
+  f.sample.at = "2025-12-31T23:58:00Z";
+  const { turn } = await f.service.talk(f.worker.id, { text: "実装" });
+  await f.service.idle();
+  f.sample.at = "2026-01-01T00:00:00Z";
+  c.day = null;
+  assert.equal(await f.service.refreshDuetDrafts(), false);
+  c.day = { remaining: 0, resetsAt: c.resetsAt };
+  assert.equal(await f.service.refreshDuetDrafts(), true);
+  await f.service.idle();
+  assert.match((await f.store.turn("outside-" + turn.id))!.error, /24時間/u);
+  c.day = "none";
+  c.remaining = 0;
+  await f.service.talk(f.worker.id, { text: "週次確認" });
+  await f.service.idle();
+  c.remaining = 48766;
+  c.expiresAt = f.sample.at;
+  await f.service.talk(f.worker.id, { text: "期限確認" });
+  await f.service.idle();
+  const jobs = (await f.service.conversationPort().status()).jobs;
+  assert.deepEqual(
+    jobs.map((j) => j.state),
+    ["refused", "refused", "refused"],
+  );
+  assert.equal(f.drafts.length, 0);
+});
+
+test("Duet drafts: local owner opt-in, export permission and manual delivery stay separate", async (t) => {
+  const f = await fakeDrafts(t),
+    s = f.service;
+  await assert.rejects(
+    s.configureDuetDrafts({
+      binding: { ...f.binding, room: "elsewhere" },
+      port: f.port,
+    }),
+  );
+  await f.connect();
+  f.state.allowed = false;
+  const { turn } = await s.talk(f.worker.id, { text: "確認する実装" });
+  await s.idle();
+  assert.equal(f.drafts.length, 0);
+  const desk = manualDesk(f);
+  await desk.observe();
+  await desk.call("copy", { id: turn.id, reviewed: true });
+  f.state.allowed = true;
+  assert.equal(await s.refreshDuetDrafts(), false);
+  assert.equal(f.drafts.length, 0);
+  await desk.call("reply", {
+    id: turn.id,
+    text: "OpenCEO claude-duet " + turn.id + " 回答\n手渡し結果",
+  });
+  await s.idle();
+  await s.configureDuetDrafts(null);
+  await s.talk(f.worker.id, { text: "停止中" });
+  await s.idle();
+  await f.connect();
+  await s.talk(f.worker.id, { text: "連絡先 test@example.invalid" });
+  await s.idle();
+  assert.equal(f.drafts.length, 0);
+});
+test("Duet drafts: serialize two requests and require another observation before reuse", async (t) => {
+  const f = await fakeDrafts(t);
+  const first = await f.service.talk(f.worker.id, { text: "先の仕事" });
+  const busy = await f.service.talk(f.worker.id, { text: "後の仕事" });
+  assert.match(busy.turn.error, /使用中/u);
+  await f.service.idle();
+  assert.equal(f.drafts.length, 1);
+  f.answer(first.turn.id);
+  await f.service.refreshDuetDrafts();
+  await f.service.idle();
+  await f.service.talk(f.worker.id, { text: "後の仕事" });
+  await f.service.refreshDuetDrafts();
+  assert.equal(f.drafts.length, 1);
+  f.advance(2000);
+  f.sample.at = "2026-01-01T00:00:02Z";
+  await Promise.all([
+    f.service.refreshDuetDrafts(),
+    f.service.refreshDuetDrafts(),
+  ]);
+  assert.equal(f.drafts.length, 2);
+  await f.service.idle();
 });
