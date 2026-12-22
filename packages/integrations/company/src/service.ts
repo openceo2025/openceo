@@ -1121,7 +1121,10 @@ export class CompanyService {
     }
     if (options.colleagueServer && typeof setInterval === "function") {
       // Every minute, so a schedule for 21:00 starts at 21:00 (ADR 0109).
+      let ticking = false;
       const clock = setInterval(() => {
+        if (ticking) return;
+        ticking = true;
         // Then words kept for somebody asleep, once they wake (ADR 0110):
         // one after the other, so the two never start somebody at once.
         void this.runDueSchedules()
@@ -1133,7 +1136,10 @@ export class CompanyService {
           .then(() => this.deliverWaiting())
           .catch(() => undefined)
           .then(() => this.runRoutines())
-          .catch(() => undefined);
+          .catch(() => undefined)
+          .finally(() => {
+            ticking = false;
+          });
       }, SCHEDULE_CHECK_MS);
       (clock as { unref?: () => void }).unref?.();
       // What the tools can do now, against the start before (ADR 0163):
@@ -1358,7 +1364,27 @@ export class CompanyService {
     };
   }
 
-  async view(): Promise<CompanyView> {
+  // A batch closes BEFORE its first read. Requests arriving during a read
+  // wait for one new batch. No completed result is reused (ADR 0191).
+  // Separate display endpoints each need a fresh scan. Sequence just
+  // their scans to avoid racing the first load of every file. Commands
+  // and individual reads never queue behind this display lane.
+  private historyTail: Promise<void> = Promise.resolve();
+  private displayHistory() {
+    const read = this.historyTail.then(() => this.store.turnsByEmployee());
+    this.historyTail = read.then(
+      () => undefined,
+      () => undefined,
+    );
+    return read;
+  }
+  private readonly officeReads = new DisplayBatch<CompanyView>();
+  private readonly requestReads = new DisplayBatch<RequestsView>();
+  private readonly scheduleReads = new DisplayBatch<ScheduleRunsView>();
+  view(): Promise<CompanyView> {
+    return this.officeReads.read(() => this.readOffice());
+  }
+  private async readOffice(): Promise<CompanyView> {
     const company = await this.store.company();
     const [profiles, bridge] = await Promise.all([
       this.store.employees(),
@@ -1369,7 +1395,7 @@ export class CompanyService {
     // for one employee can be another's running work (ADR 0104).
     // Every saved turn is looked at once for the whole office, not twice
     // for each employee (11/07 lag).
-    const all = await this.store.turnsByEmployee();
+    const all = await this.displayHistory();
     const display = await this.displayRecords(profiles, all);
     const { rooms, lobby, sorting, settings, organization, improvements } =
       display;
@@ -1826,11 +1852,12 @@ export class CompanyService {
     const nameOf = (id: string): string =>
       profiles.find((one) => one.id === id)?.name ?? "同僚";
     const pending: PendingView[] = [];
+    const all = company?.all ?? (await this.store.turnsByEmployee());
     for (const other of profiles) {
       if (other.id === profile.id) continue;
-      const turn =
-        company?.turns.get(other.id)?.latest ??
-        (company ? null : await this.store.latestTurn(other.id));
+      const turn = company
+        ? company.turns.get(other.id)?.latest
+        : newestOf(all.get(other.id) ?? []).latest;
       if (
         turn &&
         (turn.status === "starting" || turn.status === "running") &&
@@ -1870,7 +1897,8 @@ export class CompanyService {
           what: one.text.slice(0, 80),
         });
     }
-    const foundations = company?.foundations ?? (await this.liveFoundations());
+    const foundations =
+      company?.foundations ?? (await this.liveFoundations(all));
     for (const wait of foundations.waits) {
       if (wait.employeeId !== profile.id) continue;
       const project = (company?.projects ?? (await this.store.projects())).find(
@@ -1890,8 +1918,7 @@ export class CompanyService {
       // Out of date when a newer talk or work of theirs ended without it,
       // or its next check is long past (CO-108). Shown, not deleted.
       const own =
-        company?.turns.get(profile.id) ??
-        (await this.store.latestTurns(profile.id));
+        company?.turns.get(profile.id) ?? newestOf(all.get(profile.id) ?? []);
       const stale = waitStaleness(note, [own.latest, own.owner], this.now());
       pending.push({ kind: "waiting", ...note, ...(stale ? { stale } : {}) });
     }
@@ -3639,8 +3666,9 @@ export class CompanyService {
       view.employees.find((one) => one.id === employeeId)?.name ?? "";
     const requests: { name: string; said: string }[] = [];
     const work: { name: string; said: string }[] = [];
+    const history = await this.store.turnsByEmployee();
     for (const one of view.employees) {
-      for (const turn of await this.store.turnsOf(one.id)) {
+      for (const turn of history.get(one.id) ?? []) {
         if (
           turn.status !== "completed" ||
           !turn.finishedAt ||
@@ -5661,12 +5689,13 @@ export class CompanyService {
     const caller = await this.requireEmployee(callerId);
     const own = await this.stationOf(caller);
     const out: ColleagueView[] = [];
+    const history = await this.store.turnsByEmployee();
     for (const one of await this.store.employees()) {
       if (one.id === callerId) continue;
       // Another room is asked through its secretary (ADR 0179).
       const home = await this.stationOf(one);
       if (home.id !== own.id && home.secretary !== one.id) continue;
-      const latest = await this.store.latestTurn(one.id);
+      const latest = newestOf(history.get(one.id) ?? []).latest;
       const busy =
         latest !== null &&
         (latest.status === "starting" || latest.status === "running");
@@ -7383,6 +7412,9 @@ export class CompanyService {
    */
   async requestsView(): Promise<RequestsView> {
     this.refuseInChildRoom();
+    return this.requestReads.read(() => this.readRequests());
+  }
+  private async readRequests(): Promise<RequestsView> {
     const [
       profiles,
       organization,
@@ -7402,9 +7434,8 @@ export class CompanyService {
       this.store.pages(),
       this.store.seenTurns(),
     ]);
-    const turns = new Map<string, readonly TurnView[]>();
-    for (const profile of profiles)
-      turns.set(profile.id, await this.store.turnsOf(profile.id));
+    const all = await this.displayHistory();
+    const turns = new Map(profiles.map((p) => [p.id, all.get(p.id) ?? []]));
     return requestList({
       employees: profiles.map((one) => ({
         id: one.id,
@@ -7688,7 +7719,10 @@ export class CompanyService {
   /** Each schedule's runs and the result it last reported (ADR 0137). */
   async scheduleRunsView(): Promise<ScheduleRunsView> {
     this.refuseInChildRoom();
-    const turns = await this.store.turnsByEmployee();
+    return this.scheduleReads.read(() => this.readScheduleRuns());
+  }
+  private async readScheduleRuns(): Promise<ScheduleRunsView> {
+    const turns = await this.displayHistory();
     return {
       schedules: scheduleProgress([...turns.values()].flat()),
       at: this.now().toISOString(),
@@ -13816,3 +13850,23 @@ function keptWorkStates(states: readonly WorkState[]): WorkState[] {
 }
 
 type DisplayRecords = Awaited<ReturnType<CompanyService["displayRecords"]>>;
+
+/** Only viewers queued before this read starts may share it. */
+class DisplayBatch<T> {
+  private tail: Promise<void> = Promise.resolve();
+  private queued: Promise<T> | undefined;
+  async read(load: () => Promise<T>): Promise<T> {
+    if (!this.queued) {
+      const run = this.tail.then(() => {
+        this.queued = undefined;
+        return load();
+      });
+      this.queued = run;
+      this.tail = run.then(
+        () => undefined,
+        () => undefined,
+      );
+    }
+    return structuredClone(await this.queued);
+  }
+}

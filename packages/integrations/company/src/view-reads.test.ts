@@ -140,7 +140,14 @@ for (const native of [false, true])
         ["turn", "turnsOf", "latestTurn", "latestTurns"] as const
       ).map((k) => t.mock.method(store, k));
       const records = t.mock.method(store, "companyRecord");
-      const first = await service.view();
+      const [first, second] = await Promise.all([
+        service.view(),
+        service.view(),
+        service.view(),
+        service.attentionCalls(),
+      ]);
+      assert.deepEqual(first, second);
+      assert.notEqual(first.employees[0], second.employees[0]);
       for (const { k, spy } of shared) assert.equal(spy.mock.callCount(), 1, k);
       for (const spy of extra) assert.equal(spy.mock.callCount(), 0);
       for (const key of ["conversations", "autonomy", "decisions"])
@@ -193,3 +200,59 @@ for (const native of [false, true])
       assert.equal(bridge.started.length, 0);
     },
   );
+
+test("a later view waits for a fresh read, independent lists scan once each and failures are not cached", async (t) => {
+  const store = new MemoryRecords();
+  const service = new CompanyService({
+    store,
+    constitution: "fake",
+    bridge: new RecordedBridge({ recordings: BUILT_IN_RECORDINGS, pace: 0 }),
+  });
+  for (let i = 0; i < 8; i++)
+    await store.hire({
+      name: "fake" + i,
+      look: "look-a",
+      agency: "openai-plan",
+      tool: "codex",
+      effort: "",
+      model: "",
+    });
+  const scans = t.mock.method(store, "turnsByEmployee");
+  const begin = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const employees = store.employees.bind(store);
+  const spy = t.mock.method(store, "employees");
+  spy.mock.mockImplementationOnce(async () => {
+    const result = await employees();
+    begin.resolve();
+    await release.promise;
+    return result;
+  });
+  const old = service.view();
+  await begin.promise;
+  await store.hire({
+    name: "added",
+    look: "look-b",
+    agency: "openai-plan",
+    tool: "codex",
+    effort: "",
+    model: "",
+  });
+  const newer = Promise.all([service.view(), service.view()]);
+  release.resolve();
+  assert.equal((await old).employees.length, 8);
+  for (const v of await newer) assert.equal(v.employees.length, 9);
+  assert.equal(scans.mock.callCount(), 2);
+  await Promise.all([
+    service.requestsView(),
+    service.requestsView(),
+    service.scheduleRunsView(),
+    service.scheduleRunsView(),
+  ]);
+  assert.equal(scans.mock.callCount(), 4);
+  scans.mock.mockImplementationOnce(async () => {
+    throw Error("synthetic");
+  });
+  await assert.rejects(service.view(), /synthetic/u);
+  assert.equal((await service.view()).employees.length, 9);
+});

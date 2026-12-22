@@ -13555,6 +13555,53 @@
         "Clear read errors alone after recovery and retain protected input within its lifetime",
         "Show last check before stale counts even at narrow widths and explain handoff"
       ]
+    },
+    {
+      "id": "CO-202",
+      "evidence": [
+        "ADR 0191 and view-reads.test.ts verify batch boundaries, read counts and recovery. Synthetic parallel scans fell from 56 to 3 with equal output."
+      ],
+      "status": "done",
+      "priority": 423,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-202"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0188-office-view-reads.md"],
+      "title": "Bound history I/O and batch concurrent office reads",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-201"],
+      "outcome": "Reduce duplicate office, request list and routine reads without caching across operations",
+      "scope": [
+        "Reduce duplicate office, request list and routine reads without caching across operations"
+      ],
+      "non_goals": [
+        "Production access, credential or permission changes, external relay operation"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Join only before the read starts and isolate results",
+        "Keep every turn and verify scan counts with parallel synthetic views"
+      ]
     }
   ]
 }

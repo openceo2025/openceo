@@ -1418,24 +1418,38 @@ export class CompanyStore implements CompanyRecords {
     for (const name of [...this.turnCache.keys()]) {
       if (!present.has(name)) this.turnCache.delete(name);
     }
-    const turns = await Promise.all(
-      names.map(async (name): Promise<TurnView | null> => {
-        if (!isRecordId(name.slice(0, -5))) return null;
-        const file = join(dir, name);
-        const now = await stat(file).catch(() => null);
-        if (!now) return null;
-        const kept = this.turnCache.get(name);
-        if (kept && kept.mtimeMs === now.mtimeMs && kept.size === now.size)
-          return kept.turn;
-        const turn = await readJson<TurnView>(file);
-        this.turnCache.set(name, {
-          mtimeMs: now.mtimeMs,
-          size: now.size,
-          turn,
-        });
-        return turn;
-      }),
-    );
+    // Keep the file queue available to individual reads (including the
+    // relay) even on a cold start. Preserve readdir order for tied turns.
+    const turns: (TurnView | null)[] = [];
+    const width = 32;
+    for (let offset = 0; offset < names.length; offset += width) {
+      turns.push(
+        ...(await Promise.all(
+          names
+            .slice(offset, offset + width)
+            .map(async (name): Promise<TurnView | null> => {
+              if (!isRecordId(name.slice(0, -5))) return null;
+              const file = join(dir, name);
+              const now = await stat(file).catch(() => null);
+              if (!now) return null;
+              const kept = this.turnCache.get(name);
+              if (
+                kept &&
+                kept.mtimeMs === now.mtimeMs &&
+                kept.size === now.size
+              )
+                return kept.turn;
+              const turn = await readJson<TurnView>(file);
+              this.turnCache.set(name, {
+                mtimeMs: now.mtimeMs,
+                size: now.size,
+                turn,
+              });
+              return turn;
+            }),
+        )),
+      );
+    }
     const out = new Map<string, TurnView[]>();
     for (const turn of turns) {
       if (!turn || typeof turn.employeeId !== "string") continue;
