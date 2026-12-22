@@ -850,7 +850,37 @@ export class Conversations {
           throw new ServiceRefusal(
             "現在は渡せません。枠と依頼を再確認してください。",
           );
-        return { copy: formatRequest(packet) };
+        const sample = this.observations.get(target.agency);
+        if (!sample || this.check(target, data.jobs, job.id))
+          throw new ServiceRefusal(
+            "状況が変わったため、送信せず依頼IDを確認してください。",
+          );
+        const c = sample.dedicated;
+        const validUntil = Math.min(
+          Date.parse(sample.at) + 60000,
+          ...(c
+            ? [
+                Date.parse(c.resetsAt),
+                Date.parse(c.expiresAt),
+                ...(c.day && c.day !== "none"
+                  ? [Date.parse(c.day.resetsAt)]
+                  : []),
+              ]
+            : []),
+        );
+        if (packet.agency === "claude-duet")
+          packet.instructions +=
+            " OpenCEOでは社長が " +
+            sample.at +
+            "（UTC）に利用状況で専用残あり・週次リセット前・特典期限内・24時間制限（" +
+            (c?.day === "none" ? "なし" : "残あり") +
+            "）を確認しました。表示は概算で実消費は保証できません。本人も現在の対象・利用可否を再確認し、不明なら中止してください。";
+        return {
+          copy: formatRequest(packet),
+          id: packet.id,
+          agency: packet.agency,
+          validUntil,
+        };
       } else if (action === "reply") {
         const reply = readAnswer(args["text"], job);
         if (!reply || !(await this.result({ ...target, id: job.id, ...reply })))

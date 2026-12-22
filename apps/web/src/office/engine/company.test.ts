@@ -80,7 +80,17 @@ interface Room {
 
 function room(
   options: {
-    desk?: (id: string) => () => void;
+    desk?: (
+      id: string,
+      update: (
+        items: readonly {
+          id: string;
+          answer: string;
+          error: string;
+          state: string;
+        }[],
+      ) => void,
+    ) => () => void;
     memory?: MemoryView;
     noAtlas?: boolean;
     /** A number the phone arrived with from the PC's QR code. */
@@ -134,8 +144,8 @@ function room(
     container,
     window: stubWindow(),
     company: {
-      conversationDesk: (_node, target) =>
-        options.desk?.(target.employeeId) ?? (() => undefined),
+      conversationDesk: (_node, target, update) =>
+        options.desk?.(target.employeeId, update) ?? (() => undefined),
       watch(view, error) {
         onView = view;
         onError = error;
@@ -6076,5 +6086,42 @@ test("native seats immediately mount one private panel, suppress legacy instruct
   app.show({ ...view, viewer: "phone" });
   app.office.tap(DESK.x, DESK.y);
   assert.equal(app.find("office__native").hidden, true);
+  app.office.destroy();
+});
+
+test("native desk reconciles only the visible receipt without a company refresh", () => {
+  let update: (id: string) => void = () => {};
+  const app = room({
+    desk: (_, receive) => {
+      update = (id) =>
+        receive([
+          { id, state: "answered", answer: "本人からの返事", error: "" },
+        ]);
+      return () => {};
+    },
+  });
+  const a = employee({
+    tool: "outside",
+    agency: "chatgpt-dot",
+    mailbox: "example",
+    lastTurn: turn({
+      id: "receipt",
+      status: "completed",
+      reply: "社長の確認待ちの下書きです。未送信・本人未受理です。",
+    }),
+  });
+  const view = {
+    ...company([a]),
+    nativeConversations: true,
+    viewer: "pc" as const,
+  };
+  app.show(view);
+  app.office.tap(DESK.x, DESK.y);
+  update("different");
+  assert.doesNotMatch(app.line(), /本人からの返事|未送信/u);
+  update("receipt");
+  assert.match(app.line(), /本人からの返事/u);
+  app.show(view);
+  assert.match(app.line(), /本人からの返事/u);
   app.office.destroy();
 });

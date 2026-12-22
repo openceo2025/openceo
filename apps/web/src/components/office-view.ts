@@ -184,9 +184,12 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
     >[0]["container"],
     window: window as unknown as Parameters<typeof mountOffice>[0]["window"],
     company: {
-      conversationDesk: (root, target) =>
-        mountConversationDesk(root as unknown as HTMLElement, target, (body) =>
-          client.nativeDesk(body),
+      conversationDesk: (root, target, update) =>
+        mountConversationDesk(
+          root as unknown as HTMLElement,
+          target,
+          (body) => client.nativeDesk(body),
+          update,
         ),
       setConversations: async (on) => {
         await client.nativeDesk({ on });

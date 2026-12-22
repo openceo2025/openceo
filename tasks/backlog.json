@@ -13273,6 +13273,52 @@
         "One fresh draft at most per claim with exact recipient and reply binding",
         "Reject stale or full activity and keep PC tasks separate"
       ]
+    },
+    {
+      "id": "CO-196",
+      "evidence": [
+        "Offline recorded Chrome with blocked clipboard and held company refresh, 1200/860/390. Fake receipt, Duet packet and candidate tests."
+      ],
+      "status": "done",
+      "priority": 417,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-196"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0184-dot-relay.md"],
+      "title": "In-panel review and recovery for native handoffs",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-195"],
+      "outcome": "Owner reviews the exact delivery and sees the latest outcome without waiting for the company refresh",
+      "scope": [
+        "Desktop handoff confirmation, manual recovery, reply display and Duet verification"
+      ],
+      "non_goals": ["Live connections, public actions or actual account data"],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "No browser confirmation dialogs for conversation controls",
+        "One claimed packet with private short-lived manual fallback",
+        "Refresh credit and activity with explicit owner confirmation"
+      ]
     }
   ]
 }

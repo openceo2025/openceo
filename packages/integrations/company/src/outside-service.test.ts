@@ -836,6 +836,13 @@ for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
       assert.ok(copy);
       assert.match(copy, /固定指示[\s\S]*承認ではありません[\s\S]*調査の相談/u);
       assert.ok(copy.includes(id));
+      if (agency === "claude-duet") {
+        assert.match(
+          copy,
+          /2026-01-01T00:00:00.000Z.*専用残あり.*24時間制限.*概算.*本人も/u,
+        );
+        assert.doesNotMatch(copy, /使用額|\$500|12\.34/u);
+      }
       assert.doesNotMatch(copy, /内部資料|https:\/\//u);
       await assert.rejects(desk.call("copy", { id, reviewed: true }));
       f.advance();

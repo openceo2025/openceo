@@ -147,6 +147,13 @@ const states: Record<string, string> = {
   expired: "期限切れ",
   unknown: "送信結果不明・再送禁止",
 };
+export function futureCandidate(value: string | undefined, now = Date.now()) {
+  if (!value || !(Date.parse(value) > now)) return "";
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+}
 const instant = (value: string) => (value ? new Date(value).toISOString() : "");
 function meter(used: number, limit: number) {
   const progress = el("progress");
@@ -159,6 +166,7 @@ export function mountConversationDesk(
   root: HTMLElement,
   target: Target,
   call: Call,
+  update?: (items: Panel["items"]) => void,
 ) {
   const dot = target.agency === "chatgpt-dot";
   let stopped = false,
@@ -176,7 +184,36 @@ export function mountConversationDesk(
   const bar = el("div");
   bar.className = "native-bar";
   bar.append(refresh, form);
-  root.replaceChildren(status, note, bar, actions, jobs);
+  const recovery = el("div");
+  root.replaceChildren(status, note, recovery, bar, actions, jobs);
+  let epoch = 0,
+    expires = 0,
+    visibleId = "";
+  function clearPacket() {
+    epoch++;
+    window.clearTimeout(expires);
+    visibleId = "";
+    const old = recovery.querySelector("textarea");
+    if (old) old.value = "";
+    recovery.replaceChildren();
+  }
+  function hidePacket() {
+    if (document.hidden) clearPacket();
+  }
+  document.addEventListener("visibilitychange", hidePacket);
+  window.addEventListener("pagehide", clearPacket);
+  const recipient = dot ? "ChatGPT dot" : "Claude Duet";
+  function confirmAction(label: string, message: string, act: () => void) {
+    const d = fold(label);
+    d.append(
+      el("p", message),
+      button(label + "（確定）", () => {
+        d.open = false;
+        act();
+      }),
+    );
+    return d;
+  }
   root.onkeydown = (e) => e.stopPropagation();
   const tell = (message: string) => {
     if (!stopped) note.textContent = message;
@@ -202,6 +239,7 @@ export function mountConversationDesk(
   const pc = dot
     ? area(form, "接続PCのCodexタスク（別枠）", "稼働中｜テーマ｜モデル")
     : null;
+  let suggest: ((p: Panel, reset: boolean) => void) | undefined;
   let credit: () => unknown = () => null;
   if (!dot) {
     form.append(
@@ -265,10 +303,34 @@ export function mountConversationDesk(
     );
     const yes = input(
       form,
-      "利用状況で確認済み。Duet本人内の対象作業のみ",
+      "今回の残額・週次リセット・終了・24時間制限を再確認済み。Duet本人内の対象作業のみ",
       "",
       "checkbox",
     );
+    let seeded = false;
+    suggest = (p, renew) => {
+      if (seeded && !renew) return;
+      seeded = true;
+      if (renew) {
+        pasted.value =
+          used.value =
+          limit.value =
+          left.value =
+          at.value =
+          day.value =
+          native.value =
+            "";
+        daily.hidden = true;
+        yes.checked = false;
+        helper.textContent = "";
+      }
+      const c = p.last?.dedicated;
+      if (renew || !reset.value) reset.value = futureCandidate(c?.resetsAt);
+      if (renew || !end.value) end.value = futureCandidate(c?.expiresAt);
+    };
+    form.addEventListener("input", (e) => {
+      if (e.target !== yes) yes.checked = false;
+    });
     credit = () => {
       if (!yes.checked)
         throw new Error("本人内の対象と専用枠を利用状況で確認してください。");
@@ -319,16 +381,14 @@ export function mountConversationDesk(
   actions.append(url);
   const relay = fold("接続PCから親Dotへ1件だけ渡す");
   const folder = input(relay, "非共有の空フォルダ（毎回新しい絶対パス）");
-  const open = button("この席で窓口を開く", () => {
-    if (
-      window.confirm(
-        "このフォルダにアクセスできる担当に、下書き1件の受け取りと本人申告の取次ぎを許可しますか？",
-      )
-    )
-      void run("relay", { confirmed: true, folder: folder.value.trim() });
-  });
-  const close = button(
+  const open = confirmAction(
+    "この席で窓口を開く",
+    "指定フォルダを読める担当がDotの下書き1件を取得し、観測・回答を取り次げます。非共有の場所か確認してください。",
+    () => void run("relay", { confirmed: true, folder: folder.value.trim() }),
+  );
+  const close = confirmAction(
     "PC窓口を閉じる",
+    "Dotの受け取りを停止します。未解決の依頼は社長が同じIDで照合してください。",
     () => void run("disconnect", { confirmed: true }),
   );
   relay.append(
@@ -342,7 +402,16 @@ export function mountConversationDesk(
   if (dot) actions.append(relay);
   let key = "";
   let replyAfterRefresh: Record<string, unknown> | undefined;
-  function draw(p: Panel) {
+  function draw(p: Panel, renew = false) {
+    suggest?.(p, renew);
+    if (
+      visibleId &&
+      (!p.fresh ||
+        p.relay ||
+        !p.items.some((j) => j.id === visibleId && j.state === "claimed"))
+    )
+      clearPacket();
+    update?.(p.items);
     open.hidden = folder.disabled = form.hidden = Boolean(p.relay);
     close.hidden = !p.relay;
     relay.querySelector("summary")!.textContent = p.relay
@@ -425,6 +494,24 @@ export function mountConversationDesk(
       [dot ? "dot 本人" : "Duet 本人", o?.agents],
       ...(dot ? [["PC Codex", o?.pcTasks] as const] : []),
     ] as const) {
+      const running = rows?.filter((r) => r.state === "running");
+      if (running?.length)
+        status.append(
+          el(
+            "p",
+            label +
+              "　" +
+              running
+                .map(
+                  (r) =>
+                    (r.theme ?? "テーマ不明") +
+                    "（" +
+                    (r.model ?? "モデル不明") +
+                    "）",
+                )
+                .join(" / "),
+          ),
+        );
       details.append(el("b", label));
       if (rows)
         details.append(
@@ -461,7 +548,9 @@ export function mountConversationDesk(
     if (key === next) return;
     key = next;
     const previous = new Map(
-      Array.from(jobs.querySelectorAll("details")).map((d) => [
+      Array.from(
+        jobs.querySelectorAll<HTMLDetailsElement>(":scope > details"),
+      ).map((d) => [
         d.id,
         { open: d.open, text: d.querySelector("textarea")?.value },
       ]),
@@ -479,22 +568,33 @@ export function mountConversationDesk(
       if (job.answer) d.append(el("p", "本人の回答（未検証）\n" + job.answer));
       if (job.state === "draft") {
         d.append(el("small", "期限 " + time(job.deadline)));
-        const copy = button("依頼文をコピー", () => {
-          if (
-            window.confirm(
-              "この本文を本人の会話に渡しますか？ コピー後に貼り付けて送信してください。",
-            )
-          )
+        if (!p.relay) {
+          const review = input(
+            d,
+            recipient +
+              " 宛の上記本文とIDを確認しました。送信は自分で行います。",
+            "",
+            "checkbox",
+          );
+          const copy = button("依頼文をコピー", () => {
+            if (!review.checked || p.reason || !d.isConnected || busy) return;
+            review.checked = false;
+            copy.disabled = true;
             void run("copy", { id, reviewed: true });
-        });
-        copy.hidden = Boolean(p.relay);
-        copy.disabled = Boolean(p.reason);
+          });
+          review.disabled = Boolean(p.reason);
+          copy.disabled = true;
+          review.onchange = () => {
+            copy.disabled = !review.checked || Boolean(p.reason);
+          };
+          d.append(copy);
+        }
         d.append(
-          copy,
-          button("下書きを取り消す", () => {
-            if (window.confirm("依頼元に取消を伝えますか？"))
-              void run("cancel", { id });
-          }),
+          confirmAction(
+            "下書きを取り消す",
+            recipient + " 宛 " + id + " を取り消し、依頼元に伝えます。",
+            () => void run("cancel", { id }),
+          ),
         );
       } else if (
         !p.relay &&
@@ -522,14 +622,14 @@ export function mountConversationDesk(
         );
         if (job.state !== "accepted")
           d.append(
-            button("未送信を確認して取消", () => {
-              if (
-                window.confirm(
-                  "未送信を確認しましたか？ 送信結果が不明なら取り消さないでください。",
-                )
-              )
-                void run("unsent", { id, confirmed: true });
-            }),
+            confirmAction(
+              "未送信を確認して取消",
+              recipient +
+                " 宛 " +
+                id +
+                " を送っていない場合のみ確定してください。送信が不明なら取り消さないでください。",
+              () => void run("unsent", { id, confirmed: true }),
+            ),
           );
       }
       jobs.append(d);
@@ -546,13 +646,15 @@ export function mountConversationDesk(
       else tell("更新中です。終わってから操作してください。");
       return;
     }
+    if (action !== "view") clearPacket();
+    const revision = epoch;
     busy = true;
     refresh.disabled = true;
     try {
       const r = await call({ ...target, action, ...values });
       if (stopped) return;
       if ("panel" in r && r.panel) {
-        draw(r.panel);
+        draw(r.panel, action === "observe");
         if (action !== "view")
           tell(
             action === "reply"
@@ -563,21 +665,65 @@ export function mountConversationDesk(
       }
       if ("copy" in r && r.copy) {
         pending = true;
+        const valid = () =>
+          revision === epoch &&
+          !stopped &&
+          !document.hidden &&
+          r.id === values["id"] &&
+          r.agency === target.agency &&
+          Date.now() < r.validUntil;
+        if (!valid()) {
+          tell("状況が変わりました。再送せずIDを照合してください。");
+          return;
+        }
         try {
-          await navigator.clipboard.writeText(r.copy);
-          tell(
-            "コピーしました。本人の会話に貼り付けて送信してください。送信は未確認です。",
-          );
+          await Promise.race([
+            navigator.clipboard.writeText(r.copy),
+            new Promise<never>((_, reject) =>
+              window.setTimeout(() => reject(new Error("clipboard")), 1800),
+            ),
+          ]);
+          if (!stopped)
+            tell(
+              "コピーしました。本人の会話に貼り付けて送信してください。送信は未確認です。",
+            );
         } catch {
-          tell(
-            "コピーを確認できません。送っていない場合だけ未送信を確認し、取り消して依頼し直してください。",
+          if (!valid()) {
+            tell("コピーを確認できません。再送せずIDを照合してください。");
+            return;
+          }
+          visibleId = r.id;
+          const field = area(
+            recovery,
+            recipient + " 宛　" + r.id + "　送信未確認",
+            "",
           );
+          field.readOnly = true;
+          field.value = r.copy;
+          recovery.append(
+            button("全文を選択", () => {
+              field.focus();
+              field.select();
+            }),
+            button("文面を閉じる", clearPacket),
+          );
+          expires = window.setTimeout(
+            clearPacket,
+            Math.max(0, r.validUntil - Date.now()),
+          );
+          tell(
+            "自動コピーできません。全文を選択して Ctrl+C でコピーしてください。席・タブの移動や確認期限で消えます。再発行はできません。",
+          );
+          field.focus();
+          field.select();
+          note.scrollIntoView({ block: "nearest" });
         }
       }
     } catch (e) {
       tell(e instanceof Error ? e.message : "更新できません。");
       if (action !== "view") pending = true;
       else {
+        clearPacket();
         status.textContent = "再確認が必要です";
         jobs.replaceChildren();
         key = "";
@@ -602,6 +748,9 @@ export function mountConversationDesk(
   }, 10000);
   return () => {
     stopped = true;
+    clearPacket();
+    document.removeEventListener("visibilitychange", hidePacket);
+    window.removeEventListener("pagehide", clearPacket);
     window.clearInterval(timer);
     root.replaceChildren();
     root.onkeydown = null;

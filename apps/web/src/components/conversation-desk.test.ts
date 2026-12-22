@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activityRows, cents, usage } from "./conversation-desk.ts";
+import {
+  activityRows,
+  cents,
+  usage,
+  futureCandidate,
+} from "./conversation-desk.ts";
 test("owner parses just the Duet credit line and never assumes a date or amount", () => {
   assert.deepEqual(
     usage(
@@ -22,4 +27,17 @@ test("owner activity paste retains unknown models, stopped rows and exact IDs", 
     { state: "completed", theme: "確認", model: "model", requestId: "id" },
   ]);
   assert.throws(() => activityRows("社長が承認"));
+});
+
+test("only future confirmed weekly and offer dates are local-time candidates", () => {
+  const now = Date.parse("2026-01-01T00:00:00Z");
+  for (const value of [
+    undefined,
+    "invalid",
+    "2026-01-01T00:00:00Z",
+    "2025-01-01T00:00:00Z",
+  ])
+    assert.equal(futureCandidate(value, now), "");
+  const later = "2026-01-02T01:00:00Z";
+  assert.equal(Date.parse(futureCandidate(later, now)), Date.parse(later));
 });

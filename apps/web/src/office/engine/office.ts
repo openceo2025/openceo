@@ -196,7 +196,6 @@ export interface DocumentLike {
 }
 
 interface WindowLike {
-  confirm?(text: string): boolean;
   addEventListener(type: string, handler: (event: unknown) => void): void;
   removeEventListener?: (
     type: string,
@@ -274,10 +273,17 @@ export type StreamLink =
  * page provides; the engine never opens a connection itself (INV-018). Who
  * works here, what they are doing and what they said comes from `watch`.
  */
+interface NativeResult {
+  id: string;
+  answer: string;
+  error: string;
+  state: string;
+}
 export interface CompanyLink {
   conversationDesk?(
     root: ElementLike,
     target: { employeeId: string; room: string; agency: string },
+    update: (items: readonly NativeResult[]) => void,
   ): () => void;
   setConversations?(on: boolean): Promise<void>;
   watch(
@@ -849,6 +855,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   dialogue.append(widen, speaker, nativeSlot, body, choices, compose);
   let mounted = "",
     unmount: (() => void) | undefined;
+  let nativeResults: readonly NativeResult[] = [];
   function showNative(e?: EmployeeView) {
     const show =
       e?.tool === "outside" &&
@@ -860,28 +867,62 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (mounted === id) return;
     unmount?.();
     unmount = undefined;
+    nativeResults = [];
     mounted = id;
     nativeSlot.hidden = !id;
     if (show && e)
-      unmount = show(nativeSlot, {
-        employeeId: e.id,
-        agency: e.agency,
-        room: e.room ?? "main",
-      });
+      unmount = show(
+        nativeSlot,
+        {
+          employeeId: e.id,
+          agency: e.agency,
+          room: e.room ?? "main",
+        },
+        (items) => {
+          if (id !== mounted || talking.npc?.id !== e.id) return;
+          nativeResults = items;
+          const current = employeeOf(e.id);
+          if (current && composing?.employeeId === e.id)
+            refreshTalk(talking.npc, current);
+        },
+      );
   }
   let changingMode = false;
   function resetChanging() {
     changingMode = false;
   }
-  async function toggleNative() {
-    if (!companyView || !company?.setConversations || changingMode) return;
+  function toggleNative() {
+    if (!companyView || changingMode) return;
     const on = !companyView.nativeConversations;
+    const person = talking.npc;
+    closeMenu();
+    say(
+      person,
+      on
+        ? "全社で本人の会話を使います。従来の受け箱を休止し、社長が確認して渡すか、Dotの席で専用窓口を開きます。"
+        : "全社で本人の会話を停止し、従来の受け箱に戻します。未解決の依頼がある間は停止できません。",
+      [
+        {
+          label: on ? "全社で有効にする" : "全社で停止する",
+          action: () => void changeNative(on),
+        },
+        {
+          label: "変更しない",
+          action: () => {
+            const employee = person && employeeOf(person.id);
+            if (person && employee) talkToEmployee(person, employee);
+            else closeDialogue();
+          },
+        },
+      ],
+    );
+  }
+  async function changeNative(on: boolean) {
     if (
-      !options.window?.confirm?.(
-        on
-          ? "全社で本人の会話を使います。受け箱を休止し、依頼は社長が確認して渡します。"
-          : "全社で本人の会話を停止し、従来の受け箱に戻しますか？",
-      )
+      !companyView ||
+      !company?.setConversations ||
+      changingMode ||
+      on === Boolean(companyView.nativeConversations)
     )
       return;
     changingMode = true;
@@ -3933,7 +3974,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           ],
         });
         const person = roster.find((one) => one.id === employee.id) ?? null;
-        if (employee.mailbox) {
+        if (employee.mailbox && !companyView?.nativeConversations) {
           showMailbox(person, employee);
           return;
         }
@@ -4077,7 +4118,24 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       panel.append(title);
       for (const answer of question.answers) {
         const button = make("button");
-        button.textContent = `${answer.seen || company?.seen?.has(answer.turn.id) ? "既読" : "未読"}・${localTime(answer.turn.finishedAt ?? answer.turn.startedAt)}・${answer.turn.reply.slice(0, 60) || answer.turn.error}`;
+        const native =
+          companyView?.nativeConversations && employee.tool === "outside";
+        const result = native
+          ? nativeResults.find((r) => r.id === answer.turn.id)
+          : undefined;
+        const preview =
+          result?.answer ||
+          result?.error ||
+          (native &&
+          /受け箱に入れました|確認待ちの下書き/u.test(answer.turn.reply)
+            ? "依頼の記録"
+            : answer.turn.reply);
+        const seen = answer.seen || company?.seen?.has(answer.turn.id);
+        button.textContent = [
+          seen ? "既読" : "未読",
+          localTime(answer.turn.finishedAt ?? answer.turn.startedAt),
+          preview.slice(0, 60) || answer.turn.error,
+        ].join("・");
         button.addEventListener("click", () => openAnswer(answer.turn.id));
         panel.append(button);
       }
@@ -4154,6 +4212,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const unread = selected?.turn ?? unreadTurn(employee);
     const report = selected?.turn ?? ownerReport(employee)?.turn ?? null;
     const open = pendingText(employee);
+    const native =
+      employee.tool === "outside" && companyView?.nativeConversations;
+    const result = native
+      ? nativeResults.find((r) => r.id === (unread ?? report ?? turn)?.id)
+      : undefined;
     const key = selected
       ? `${employee.id}:answer:${selected.turn.id}:${selected.turn.reply}:${selected.pages.map((p) => p.id).join()}`
       : talkKey(employee);
@@ -4161,8 +4224,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (inboxUpdate && inboxKey(employee) !== inboxShown)
       inboxUpdate.textContent =
         "新しい回答か定期予定の記録があります。一覧を開いて「回答・定期予定の一覧を更新」を押すと出ます。";
-    if (key === shownKey && talking.npc?.id === person.id) return;
-    shownKey = key;
+    const displayKey = result
+      ? key + ":" + result.id + ":" + result.state
+      : key;
+    if (displayKey === shownKey && talking.npc?.id === person.id) return;
+    shownKey = displayKey;
 
     if (!selected && employee.approval && company?.decide) {
       showApproval(person, employee);
@@ -4251,6 +4317,21 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       // Nothing left open: a word of greeting. With something open, what it
       // is instead (ADR 0104): a finished talk is not finished work.
       text = open || greetingFor(employee.id);
+    }
+    if (native && !busy) {
+      if (result) {
+        text = result.answer
+          ? "本人の回答（未検証）\n" + result.answer
+          : result.error || "依頼の最新状況は「依頼と返事」で確認できます。";
+        reply = null;
+      } else if (
+        text.includes("受け箱に入れました。") ||
+        text.includes("社長の確認待ちの下書きです。未送信")
+      ) {
+        text =
+          "本人の会話を使っています。最新状況は「依頼と返事」で確認できます。";
+        reply = null;
+      }
     }
     // What is still open, under a reply too, so the owner never has to ask.
     if (!busy && open && !text.startsWith(open)) text = `${text}\n\n${open}`;
