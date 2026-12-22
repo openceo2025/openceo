@@ -756,7 +756,7 @@ export interface CompanyRecords {
   orgTable(): Promise<OrgTable | null>;
   saveOrgTable(table: OrgTable): Promise<void>;
   /** The owner's teams, without anybody who has left (ADR 0111). */
-  teams(): Promise<Teams>;
+  teams(profiles?: readonly HiredEmployee[]): Promise<Teams>;
   saveTeams(teams: Teams): Promise<void>;
   /** Permanent display slots, independent of membership and authority (ADR 0115). */
   teamColourSlots(ids: readonly string[]): Promise<TeamColourSlots>;
@@ -1461,10 +1461,10 @@ export class MemoryRecords implements CompanyRecords {
     return this.teamColours;
   }
 
-  async teams(): Promise<Teams> {
+  async teams(profiles?: readonly HiredEmployee[]): Promise<Teams> {
     return keptTeams(
       this.teamList,
-      (await this.employees()).map((one) => one.id),
+      (profiles ?? (await this.employees())).map((one) => one.id),
     );
   }
 

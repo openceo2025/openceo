@@ -1260,15 +1260,102 @@ export class CompanyService {
   private readonly roomBatches = new Map<string, string>();
 
   private async rooms(): Promise<Rooms> {
+    return (await this.readRooms()).plan;
+  }
+  private async readRooms() {
     const [file, organization, settings] = await Promise.all([
       this.child ? null : this.store.savedRooms(),
       this.store.organization(),
       this.store.settings(),
     ]);
-    return roomsFrom(file?.state === "kept" ? file.rooms : null, {
+    return {
       organization,
-      roomExtra: settings.roomExtra ?? 0,
-    });
+      settings,
+      plan: roomsFrom(file?.state === "kept" ? file.rooms : null, {
+        organization,
+        roomExtra: settings.roomExtra ?? 0,
+      }),
+    };
+  }
+
+  // Constructed once per view. Never retained by the service or used by
+  // commands, tool authorization, notice delivery or the scheduler.
+  private async displayRecords(
+    profiles: HiredEmployee[],
+    all: ReadonlyMap<string, readonly TurnView[]>,
+  ) {
+    const turns = new Map(
+      profiles.map((p) => [p.id, newestOf(all.get(p.id) ?? [])]),
+    );
+    const [
+      { plan, organization, settings },
+      seen,
+      pages,
+      access,
+      models,
+      leave,
+      autonomy,
+      queue,
+      notices,
+      schedules,
+      foundations,
+      projects,
+      notes,
+      native,
+      decisions,
+      improvements,
+      sorting,
+    ] = await Promise.all([
+      this.readRooms(),
+      this.store.seenTurns(),
+      this.store.pages(),
+      this.store.access(),
+      this.store.modelsInUse(),
+      this.store.onLeave(),
+      this.child ? null : this.autonomy(),
+      this.store.queue(),
+      this.store.notices(),
+      this.store.schedules(),
+      this.liveFoundations(all),
+      this.store.projects(),
+      profiles.length ? this.waitNotes() : ({} as Record<string, WaitNote>),
+      this.delegates(),
+      this.child ? [] : this.decisions(),
+      this.store.improvements(),
+      this.child ? null : this.sortingRecord(),
+    ]);
+    const requested = new Set(notices.map((n) => n.turnId));
+    const workerByTurn = new Map<string, string>();
+    if (requested.size)
+      for (const list of all.values())
+        for (const t of list)
+          if (requested.has(t.id)) workerByTurn.set(t.id, t.employeeId);
+    return {
+      profiles,
+      all,
+      turns,
+      rooms: plan.rooms,
+      lobby: plan.lobby,
+      organization,
+      settings,
+      seen,
+      pages: pages.map(pageView),
+      access,
+      models,
+      leave,
+      autonomy,
+      queue,
+      notices,
+      schedules,
+      foundations,
+      projects,
+      notes,
+      native,
+      decisions,
+      improvements,
+      sorting,
+      workerByTurn,
+    };
   }
 
   async view(): Promise<CompanyView> {
@@ -1283,33 +1370,17 @@ export class CompanyService {
     // Every saved turn is looked at once for the whole office, not twice
     // for each employee (11/07 lag).
     const all = await this.store.turnsByEmployee();
-    const turns = new Map<
-      string,
-      { latest: TurnView | null; owner: TurnView | null }
-    >();
-    for (const profile of profiles) {
-      turns.set(profile.id, newestOf(all.get(profile.id) ?? []));
-    }
-    // What the secretary or a rule keeps from the owner's desk (ADR 0171).
-    const sorting = this.child ? null : await this.sortingRecord();
-    const { rooms, lobby } = await this.rooms();
-    for (const profile of profiles) {
-      employees.push(
-        await this.employeeView(profile, {
-          profiles,
-          turns,
-          all,
-          rooms,
-          ...(sorting ? { sorting } : {}),
-        }),
-      );
-    }
-    const teams = this.child ? [] : (await this.store.teams()).teams;
+    const display = await this.displayRecords(profiles, all);
+    const { rooms, lobby, sorting, settings, organization, improvements } =
+      display;
+    for (const profile of profiles)
+      employees.push(await this.employeeView(profile, display));
+    const teams = this.child ? [] : (await this.store.teams(profiles)).teams;
     const colours = this.child
       ? {}
       : await this.store.teamColourSlots(teams.map((one) => one.id));
     const view: CompanyView = {
-      ...((await this.delegates()) ? { nativeConversations: true } : {}),
+      ...(display.native ? { nativeConversations: true } : {}),
       name: company.name,
       employees,
       ...(rooms.length > 1 ? { rooms: await this.roomViews(rooms) } : {}),
@@ -1326,25 +1397,23 @@ export class CompanyService {
         : {}),
       bridge,
       generatedAt: this.now().toISOString(),
-      projects: await this.store.projects(),
-      pages: (await this.store.pages()).map(pageView),
-      foundations: foundationViews(await this.liveFoundations()),
-      ...((await this.store.organization()).secretary
-        ? { secretary: (await this.store.organization()).secretary }
-        : {}),
-      openProposals: openProposals(await this.store.improvements()).length,
-      retrospectiveAuto: (await this.store.improvements()).auto !== false,
+      projects: display.projects,
+      pages: display.pages,
+      foundations: foundationViews(display.foundations),
+      ...(organization.secretary ? { secretary: organization.secretary } : {}),
+      openProposals: openProposals(improvements).length,
+      retrospectiveAuto: improvements.auto !== false,
       // Only the seats of the people here (ADR 0174).
       layout: layoutOfPresent(
         await this.store.layout(),
         new Set(profiles.map((one) => one.id)),
       ),
-      ...(!this.child && (await this.store.settings()).roomExtra
-        ? { roomExtra: (await this.store.settings()).roomExtra }
+      ...(!this.child && settings.roomExtra
+        ? { roomExtra: settings.roomExtra }
         : {}),
       assignments: await this.store.assignments(),
-      ...(await this.projectsRootView()),
-      ...(!this.child && (await this.store.settings()).autoApproveSince
+      ...this.projectsRootView(display),
+      ...(!this.child && settings.autoApproveSince
         ? { autoApprove: true }
         : {}),
       // A restart booked for when everybody's hands stop (ADR 0150).
@@ -1352,24 +1421,25 @@ export class CompanyService {
         ? {
             restart: {
               reserved:
-                this.restartFiring ||
-                (await this.store.settings()).restartReservedAt !== undefined,
+                this.restartFiring || settings.restartReservedAt !== undefined,
             },
           }
         : {}),
-      schedules: await this.scheduleViews(),
+      schedules: await this.scheduleViews(display),
       health: await this.atlasHealth(),
       ...(this.child ? { child: true } : {}),
       // What employees asked the owner to decide (ADR 0153).
       ...(!this.child
         ? {
-            decisions: await this.decisionViews(),
-            defaulted: await this.defaultedViews(),
+            decisions: await this.decisionViews(display),
+            defaulted: this.defaultedViews(display),
             timeZone: this.timeZone,
           }
         : {}),
       // Accounts waiting for the owner's own check (ADR 0154).
-      ...(!this.child ? { accountHolds: await this.accountHoldViews() } : {}),
+      ...(!this.child
+        ? { accountHolds: await this.accountHoldViews(profiles) }
+        : {}),
       // The morning or evening report the owner has not read (ADR 0153).
       ...(!this.child ? await this.unreadDigest() : {}),
       // What was kept from the owner's desk, to read when they want, and
@@ -1396,7 +1466,7 @@ export class CompanyService {
       // own bridge is not asked about the company's (ADR 0091).
       ...(!this.child && this.bridge.providerUsage
         ? {
-            usage: await this.usageWithEmployees(),
+            usage: await this.usageWithEmployees(profiles),
           }
         : {}),
     };
@@ -1461,7 +1531,9 @@ export class CompanyService {
    * The strip's figures, and each employee's use over the last days next to
    * them, so what is left and who used it are read on one screen (ADR 0161).
    */
-  private async usageWithEmployees(): Promise<UsageView> {
+  private async usageWithEmployees(
+    profiles: readonly HiredEmployee[],
+  ): Promise<UsageView> {
     const ledger = await this.store.ledger();
     const view = usageView(
       await this.providerMetrics(),
@@ -1473,7 +1545,7 @@ export class CompanyService {
       const since = new Date(
         now - EMPLOYEE_USAGE_DAYS * 24 * 60 * 60_000,
       ).toISOString();
-      const people = (await this.store.employees()).map((one) => {
+      const people = profiles.map((one) => {
         const agency = agencyOf(one.agency);
         return {
           id: one.id,
@@ -1597,28 +1669,19 @@ export class CompanyService {
 
   private async employeeView(
     profile: HiredEmployee,
-    company?: {
-      readonly profiles: readonly HiredEmployee[];
-      readonly turns: ReadonlyMap<
-        string,
-        { latest: TurnView | null; owner: TurnView | null }
-      >;
-      readonly all?: ReadonlyMap<string, readonly TurnView[]>;
-      readonly sorting?: Sorting;
-      readonly rooms?: readonly Room[];
-    },
+    company?: DisplayRecords,
   ): Promise<EmployeeView> {
     const [reach, tokens, memory, newest, organization] = await Promise.all([
-      this.reach(profile),
+      this.reach(profile, false, company),
       this.store.tokens(profile.id),
       this.store.memory(profile.id),
       company?.turns.get(profile.id) ?? this.store.latestTurns(profile.id),
-      this.store.organization(),
+      company?.organization ?? this.store.organization(),
     ]);
     const outsideAnswer = isOutside(profile.tool)
-      ? (
-          company?.all?.get(profile.id) ??
-          (await this.store.turnsOf(profile.id))
+      ? (company
+          ? (company.all.get(profile.id) ?? [])
+          : await this.store.turnsOf(profile.id)
         )
           .filter((t) => t.outsideRequestId && t.status === "completed")
           .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0]
@@ -1627,15 +1690,15 @@ export class CompanyService {
     // The owner's newest report, when a colleague's talk came after it.
     const ownerTurn =
       newest.owner && newest.owner.id !== lastTurn?.id ? newest.owner : null;
-    const seen = await this.store.seenTurns();
+    const seen = company?.seen ?? (await this.store.seenTurns());
     this.adopt(profile, lastTurn);
     const inbox = answerInbox(
       company?.all
         ? [...(company.all.get(profile.id) ?? [])]
         : await this.store.turnsOf(profile.id),
       seen,
-      (await this.store.pages()).map(pageView),
-      heldBy(company?.sorting),
+      company?.pages ?? (await this.store.pages()).map(pageView),
+      heldBy(company?.sorting ?? undefined),
     );
     const state = stateOf(lastTurn, reach);
     // Fallen is a lost sign-in, which the owner wakes by signing in; out of
@@ -1644,8 +1707,11 @@ export class CompanyService {
     const fallen = await this.signedOut(profile, lastTurn);
     const creditOut = this.creditOut(profile, lastTurn);
     const resting = await this.restingOf(profile);
-    const access = (await this.store.access())[profile.id] ?? DEFAULT_ACCESS;
-    const modelInUse = (await this.store.modelsInUse())[profile.id] ?? "";
+    const access =
+      (company?.access ?? (await this.store.access()))[profile.id] ??
+      DEFAULT_ACCESS;
+    const modelInUse =
+      (company?.models ?? (await this.store.modelsInUse()))[profile.id] ?? "";
     const busy = state === "thinking" || state === "responding";
     // Work they gave themselves, or words being taken, before its turn is
     // kept: the desk says work is about to start, not that they are free,
@@ -1655,7 +1721,9 @@ export class CompanyService {
       !busy && (queuedWork || this.starting.has(profile.id))
         ? { what: (queuedWork?.request ?? "").slice(0, 80) }
         : null;
-    const autonomy = this.child ? null : await this.autonomyView(profile.id);
+    const autonomy = this.child
+      ? null
+      : await this.autonomyView(profile.id, company?.autonomy);
     const rooms = company?.rooms ?? (await this.rooms()).rooms;
     return {
       id: profile.id,
@@ -1683,7 +1751,7 @@ export class CompanyService {
               })),
           }
         : {}),
-      ...(profile.mailbox && !(await this.delegates())
+      ...(profile.mailbox && !(company?.native ?? (await this.delegates()))
         ? { mailbox: profile.mailbox }
         : {}),
       ...(outsideAnswer ? { outsideAnswer } : {}),
@@ -1726,7 +1794,7 @@ export class CompanyService {
           ? one
           : { ...one, held: verdict ?? ("pending" as const) };
       }),
-      ...((await this.store.onLeave()).includes(profile.id)
+      ...((company?.leave ?? (await this.store.onLeave())).includes(profile.id)
         ? { onLeave: true }
         : {}),
       modelInUse,
@@ -1752,13 +1820,7 @@ export class CompanyService {
    */
   private async pendingOf(
     profile: HiredEmployee,
-    company?: {
-      readonly profiles: readonly HiredEmployee[];
-      readonly turns: ReadonlyMap<
-        string,
-        { latest: TurnView | null; owner: TurnView | null }
-      >;
-    },
+    company?: DisplayRecords,
   ): Promise<PendingView[]> {
     const profiles = company?.profiles ?? (await this.store.employees());
     const nameOf = (id: string): string =>
@@ -1782,7 +1844,7 @@ export class CompanyService {
         });
       }
     }
-    const queue = await this.store.queue();
+    const queue = company?.queue ?? (await this.store.queue());
     for (const item of queue) {
       if (item.from === profile.id)
         pending.push({
@@ -1793,12 +1855,14 @@ export class CompanyService {
     }
     const waiting = queue.filter((one) => one.to === profile.id).length;
     if (waiting > 0) pending.push({ kind: "queued", count: waiting });
-    for (const notice of await this.store.notices()) {
+    for (const notice of company?.notices ?? (await this.store.notices())) {
       if (notice.to !== profile.id) continue;
-      const ended = await this.store.turn(notice.turnId);
-      pending.push({ kind: "result", who: nameOf(ended?.employeeId ?? "") });
+      const worker = company
+        ? company.workerByTurn.get(notice.turnId)
+        : (await this.store.turn(notice.turnId))?.employeeId;
+      pending.push({ kind: "result", who: nameOf(worker ?? "") });
     }
-    for (const one of await this.store.schedules()) {
+    for (const one of company?.schedules ?? (await this.store.schedules())) {
       if (one.employeeId === profile.id && !one.pausedBy)
         pending.push({
           kind: "schedule",
@@ -1806,10 +1870,10 @@ export class CompanyService {
           what: one.text.slice(0, 80),
         });
     }
-    const foundations = await this.liveFoundations();
+    const foundations = company?.foundations ?? (await this.liveFoundations());
     for (const wait of foundations.waits) {
       if (wait.employeeId !== profile.id) continue;
-      const project = (await this.store.projects()).find(
+      const project = (company?.projects ?? (await this.store.projects())).find(
         (one) => one.id === wait.projectId,
       );
       const holder = foundations.holds.find(
@@ -1821,7 +1885,7 @@ export class CompanyService {
         who: holder ? nameOf(holder.employeeId) : "",
       });
     }
-    const note = (await this.waitNotes())[profile.id];
+    const note = (company?.notes ?? (await this.waitNotes()))[profile.id];
     if (note) {
       // Out of date when a newer talk or work of theirs ended without it,
       // or its next check is long past (CO-108). Shown, not deleted.
@@ -2342,36 +2406,39 @@ export class CompanyService {
   }
 
   /** The decisions the owner has, for the office, oldest first. */
-  private async decisionViews(): Promise<DecisionView[]> {
-    const everybody = await this.store.employees();
-    const { rooms } = await this.rooms();
-    return (await this.decisions()).filter(withOwner).map((one) => ({
-      id: one.id,
-      ...(rooms.length > 1 ? { room: roomOfMark(rooms, one.room) } : {}),
-      employeeId: one.employeeId,
-      name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
-      question: one.question,
-      options: one.options,
-      defaultOption: one.defaultOption,
-      deadline: one.deadline,
-      since: one.passedAt ?? one.at,
-      waits: waitsForOwner(one),
-      ...(one.project ? { project: one.project } : {}),
-      ...(one.background ? { background: one.background } : {}),
-      ...(one.recommend !== undefined ? { recommend: one.recommend } : {}),
-      ...(one.images?.length ? { images: one.images.length } : {}),
-      ...(one.passedWhy ? { passedWhy: one.passedWhy } : {}),
-    }));
+  private async decisionViews(
+    display?: DisplayRecords,
+  ): Promise<DecisionView[]> {
+    const everybody = display?.profiles ?? (await this.store.employees());
+    const rooms = display?.rooms ?? (await this.rooms()).rooms;
+    return (display?.decisions ?? (await this.decisions()))
+      .filter(withOwner)
+      .map((one) => ({
+        id: one.id,
+        ...(rooms.length > 1 ? { room: roomOfMark(rooms, one.room) } : {}),
+        employeeId: one.employeeId,
+        name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
+        question: one.question,
+        options: one.options,
+        defaultOption: one.defaultOption,
+        deadline: one.deadline,
+        since: one.passedAt ?? one.at,
+        waits: waitsForOwner(one),
+        ...(one.project ? { project: one.project } : {}),
+        ...(one.background ? { background: one.background } : {}),
+        ...(one.recommend !== undefined ? { recommend: one.recommend } : {}),
+        ...(one.images?.length ? { images: one.images.length } : {}),
+        ...(one.passedWhy ? { passedWhy: one.passedWhy } : {}),
+      }));
   }
 
   /**
    * The newest decisions that went on with their default, for the owner to
    * look over afterwards, newest first (ADR 0175).
    */
-  private async defaultedViews(): Promise<DefaultedView[]> {
-    const everybody = await this.store.employees();
-    const { rooms } = await this.rooms();
-    return (await this.decisions())
+  private defaultedViews(display: DisplayRecords): DefaultedView[] {
+    const { profiles: everybody, rooms, decisions } = display;
+    return decisions
       .filter((one) => one.status === "defaulted")
       .map((one) => ({
         id: one.id,
@@ -3140,8 +3207,10 @@ export class CompanyService {
   }
 
   /** The holds, for the office (ADR 0154). */
-  private async accountHoldViews(): Promise<AccountHoldView[]> {
-    const everybody = await this.store.employees();
+  private async accountHoldViews(
+    profiles?: readonly HiredEmployee[],
+  ): Promise<AccountHoldView[]> {
+    const everybody = profiles ?? (await this.store.employees());
     return (await this.accountHolds()).map((one) => ({
       account: one.account,
       reason: one.reason,
@@ -3283,8 +3352,11 @@ export class CompanyService {
   }
 
   /** Somebody's setting as the office shows it; null for one never set. */
-  private async autonomyView(employeeId: string): Promise<AutonomyView | null> {
-    const kept = await this.autonomy();
+  private async autonomyView(
+    employeeId: string,
+    record?: AutonomyRecord | null,
+  ): Promise<AutonomyView | null> {
+    const kept = record ?? (await this.autonomy());
     const setting = kept.settings[employeeId];
     if (!setting) return null;
     const last = kept.progress.findLast((one) => one.employeeId === employeeId);
@@ -9892,15 +9964,13 @@ export class CompanyService {
   }
 
   /** Where new projects go, for the office (ADR 0086). */
-  private async projectsRootView(): Promise<{
+  private projectsRootView(display: DisplayRecords): {
     projectsRoot?: string;
     projectsRootSet?: boolean;
-  }> {
-    const set = (await this.store.settings()).projectsRoot;
+  } {
+    const set = display.settings.projectsRoot;
     if (set) return { projectsRoot: set, projectsRootSet: true };
-    const found = commonParent(
-      (await this.store.projects()).map((one) => one.folder),
-    );
+    const found = commonParent(display.projects.map((one) => one.folder));
     return found ? { projectsRoot: found, projectsRootSet: false } : {};
   }
 
@@ -10114,9 +10184,12 @@ export class CompanyService {
   }
 
   /** One schedule as an employee or the owner sees it. */
-  private async scheduleView(schedule: Schedule): Promise<ScheduleView> {
+  private async scheduleView(
+    schedule: Schedule,
+    projects?: readonly Project[],
+  ): Promise<ScheduleView> {
     const project = schedule.projectId
-      ? (await this.store.projects()).find(
+      ? (projects ?? (await this.store.projects())).find(
           (one) => one.id === schedule.projectId,
         )
       : undefined;
@@ -10148,11 +10221,15 @@ export class CompanyService {
   }
 
   /** Everybody's schedules, soonest first, for the owner. */
-  private async scheduleViews(): Promise<ScheduleView[]> {
-    const all = [...(await this.store.schedules())].sort((a, b) =>
-      a.at.localeCompare(b.at),
+  private async scheduleViews(
+    display?: DisplayRecords,
+  ): Promise<ScheduleView[]> {
+    const all = [
+      ...(display?.schedules ?? (await this.store.schedules())),
+    ].sort((a, b) => a.at.localeCompare(b.at));
+    return await Promise.all(
+      all.map((one) => this.scheduleView(one, display?.projects)),
     );
-    return await Promise.all(all.map((one) => this.scheduleView(one)));
   }
 
   async schedulesFor(token: unknown): Promise<{ schedules: ScheduleView[] }> {
@@ -12533,11 +12610,15 @@ export class CompanyService {
    * Turns on foundations, without any whose work has ended: a turn left by
    * a run that stopped without a word is not kept from everybody.
    */
-  private async liveFoundations(): Promise<Foundations> {
+  private async liveFoundations(
+    all?: ReadonlyMap<string, readonly TurnView[]>,
+  ): Promise<Foundations> {
     const state = await this.store.foundations();
     const holds: FoundationHold[] = [];
     for (const hold of state.holds) {
-      const latest = await this.store.latestTurn(hold.employeeId);
+      const latest = all
+        ? newestOf(all.get(hold.employeeId) ?? []).latest
+        : await this.store.latestTurn(hold.employeeId);
       const running =
         latest !== null &&
         latest.id === hold.turnId &&
@@ -13092,8 +13173,12 @@ ${next.request ?? ""}`
   }
 
   /** Whether a conversation with this employee can start, and why not. */
-  private async reach(profile: HiredEmployee, fresh = false): Promise<Reach> {
-    if ((await this.store.onLeave()).includes(profile.id)) {
+  private async reach(
+    profile: HiredEmployee,
+    fresh = false,
+    display?: DisplayRecords,
+  ): Promise<Reach> {
+    if ((display?.leave ?? (await this.store.onLeave())).includes(profile.id)) {
       return {
         ok: false,
         reason: "休職中です。社員管理の「復職させる」で、また話せます。",
@@ -13106,14 +13191,18 @@ ${next.request ?? ""}`
       };
     }
     if (isOutside(profile.tool)) {
-      if (await this.delegates()) {
+      if (display?.native ?? (await this.delegates())) {
         const reason = await this.outside.conversations.availability(profile);
         return {
           ok: !reason,
           reason: reason || "本人の会話で受理時に空きを再確認します。",
         };
       }
-      const latest = (await this.store.turnsOf(profile.id))
+      const latest = (
+        display
+          ? (display.all.get(profile.id) ?? [])
+          : await this.store.turnsOf(profile.id)
+      )
         .filter((t) => t.outsideRequestId && t.status === "completed")
         .map((t) => t.startedAt)
         .sort()
@@ -13725,3 +13814,5 @@ function keptWorkStates(states: readonly WorkState[]): WorkState[] {
   const keep = new Set(done.map((one) => one.id));
   return states.filter((one) => one.status !== "done" || keep.has(one.id));
 }
+
+type DisplayRecords = Awaited<ReturnType<CompanyService["displayRecords"]>>;

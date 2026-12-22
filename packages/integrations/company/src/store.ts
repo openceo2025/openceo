@@ -1269,12 +1269,12 @@ export class CompanyStore implements CompanyRecords {
     await writeJson(join(this.root, "org-table.json"), table);
   }
 
-  async teams(): Promise<Teams> {
+  async teams(profiles?: readonly HiredEmployee[]): Promise<Teams> {
     const stored = await readJson<unknown>(join(this.root, "teams.json"));
     if (!stored) return NO_TEAMS;
     return keptTeams(
       stored,
-      (await this.employees()).map((one) => one.id),
+      (profiles ?? (await this.employees())).map((one) => one.id),
     );
   }
 

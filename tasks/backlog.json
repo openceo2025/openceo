@@ -13419,6 +13419,54 @@
         "Restore only explicit continuous grants after identity, isolation and process checks",
         "Never reuse old credentials, receipts or observations. Pause and revocation survive restart"
       ]
+    },
+    {
+      "id": "CO-199",
+      "evidence": [
+        "ADR 0188 compares eight equal fake view results. Read-count and refresh tests cover 34 employees, 1280 historical turns, active reservations and both outside seats."
+      ],
+      "status": "done",
+      "priority": 420,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-199"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0117-answer-inbox-and-schedule-digests.md",
+        "docs/decisions/0187-fixed-dot-relay.md"
+      ],
+      "title": "Read common office display records once per view",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-198"],
+      "outcome": "Avoid repeated full history scans and profile reads without changing display contents",
+      "scope": ["Request-local view reads and fake I/O regression"],
+      "non_goals": [
+        "Changing authorization, execution, notice delivery, real data or cross-request caching"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Use one history scan and one shared office read per display request",
+        "Preserve all display results and reload on the next request"
+      ]
     }
   ]
 }
