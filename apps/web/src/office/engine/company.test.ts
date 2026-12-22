@@ -89,6 +89,7 @@ function room(
           error: string;
           state: string;
         }[],
+        screen?: boolean,
       ) => void,
     ) => () => void;
     memory?: MemoryView;
@@ -6133,6 +6134,7 @@ for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
     () => {
       let receive: (
         items: { id: string; state: string; answer: string; error: string }[],
+        screen?: boolean,
       ) => void = () => {};
       const app = room({
         desk: (_, update) => {
@@ -6177,11 +6179,18 @@ for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
         app.line(),
         agency === "chatgpt-dot"
           ? /親 Dot の確認時点.*即時配送/u
-          : /Claude Duet 本人に貼り付けて送信.*利用額・稼働状況は確認時点/u,
+          : /Duet の受付状況を確認中/u,
       );
       assert.ok(app.seen.has(result.id));
       assert.ok(!app.seen.has(receipt.id));
       const told = app.toldSeen.slice();
+      if (agency === "claude-duet") {
+        receive([], true);
+        assert.match(app.line(), /Duet の窓口/u);
+        assert.doesNotMatch(app.line(), /貼り付けて送信/u);
+        receive([], false);
+        assert.match(app.line(), /Claude Duet 本人に貼り付けて送信/u);
+      }
       receive([{ id: "new", answer: "別件", state: "answered", error: "" }]);
       receive([]);
       assert.deepEqual(app.toldSeen, told);

@@ -274,6 +274,7 @@ export type StreamLink =
  * works here, what they are doing and what they said comes from `watch`.
  */
 interface NativeResult {
+  windowLabel?: string;
   id: string;
   answer: string;
   error: string;
@@ -283,7 +284,7 @@ export interface CompanyLink {
   conversationDesk?(
     root: ElementLike,
     target: { employeeId: string; room: string; agency: string },
-    update: (items: readonly NativeResult[]) => void,
+    update: (items: readonly NativeResult[], screen?: boolean) => void,
   ): () => void;
   setConversations?(on: boolean): Promise<void>;
   watch(
@@ -856,6 +857,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   let mounted = "",
     unmount: (() => void) | undefined;
   let nativeResults: readonly NativeResult[] = [];
+  let duetWindow: boolean | undefined;
   function showNative(e?: EmployeeView) {
     const show =
       e?.tool === "outside" &&
@@ -868,6 +870,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     unmount?.();
     unmount = undefined;
     nativeResults = [];
+    duetWindow = undefined;
     mounted = id;
     nativeSlot.hidden = !id;
     if (show && e)
@@ -878,9 +881,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           agency: e.agency,
           room: e.room ?? "main",
         },
-        (items) => {
+        (items, screen) => {
           if (id !== mounted || talking.npc?.id !== e.id) return;
           nativeResults = items;
+          duetWindow = screen;
           const current = employeeOf(e.id);
           if (current && composing?.employeeId === e.id)
             refreshTalk(talking.npc, current);
@@ -4089,7 +4093,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     );
     const guide =
       employee.agency === "claude-duet"
-        ? "専用枠を確認し、Claude Duet 本人に貼り付けて送信。利用額・稼働状況は確認時点です。"
+        ? !scoped || duetWindow === undefined
+          ? "Duet の受付状況を確認中です。手続きは「依頼と返事」で確認してください。"
+          : duetWindow
+            ? "Duet の窓口と「依頼と返事」で同じIDを確認してください。重複依頼は避けてください。"
+            : "専用枠を確認し、Claude Duet 本人に貼り付けて送信。利用額・稼働状況は確認時点です。"
         : "「依頼と返事」で受付を確認。稼働は親 Dot の確認時点で、即時配送の保証はありません。";
     function describe(t: TurnView) {
       const id = t.outsideRequestId ?? t.id;
@@ -4109,7 +4117,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           return { label: "本人の回答（未検証）", body: result.answer };
         return {
           label: "本人への依頼",
-          body: result.error || "受付状況を確認してください。",
+          body:
+            result.windowLabel ||
+            result.error ||
+            "受付状況を確認してください。",
         };
       }
       if (
@@ -4342,7 +4353,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       }
       if (entries.some((a) => a.turn.id === unread.id))
         selectedAnswer = { employeeId: employee.id, turnId: unread.id };
-      company?.seen?.add(unread.id);
+      if (!history || !company?.seen?.has(unread.id))
+        company?.seen?.add(unread.id);
       // Read is no longer a call: the marks come down at once (ADR 0090).
       renderAlerts();
     } else if (employee.resting) {

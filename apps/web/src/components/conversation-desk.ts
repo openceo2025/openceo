@@ -147,25 +147,85 @@ const states: Record<string, string> = {
   expired: "期限切れ",
   unknown: "送信結果不明・再送禁止",
 };
-export function screenStatus(
-  screen: Panel["screen"],
-  items: Panel["items"],
-  now = Date.now(),
-) {
-  if (!screen) return "下書き窓口は未接続";
-  if (!(Date.parse(screen.expires) > now)) return "下書き窓口の許可期限切れ";
-  if (screen.paused) return "下書き窓口は停止中";
-  if (!screen.live) return "下書き窓口の復帰を確認してください";
-  const item = items.find(
-    (j) => j.visual && ["claimed", "unknown", "accepted"].includes(j.state),
+type Item = Panel["items"][number];
+type WindowItem = Pick<Item, "state" | "visual" | "screenEligible">;
+function inFlight(job: WindowItem) {
+  return (
+    Boolean(job.visual) &&
+    ["claimed", "unknown", "accepted"].includes(job.state)
   );
-  if (item)
-    return item.visual === "created"
+}
+export function windowLabel(job: WindowItem, screen: Panel["screen"]) {
+  if (inFlight(job))
+    return job.visual === "created"
       ? "依頼下書き作成済み・返信照合待ち"
       : "下書き作成未確認・再発行禁止";
-  return items.some((j) => j.state === "draft" && j.screenEligible)
-    ? "利用状況と本人の確認待ち"
-    : "下書き窓口は待機中";
+  if (job.state === "answered") return "回答あり（未検証）";
+  if (screen && job.state === "draft")
+    return !screen.live
+      ? "窓口停止中・受付対象は再開時に確認"
+      : job.screenEligible
+        ? "窓口の受付対象・受取待ち"
+        : "窓口の対象外・未送信";
+  return states[job.state] ?? unknown;
+}
+export function screenStatus(
+  screen: Panel["screen"],
+  items: readonly WindowItem[],
+  now = Date.now(),
+) {
+  const active = items.find(inFlight);
+  const stopped = !screen
+    ? "下書き窓口は未接続"
+    : !(Date.parse(screen.expires) > now)
+      ? "下書き窓口の許可期限切れ"
+      : screen.paused
+        ? "下書き窓口は停止中"
+        : !screen.live
+          ? "下書き窓口の復帰を確認してください"
+          : "";
+  if (active)
+    return (
+      (stopped ? stopped + "。" : "") +
+      windowLabel(active, screen) +
+      "。本人の着手は未確認。再送せず同じIDで照合してください。"
+    );
+  if (stopped) return stopped;
+  if (items.some((j) => j.state === "draft" && j.screenEligible))
+    return "受付対象あり。接続担当の本人・専用枠確認待ちです。まだ渡していません。";
+  if (items.some((j) => j.state === "draft"))
+    return "窓口の対象外です。許可範囲と依頼文を確認してください。";
+  return "下書き窓口は待機中。接続担当の操作が必要です。";
+}
+export function windowSummary(
+  screen: NonNullable<Panel["screen"]>,
+  items: readonly WindowItem[],
+  online: boolean,
+  now = Date.now(),
+) {
+  const usage = screen.usage;
+  const age = observationHeading(
+    usage?.at,
+    online && screen.live && Date.parse(screen.expires) > now,
+    now,
+  );
+  return {
+    ...age,
+    heading: usage
+      ? "接続担当の前回確認 " +
+        time(usage.at) +
+        (age.current ? " ・1分以内" : " ・更新が必要")
+      : "接続担当の確認はまだありません",
+    balance: usage
+      ? "専用枠　残り " +
+        amount(usage.remaining) +
+        "　使用 " +
+        amount(usage.used) +
+        " / " +
+        amount(usage.limit)
+      : "",
+    action: screenStatus(screen, items, now),
+  };
 }
 export function futureCandidate(value: string | undefined, now = Date.now()) {
   if (!value || !(Date.parse(value) > now)) return "";
@@ -216,7 +276,10 @@ export function mountConversationDesk(
   root: HTMLElement,
   target: Target,
   call: Call,
-  update?: (items: Panel["items"]) => void,
+  update?: (
+    items: (Item & { windowLabel?: string })[],
+    screen?: boolean,
+  ) => void,
 ) {
   const dot = target.agency === "chatgpt-dot";
   let stopped = false,
@@ -595,7 +658,19 @@ export function mountConversationDesk(
         !p.items.some((j) => j.id === visibleId && j.state === "claimed"))
     )
       clearPacket();
-    update?.(p.items);
+    const screen = dot ? null : p.screen;
+    const handling = Boolean(screen || p.items.some(inFlight));
+    update?.(
+      p.items.map((j) =>
+        !dot && (j.visual || (screen && j.state === "draft"))
+          ? { ...j, windowLabel: windowLabel(j, screen) }
+          : j,
+      ),
+      handling,
+    );
+    form.querySelector("summary")!.textContent = screen
+      ? "手渡し専用・社長の確認を入力"
+      : "社長が確認内容を入力";
     open.hidden =
       continuous.hidden =
       automatic.hidden =
@@ -633,8 +708,19 @@ export function mountConversationDesk(
           : ""),
     );
     const why = el("p");
+    const balance = el("div");
     const showAge = (fresh: boolean) => {
       window.clearTimeout(ageTimer);
+      if (screen) {
+        const summary = windowSummary(screen, p.items, fresh);
+        checked.className = summary.current ? "native-age" : "native-age needs";
+        checked.textContent = summary.heading;
+        balance.textContent = summary.balance;
+        why.textContent = summary.action;
+        if (summary.current)
+          ageTimer = window.setTimeout(() => showAge(false), summary.delay);
+        return;
+      }
       const age = observationHeading(o?.at, fresh && Boolean(o?.connected));
       checked.className = age.current ? "native-age" : "native-age needs";
       checked.textContent = age.text;
@@ -655,14 +741,44 @@ export function mountConversationDesk(
         ageTimer = window.setTimeout(() => showAge(false), age.delay);
     };
     markOld = () => showAge(false);
-    showAge(p.fresh);
+    showAge(screen ? true : p.fresh);
     const details = fold(
-      "稼働内訳と確認先",
+      screen ? "手渡し専用・社長の確認と稼働内訳" : "稼働内訳と確認先",
       status.querySelector("details")?.open,
     );
-    status.replaceChildren(checked, title, count);
-    if (!dot) {
+    const manual = screen ? details : status;
+    if (screen) {
+      status.replaceChildren(checked, balance);
+      const sample = screen.usage;
+      if (
+        sample &&
+        sample.used !== null &&
+        sample.limit !== null &&
+        sample.limit > 0
+      )
+        status.append(meter(sample.used, sample.limit));
       status.append(
+        why,
+        el(
+          "small",
+          "許可期限 " +
+            time(screen.expires) +
+            " ・窓口の登録だけでは自動配達されません。",
+        ),
+      );
+      details.append(
+        el(
+          "p",
+          "社長の手動確認　" +
+            observationHeading(o?.at, p.fresh).text +
+            " ・稼働 " +
+            (p.active ?? unknown),
+        ),
+      );
+      if (p.reason) details.append(el("p", "手渡しについて　" + p.reason));
+    } else status.replaceChildren(checked, title, count);
+    if (!dot && (!screen || c)) {
+      manual.append(
         el(
           "div",
           "専用枠　残り " +
@@ -674,7 +790,7 @@ export function mountConversationDesk(
         ),
       );
       if (c && c.used !== null && c.limit !== null)
-        status.append(meter(c.used, c.limit));
+        manual.append(meter(c.used, c.limit));
       details.append(
         el(
           "p",
@@ -705,7 +821,7 @@ export function mountConversationDesk(
       const running = rows?.filter((r) => r.state === "running");
       const first = running?.[0];
       if (first)
-        status.append(
+        manual.append(
           el(
             "p",
             label +
@@ -748,31 +864,10 @@ export function mountConversationDesk(
           ),
         );
     }
-    if (o) status.append(el("small", o.source));
-    status.append(why);
-    const measured = p.screen?.usage;
-    if (!dot && measured)
-      status.append(
-        el(
-          "p",
-          "接続担当の前回確認 " +
-            time(measured.at) +
-            " ・専用残 " +
-            amount(measured.remaining) +
-            " ・使用 " +
-            amount(measured.used) +
-            " / " +
-            amount(measured.limit),
-        ),
-      );
-    if (!dot)
-      status.append(
-        el(
-          "p",
-          screenStatus(p.screen, p.items) +
-            (p.screen ? " ・許可期限 " + time(p.screen.expires) : ""),
-        ),
-      );
+    if (o) manual.append(el("small", o.source));
+    if (!screen) status.append(why);
+    if (!dot && !screen && p.items.some(inFlight))
+      status.append(el("p", screenStatus(null, p.items)));
     if (p.automatic)
       status.append(
         el(
@@ -806,7 +901,13 @@ export function mountConversationDesk(
         ),
       );
     url.hidden = !dot || Boolean(p.url) || Boolean(p.relay);
-    const next = JSON.stringify([p.reason, p.items, p.url, p.relay]);
+    const next = JSON.stringify([
+      p.reason,
+      p.items,
+      p.url,
+      p.relay,
+      screen?.live,
+    ]);
     if (key === next) return;
     key = next;
     const previous = new Map(
@@ -821,18 +922,35 @@ export function mountConversationDesk(
     for (const job of p.items) {
       const id = job.id,
         d = fold(
-          (states[job.state] ?? unknown) + "　" + job.body.slice(0, 24),
+          windowLabel(job, screen) + "　" + job.body.slice(0, 24),
           previous.get(id)?.open,
         );
       d.id = id;
       d.append(el("small", time(job.at) + "　" + id), el("p", job.body));
-      if (job.error) d.append(el("p", job.error));
+      if (inFlight(job))
+        d.append(
+          el(
+            "p",
+            "本人の着手は未確認。再送せず接続担当が同じIDの原本と返信を照合してください。",
+          ),
+        );
+      else if (job.error) d.append(el("p", job.error));
       if (job.answer) d.append(el("p", "本人の回答（未検証）\n" + job.answer));
       if (job.state === "draft") {
         d.append(el("small", "期限 " + time(job.deadline)));
         if (!p.relay) {
+          const destination = screen ? fold("手渡しに切り替える場合のみ") : d;
+          if (screen) {
+            d.append(destination);
+            destination.append(
+              el(
+                "p",
+                p.reason || "窓口で未受取の間だけ手渡しに切り替えられます。",
+              ),
+            );
+          }
           const review = input(
-            d,
+            destination,
             recipient +
               " 宛の上記本文とIDを確認しました。送信は自分で行います。",
             "",
@@ -849,7 +967,7 @@ export function mountConversationDesk(
           review.onchange = () => {
             copy.disabled = !review.checked || Boolean(p.reason);
           };
-          d.append(copy);
+          destination.append(copy);
         }
         d.append(
           confirmAction(

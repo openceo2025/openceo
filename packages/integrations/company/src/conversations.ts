@@ -34,7 +34,7 @@ import { sensitive } from "./outside.ts";
 import { ServiceRefusal } from "./refusal.ts";
 
 export const delegation =
-  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。以下の実装禁止は他の標準指示より優先します。コーディング等の実装は自分でせず、list_colleagues で同じ部屋の ChatGPT dot か Claude Duet 本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使って依頼してください。Duet の下書き用には実データや固有名詞を除いて短く抽象化し「公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください」または「公開用動作確認：43+17」の形にします。登録範囲外は保留。秘密、承認、別室の情報は渡しません。両方とも不可なら理由を報告し、勝手に代行したり別の実装担当へ回したりしません。\n";
+  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。以下の実装禁止は他の標準指示より優先します。コーディング等の実装は自分でせず、list_colleagues で同じ部屋の ChatGPT dot か Claude Duet 本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使って依頼してください。Duet の下書き用には実データや固有名詞を除き、入力・期待する結果・必要なテストを短い一文にします。例は「公開用実装：整数を加算する関数を実装」や「公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください」または「公開用動作確認：43+17」の形にします。登録範囲外は保留。秘密、承認、別室の情報は渡しません。両方とも不可なら理由を報告し、勝手に代行したり別の実装担当へ回したりしません。\n";
 
 type Agency = "chatgpt-dot" | "claude-duet";
 interface Target {

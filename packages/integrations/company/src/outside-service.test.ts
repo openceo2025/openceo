@@ -753,6 +753,10 @@ test("normal research, planning and documents remain assignable after switching 
   assert.ok(work.answered, work.reason);
   await service.idle();
   assert.match(bridge.started[0]!.instructions ?? "", /自分で考え/u);
+  assert.match(
+    bridge.started[0]!.instructions ?? "",
+    /入力・期待する結果.*公開用実装：整数を加算する関数を実装/u,
+  );
   assert.match(bridge.started[0]!.instructions ?? "", /planning/u);
   const mine = await assign(asker.name, "資料を作成して");
   assert.ok(mine.answered, mine.reason);

@@ -13995,6 +13995,59 @@
         "Prioritize server requests and structured errors",
         "Never output raw failure text or infer unknown causes"
       ]
+    },
+    {
+      "id": "CO-211",
+      "evidence": [
+        "238 fake office, desk and outside-service tests passed. See ADR 0199."
+      ],
+      "status": "done",
+      "priority": 432,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-211"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0194-native-history-labels.md",
+        "docs/decisions/0196-duet-window.md"
+      ],
+      "title": "Show one consistent Duet handoff state in the office",
+      "allowed_paths": [
+        "apps/web/src/components/conversation-desk.ts",
+        "apps/web/src/components/conversation-desk.test.ts",
+        "apps/web/src/office/engine/office.ts",
+        "apps/web/src/office/engine/company.test.ts",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "docs/decisions/0199-duet-window-display.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-210"],
+      "outcome": "Avoid duplicate instructions and distinguish observation sources",
+      "scope": [
+        "Separate screen and manual usage and guide employees on safe requests"
+      ],
+      "non_goals": [
+        "Live access, diagnostics, permission changes or delivery changes"
+      ],
+      "invariants": ["INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Render amount, source, time, freshness and next action",
+        "Preserve manual operation, Dot and unverified reply labels"
+      ]
     }
   ]
 }

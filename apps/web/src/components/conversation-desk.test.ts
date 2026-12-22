@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   activityRows,
   screenStatus,
+  windowSummary,
+  windowLabel,
   deskFeedback,
   observationHeading,
   cents,
@@ -90,5 +92,84 @@ test("screen relay distinguishes disconnected and expired registration", () => {
       Date.parse("2026-01-02T00:00:00Z"),
     ),
     /期限切れ/u,
+  );
+});
+
+test("Duet screen summary uses only operator amounts, ages independently and preserves zero", () => {
+  const now = Date.parse("2031-02-01T00:00:00Z");
+  const screen = {
+    live: true,
+    paused: false,
+    expires: "2031-02-03T00:00:00Z",
+    usage: {
+      at: new Date(now).toISOString(),
+      used: 123,
+      remaining: 277,
+      limit: 400,
+    },
+  };
+  const created = {
+    state: "claimed",
+    visual: "created",
+    screenEligible: true,
+  } as const;
+  const current = windowSummary(screen, [created], true, now);
+  assert.match(current.heading, /接続担当の前回確認.*1分以内/u);
+  assert.equal(current.balance, "専用枠　残り $2.77　使用 $1.23 / $4.00");
+  assert.match(
+    current.action,
+    /依頼下書き作成済み・返信照合待ち.*着手は未確認.*再送せず/u,
+  );
+  assert.doesNotMatch(JSON.stringify(current), /貼り付け|送信権|最新の状況/u);
+  for (const stale of [
+    windowSummary(screen, [created], true, now + 60000),
+    windowSummary(screen, [created], false, now),
+  ]) {
+    assert.match(stale.heading, /更新が必要/u);
+    assert.equal(stale.balance, current.balance);
+  }
+  assert.match(
+    windowSummary(
+      { ...screen, usage: { ...screen.usage, remaining: 0, used: 400 } },
+      [],
+      true,
+      now,
+    ).balance,
+    /残り \$0\.00/u,
+  );
+  assert.equal(
+    windowSummary({ ...screen, usage: null }, [], true, now).balance,
+    "",
+  );
+});
+test("Duet handoffs stay distinct from manual copying and completed replies", () => {
+  const screen = {
+    live: true,
+    paused: false,
+    expires: "2031-02-03T00:00:00Z",
+    usage: null,
+  };
+  const draft = { state: "draft", visual: null, screenEligible: true } as const;
+  assert.match(windowLabel(draft, screen), /受付対象・受取待ち/u);
+  assert.match(
+    windowLabel({ ...draft, screenEligible: false }, screen),
+    /対象外/u,
+  );
+  assert.match(
+    windowLabel({ ...draft, state: "unknown", visual: "created" }, screen),
+    /作成済み/u,
+  );
+  assert.match(
+    windowLabel({ ...draft, state: "claimed", visual: "reserved" }, null),
+    /再発行禁止/u,
+  );
+  assert.match(
+    windowLabel({ ...draft, state: "answered", visual: "created" }, screen),
+    /回答あり（未検証）/u,
+  );
+  assert.match(windowLabel({ ...draft, state: "claimed" }, null), /送信権/u);
+  assert.match(
+    screenStatus(screen, [], Date.parse("2031-02-01T00:00:00Z")),
+    /操作が必要/u,
   );
 });
