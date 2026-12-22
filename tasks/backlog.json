@@ -13653,6 +13653,57 @@
         "Keep capacity, source, destination and freshness gates",
         "Deliver committed outcomes once and recover after interruption"
       ]
+    },
+    {
+      "id": "CO-204",
+      "evidence": [
+        "ADR 0193 and publication-review.test.ts cover grouping, corruption, expiry and live authority. 23 targeted tests passed. Synthetic review reads 11520 synchronous to 384 asynchronous with equal views."
+      ],
+      "status": "done",
+      "priority": 425,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-204"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0100-conversation-publisher-authority.md",
+        "docs/decisions/0191-parallel-display.md"
+      ],
+      "title": "Read publication reviews once per office display without blocking the relay",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-203"],
+      "outcome": "Group validated local reviews for one display while preserving individual authority reads",
+      "scope": [
+        "Group validated local reviews for one display while preserving individual authority reads"
+      ],
+      "non_goals": [
+        "Production access, credential or permission changes, external relay operation"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "No employee multiplied synchronous directory or file reads for a display",
+        "Preserve ordering and private fields, omit corrupt and misattributed records",
+        "Exercise parallel synthetic views with large histories and the fake relay"
+      ]
     }
   ]
 }

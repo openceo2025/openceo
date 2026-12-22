@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MemoryRecords } from "./records.ts";
+import { CompanyService } from "./service.ts";
+import { RecordedBridge } from "./recorded.ts";
+import { BUILT_IN_RECORDINGS } from "./recordings.ts";
 import test from "node:test";
 import {
   PublicationReviews,
@@ -281,4 +285,111 @@ test("a post with images is reviewed with the images Publisher kept, and they st
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("one office read groups reviews by employee, excludes private or corrupt records and never supplies authority", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "office-reviews-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let at = Date.parse("2026-01-01T00:00:00Z");
+  const now = () => new Date(at);
+  const store = new MemoryRecords(now);
+  const options = {
+    store,
+    now,
+    bridge: new RecordedBridge({ recordings: BUILT_IN_RECORDINGS, pace: 0 }),
+    constitution: "fake",
+  };
+  const hire = (name: string) =>
+    store.hire({
+      name,
+      agency: "openai-plan",
+      tool: "codex",
+      look: "look-a",
+      model: "",
+      effort: "",
+    });
+  const a = await hire("first"),
+    b = await hire("second"),
+    c = await hire("empty");
+  const without = await new CompanyService(options).view();
+  assert.ok(without.employees.every((e) => !("publicationReviews" in e)));
+  const reviews = new PublicationReviews(dir, "test", now);
+  const service = new CompanyService({
+    ...options,
+    publicationReviews: reviews,
+  });
+  const value = snapshot();
+  const first = reviews.create(a.id, "turn-1", value);
+  const other = reviews.create(b.id, "turn-2", value);
+  const decided = reviews.decide(
+    a.id,
+    first.id,
+    first.fingerprint,
+    "private-actor",
+    "private-message",
+    "合成確認",
+  );
+  reviews.result(decided, { status: "succeeded" });
+  const expected = [];
+  for (let i = 0; i < 10; i++) {
+    const s = snapshot();
+    s.targets[0]!.revision = i + 2;
+    reviews.create(a.id, "turn-" + i, s);
+  }
+  for (const r of reviews.list(a.id)) expected.push(r.id);
+  const batch = t.mock.method(reviews, "forDisplay"),
+    list = t.mock.method(reviews, "list");
+  const [view, parallel] = await Promise.all([service.view(), service.view()]);
+  assert.deepEqual(parallel, view);
+  assert.equal(batch.mock.callCount(), 1);
+  assert.equal(list.mock.callCount(), 0);
+  const rows = (id: string) =>
+    view.employees.find((e) => e.id === id)!.publicationReviews!;
+  assert.deepEqual(
+    rows(a.id).map((r) => r.id),
+    expected,
+  );
+  assert.deepEqual(
+    rows(b.id).map((r) => r.id),
+    [other.id],
+  );
+  assert.deepEqual(rows(c.id), []);
+  const shown = rows(a.id).find((r) => r.id === first.id)!;
+  assert.equal(shown.approved, true);
+  assert.equal(shown.ownerWords, "合成確認");
+  assert.deepEqual(shown.result, { status: "succeeded" });
+  assert.doesNotMatch(
+    JSON.stringify(view),
+    /private-actor|private-message|receipt|signature/u,
+  );
+  assert.equal(reviews.authorized(a.id, value).id, first.id);
+  assert.equal(list.mock.callCount(), 1);
+  assert.throws(() => reviews.authorized(b.id, value));
+  at += 3600001;
+  const past = (await service.view()).employees
+    .find((e) => e.id === a.id)!
+    .publicationReviews!.find((r) => r.id === first.id)!;
+  assert.equal(past.approved, false);
+  assert.equal(past.ownerWords, "合成確認");
+  assert.deepEqual(past.result, shown.result);
+  const file = join(dir, first.id + ".json");
+  writeFileSync(file, JSON.stringify({ ...decided, employeeId: b.id }));
+  writeFileSync(join(dir, "a".repeat(64) + ".json"), JSON.stringify(other));
+  writeFileSync(join(dir, "b".repeat(64) + ".json"), "{");
+  writeFileSync(
+    join(dir, other.id + ".json"),
+    JSON.stringify({ ...other, fingerprint: "invalid" }),
+  );
+  const invalid = await service.view();
+  assert.equal(
+    invalid.employees.flatMap((e) => e.publicationReviews ?? []).length,
+    expected.length - 1,
+  );
+  assert.ok(
+    invalid.employees.find((e) => e.id === b.id)!.publicationReviews!.length ===
+      0,
+  );
+  assert.doesNotMatch(JSON.stringify(invalid), /合成確認/u);
+  assert.throws(() => reviews.authorized(a.id, value));
+  assert.equal(batch.mock.callCount(), 3);
 });

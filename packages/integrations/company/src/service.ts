@@ -1311,6 +1311,7 @@ export class CompanyService {
       decisions,
       improvements,
       sorting,
+      reviews,
     ] = await Promise.all([
       this.readRooms(),
       this.store.seenTurns(),
@@ -1329,6 +1330,7 @@ export class CompanyService {
       this.child ? [] : this.decisions(),
       this.store.improvements(),
       this.child ? null : this.sortingRecord(),
+      this.publicationReviews?.forDisplay(new Set(profiles.map((p) => p.id))),
     ]);
     const requested = new Set(notices.map((n) => n.turnId));
     const workerByTurn = new Map<string, string>();
@@ -1361,6 +1363,7 @@ export class CompanyService {
       improvements,
       sorting,
       workerByTurn,
+      reviews,
     };
   }
 
@@ -1758,23 +1761,24 @@ export class CompanyService {
       ...(startingWork ? { startingWork } : {}),
       ...(this.publicationReviews
         ? {
-            publicationReviews: this.publicationReviews
-              .list(profile.id)
-              .map((one) => ({
-                id: one.id,
-                employeeId: one.employeeId,
-                displayMessageId: one.displayMessageId,
-                turnId: one.turnId,
-                snapshot: one.snapshot,
-                fingerprint: one.fingerprint,
-                createdAt: one.createdAt,
-                result: one.result,
-                approved: this.publicationReviews!.valid(one),
-                ownerWords: this.publicationReviews!.ownerWords(one),
-                ...(this.closedRequests.has(one.snapshot.request_id)
-                  ? { closed: true }
-                  : {}),
-              })),
+            publicationReviews: (company?.reviews
+              ? (company.reviews.get(profile.id) ?? [])
+              : this.publicationReviews.list(profile.id)
+            ).map((one) => ({
+              id: one.id,
+              employeeId: one.employeeId,
+              displayMessageId: one.displayMessageId,
+              turnId: one.turnId,
+              snapshot: one.snapshot,
+              fingerprint: one.fingerprint,
+              createdAt: one.createdAt,
+              result: one.result,
+              approved: this.publicationReviews!.valid(one),
+              ownerWords: this.publicationReviews!.ownerWords(one),
+              ...(this.closedRequests.has(one.snapshot.request_id)
+                ? { closed: true }
+                : {}),
+            })),
           }
         : {}),
       ...(profile.mailbox && !(company?.native ?? (await this.delegates()))

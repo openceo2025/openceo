@@ -16,6 +16,7 @@ import {
   renameSync,
 } from "node:fs";
 import { join } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
 
 export interface ReviewTarget {
   request_id: string;
@@ -212,6 +213,80 @@ export class PublicationReviews {
     if (!/^[a-f0-9]{64}$/u.test(id))
       throw new Error("publisher.review_id_invalid");
     return join(this.directory, id + ".json");
+  }
+  /** Only the current office projection. Never a source of authority (ADR 0193). */
+  async forDisplay(employees: ReadonlySet<string>) {
+    const groups = new Map<string, PublicationReview[]>();
+    if (!employees.size) return groups;
+    const names = (await readdir(this.directory, { withFileTypes: true }))
+      .filter(
+        (entry) => entry.isFile() && /^[a-f0-9]{64}\.json$/u.test(entry.name),
+      )
+      .map((entry) => entry.name)
+      .sort();
+    // Bounded asynchronous reads leave room for IPC. Iterate results in
+    // filename order even if the underlying reads finished out of order.
+    const width = 8;
+    for (let start = 0; start < names.length; start += width) {
+      const chunk = await Promise.all(
+        names.slice(start, start + width).map(async (name) => {
+          try {
+            const row = JSON.parse(
+              await readFile(join(this.directory, name), "utf8"),
+            ) as PublicationReview;
+            if (
+              !employees.has(row.employeeId) ||
+              name !== row.id + ".json" ||
+              typeof row.turnId !== "string" ||
+              !row.turnId ||
+              typeof row.displayMessageId !== "string" ||
+              !row.displayMessageId ||
+              typeof row.createdAt !== "string" ||
+              !Number.isFinite(Date.parse(row.createdAt))
+            )
+              return;
+            const digest = fingerprint(readSnapshot(row.snapshot));
+            if (
+              row.fingerprint !== digest ||
+              createHash("sha256")
+                .update(row.employeeId + ":" + digest)
+                .digest("hex") !== row.id
+            )
+              return;
+            if (row.receipt !== undefined) {
+              if (
+                typeof row.receipt.signature !== "string" ||
+                typeof row.receipt.payload !== "string"
+              )
+                return;
+              const payload = JSON.parse(row.receipt.payload) as Record<
+                string,
+                unknown
+              >;
+              if (
+                payload["company_id"] !== this.companyId ||
+                payload["employee_id"] !== row.employeeId ||
+                payload["review_id"] !== row.id ||
+                payload["display_message_id"] !== row.displayMessageId ||
+                payload["conversation_id"] !== row.turnId ||
+                payload["fingerprint"] !== digest
+              )
+                return;
+            }
+            return row;
+          } catch {
+            return;
+          }
+        }),
+      );
+      for (const review of chunk) {
+        if (!review) continue;
+        const group = groups.get(review.employeeId);
+        if (group) group.push(review);
+        else groups.set(review.employeeId, [review]);
+      }
+    }
+    return groups;
   }
   list(employeeId: string): PublicationReview[] {
     return readdirSync(this.directory)
