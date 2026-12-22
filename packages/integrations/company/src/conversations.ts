@@ -1,10 +1,19 @@
 import {
+  ScreenWindow,
+  windowScope,
+  validGrant,
+  permission,
+  checkScreens,
+  type Grant,
+} from "./duet-window.ts";
+import {
   digest,
   duetUrl,
   envelope,
   reconcile,
   safeText,
   usageUrl,
+  subjects,
   type Binding,
   type DuetDraftPort,
   type Receipt,
@@ -25,7 +34,7 @@ import { sensitive } from "./outside.ts";
 import { ServiceRefusal } from "./refusal.ts";
 
 export const delegation =
-  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。以下の実装禁止は他の標準指示より優先します。コーディング等の実装は自分でせず、list_colleagues で同じ部屋の ChatGPT dot か Claude Duet 本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使って依頼してください。秘密、承認、別室の情報は渡しません。両方とも不可なら理由を報告し、勝手に代行したり別の実装担当へ回したりしません。\n";
+  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。以下の実装禁止は他の標準指示より優先します。コーディング等の実装は自分でせず、list_colleagues で同じ部屋の ChatGPT dot か Claude Duet 本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使って依頼してください。Duet の下書き用には実データや固有名詞を除いて短く抽象化し「公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください」または「公開用動作確認：43+17」の形にします。登録範囲外は保留。秘密、承認、別室の情報は渡しません。両方とも不可なら理由を報告し、勝手に代行したり別の実装担当へ回したりしません。\n";
 
 type Agency = "chatgpt-dot" | "claude-duet";
 interface Target {
@@ -257,11 +266,16 @@ export class Conversations {
         data.jobs.some((j) => !j.recorded || j.state === "unknown"))
     )
       throw new ServiceRefusal("環境指定または未解決の依頼があります。");
-    if (!on) for (const d of data.desks ?? []) delete d.fixed;
+    if (!on)
+      for (const d of data.desks ?? []) {
+        delete d.fixed;
+        delete d.screen;
+      }
     await this.save({ ...data, on });
     if (!on) {
       this.stopRelay();
       this.stopDuet();
+      this.closeScreen();
       this.observations.clear();
     }
     return { on };
@@ -422,10 +436,277 @@ export class Conversations {
     }
     return "";
   }
+  private screen?: ScreenWindow | undefined;
+  private closeScreen() {
+    this.screen?.close();
+    this.screen = undefined;
+  }
+  async restoreDuet(open: OpenRelay) {
+    if (!this.manual || this.screen || !(await this.enabled())) return;
+    const desk = (await this.read()).desks?.find((d) => d.screen);
+    if (!desk?.screen || desk.screen.fixed.paused) return;
+    await this.owner(
+      {
+        action: "duetResume",
+        employeeId: desk.employeeId,
+        agency: desk.agency,
+        room: desk.room,
+        confirmed: true,
+      },
+      open,
+    );
+  }
+  private async manageScreen(
+    action: string,
+    args: Record<string, unknown>,
+    desk: OwnerDesk,
+    data: Ledger,
+    open?: OpenRelay,
+  ) {
+    const desks = (data.desks ??= []);
+    if (
+      desk.agency !== "claude-duet" ||
+      desk.url !== duetUrl ||
+      args["confirmed"] !== true ||
+      !open ||
+      this.gmail ||
+      desks.some((d) => d.agency === desk.agency && !same(d, desk))
+    )
+      throw Error("seat");
+    const old = desk.screen;
+    if (action === "duetStop" || action === "duetRemove") {
+      if (!old) throw Error("missing");
+      if (action === "duetRemove") {
+        delete desk.screen;
+        delete desk.screenLast;
+      } else old.fixed.paused = true;
+      await this.save(data);
+      this.closeScreen();
+      return;
+    }
+    if (this.screen || Boolean(old) !== (action === "duetResume"))
+      throw Error("binding");
+    let sender: string | null = null;
+    if (!old && args["sender"] !== undefined && args["sender"] !== "") {
+      if (
+        typeof args["sender"] !== "string" ||
+        args["purpose"] !== "public-code-check"
+      )
+        throw Error("purpose");
+      const people = (await this.store.employees()).filter(
+        (x) =>
+          x.name === args["sender"] &&
+          x.tool !== "outside" &&
+          (x.room ?? DEFAULT_ROOM) === desk.room,
+      );
+      if (
+        people.length !== 1 ||
+        !people[0] ||
+        (await this.store.onLeave()).includes(people[0].id)
+      )
+        throw Error("sender");
+      sender = people[0].id;
+    }
+    let members: string[] | null = null;
+    if (!old && args["wholeRoom"] === true) {
+      if (sender || args["purpose"] !== "public-code-check")
+        throw Error("consent");
+      const absent = await this.store.onLeave();
+      members = (await this.store.employees())
+        .filter(
+          (x) =>
+            x.tool !== "outside" &&
+            (x.room ?? DEFAULT_ROOM) === desk.room &&
+            !absent.includes(x.id),
+        )
+        .map((x) => x.id)
+        .sort();
+    }
+    const grant =
+      old ?? permission(args, this.now().getTime(), sender, members);
+    const folder = old?.fixed.folder ?? args["folder"];
+    if (
+      typeof folder !== "string" ||
+      Date.parse(grant.expires) <= this.now().getTime()
+    )
+      throw Error("expired");
+    const b: Binding = {
+      employeeId: desk.employeeId,
+      destination: desk.employeeId,
+      room: desk.room,
+      agency: "claude-duet",
+      account: grant.account,
+      url: duetUrl,
+    };
+    let session: ScreenWindow | undefined;
+    const bound = await open(
+      folder,
+      async (input) =>
+        session && this.screen === session
+          ? this.receiveDuet(session, input).catch(() => ({
+              ok: false,
+              state: "hold",
+            }))
+          : { ok: false },
+      windowScope(b, grant),
+      old?.fixed ?? true,
+    );
+    try {
+      if (!bound.fixed) throw Error("private");
+      const registration = { ...grant, fixed: bound.fixed };
+      Object.assign(desk, { screen: registration });
+      if (!desks.includes(desk)) desks.push(desk);
+      await this.save(data);
+      session = new ScreenWindow(b, registration, this.now);
+      session.close = bound.close;
+      this.screen = session;
+    } catch (e) {
+      bound.close();
+      throw e;
+    }
+  }
+  private async screenJob(s: ScreenWindow, jobs: Job[]) {
+    const open = jobs.filter(
+      (x) =>
+        x.agency === "claude-duet" &&
+        x.state !== "answered" &&
+        x.state !== "refused",
+    );
+    const active = open.find((x) => x.state !== "draft");
+    if (active) return active;
+    const leave = await this.store.onLeave();
+    for (const j of open) {
+      if (!j.route || !same(j, s.binding)) continue;
+      const t = await this.store.turn(j.id);
+      if (
+        t &&
+        this.eligible(t) &&
+        this.route(t, s.binding) === j.route &&
+        s.mayExport(t.said, t.from) &&
+        !(t.from && leave.includes(t.from)) &&
+        !(await this.invalid(j, t))
+      )
+        return j;
+    }
+    return undefined;
+  }
+  private async receiveDuet(s: ScreenWindow, input: unknown) {
+    const a = fields(input),
+      b = s.binding,
+      deny = { ok: false, state: "hold" };
+    const action = a["action"];
+    if (
+      typeof action !== "string" ||
+      Object.keys(a).sort().join() !==
+        (action === "peek"
+          ? "account,action,protocol"
+          : action === "take"
+            ? "account,action,id,protocol"
+            : "account,action,id,payload,protocol")
+    )
+      return deny;
+    if (
+      !s.authorized(b) ||
+      a["protocol"] !== "duet-screen-v1" ||
+      a["account"] !== b.account ||
+      !(await this.enabled()) ||
+      !matches(await this.store.employee(b.employeeId), b) ||
+      (await this.store.onLeave()).includes(b.employeeId)
+    )
+      return deny;
+    const data = await this.read(),
+      grant = data.desks?.find((d) => same(d, b))?.screen;
+    if (
+      !grant ||
+      grant.fixed.paused ||
+      grant.fixed.fingerprint !== s.grant.fixed.fingerprint ||
+      windowScope(b, grant) !== windowScope(b, s.grant)
+    )
+      return deny;
+    const j = await this.screenJob(s, data.jobs);
+    if (!j) return { ok: action === "peek", state: "empty" };
+    const t = await this.store.turn(j.id);
+    if (
+      !same(j, b) ||
+      !t ||
+      !this.eligible(t) ||
+      this.route(t, b) !== j.route ||
+      !s.mayExport(t.said, t.from) ||
+      (await this.invalid(j, t, Boolean(j.gmail))) ||
+      (t.from && (await this.store.onLeave()).includes(t.from))
+    )
+      return deny;
+    const id = j.id;
+    if (action === "peek")
+      return {
+        ok: true,
+        id,
+        state:
+          j.gmail?.visual === "created"
+            ? "waiting"
+            : j.gmail
+              ? "unknown"
+              : "pending",
+        ...(j.gmail ? subjects(id, j.gmail.nonce) : {}),
+      };
+    if (a["id"] !== id) return deny;
+    if (j.gmail) {
+      if (!j.gmail.visual || !["created", "reply"].includes(String(action)))
+        return deny;
+      const text = checkScreens(a["payload"], id, j.gmail, action === "reply");
+      if (!s.authorized(b)) return deny;
+      if (action === "created") {
+        j.gmail.visual = "created";
+        await this.save(data);
+        return { ok: true, state: "waiting", id };
+      }
+      const reply = readAnswer(text, j);
+      if (!reply || !(await this.result({ ...b, id, ...reply }, true)))
+        return deny;
+      return { ok: true, state: reply.state, id };
+    }
+    if (j.state !== "draft") return deny;
+    if (action === "observe") {
+      if (!s.observe(id, a["payload"])) return deny;
+      const sample = s.usage(),
+        desk = data.desks?.find((d) => same(d, b));
+      if (!desk || !sample || !sample.dedicated) return deny;
+      desk.screenLast = {
+        agency: b.agency,
+        employeeId: b.employeeId,
+        destination: b.destination,
+        room: b.room,
+        source: "接続担当の画面確認・Claude 使用量",
+        at: sample.at,
+        connected: true,
+        dedicated: sample.dedicated,
+      };
+      await this.save(data);
+      const refused = await this.syncDuet(s, false);
+      if (refused) s.clear();
+      return { ok: true, state: refused ? "refused" : "observed", id };
+    }
+    if (action !== "take" || !s.ready(id)) return deny;
+    try {
+      const refused = await this.syncDuet(s, true);
+      if (refused) return { ok: true, state: "refused", id };
+      if (
+        !s.packet ||
+        !s.authorized(b) ||
+        this.now().getTime() >= s.packet.validUntil
+      )
+        return deny;
+      return { ok: true, state: "reserved", id, ...s.packet };
+    } finally {
+      s.clear();
+      s.packet = undefined;
+    }
+  }
   private gmail?: { binding: Binding; port: DuetDraftPort } | undefined;
   async connectDuet(binding: Binding, port: DuetDraftPort) {
     const b = Object.freeze({ ...binding });
     if (
+      this.screen ||
       !this.manual ||
       !(await this.enabled()) ||
       b.agency !== "claude-duet" ||
@@ -449,6 +730,9 @@ export class Conversations {
       b.room,
       b.destination,
       b.url,
+      ...(this.screen && b === this.screen.binding
+        ? [windowScope(b, this.screen.grant)]
+        : []),
       t.id,
       t.from ?? null,
       t.source?.origin,
@@ -464,19 +748,29 @@ export class Conversations {
       safeText(t.said)
     );
   }
-  async syncDuet() {
-    if (!this.gmail || !(await this.enabled())) return false;
-    const { binding: b, port } = this.gmail;
+  async syncDuet(screen?: ScreenWindow, release = false) {
+    const connection = screen
+      ? { binding: screen.binding, port: screen }
+      : this.gmail;
+    if (!connection || !(await this.enabled())) return false;
+    const { binding: b, port } = connection;
     const data = await this.read();
     const open = data.jobs.filter(
       (j) =>
         j.agency === "claude-duet" &&
         !["answered", "refused"].includes(j.state),
     );
-    const j =
-      open.find((x) => x.state !== "draft") ??
-      open.find((x) => x.route && same(x, b));
-    if (!j || !j.route || !same(j, b) || port.authorized(b) !== true)
+    const j = screen
+      ? await this.screenJob(screen, data.jobs)
+      : (open.find((x) => x.state !== "draft") ??
+        open.find((x) => x.route && same(x, b)));
+    if (
+      !j ||
+      (screen && !screen.ready(j.id)) ||
+      !j.route ||
+      !same(j, b) ||
+      port.authorized(b) !== true
+    )
       return false;
     const t = await this.store.turn(j.id);
     if (
@@ -488,7 +782,8 @@ export class Conversations {
     )
       return false;
     if (!j.gmail) {
-      if (j.state !== "draft" || port.mayExport(t.said) !== true) return false;
+      if (j.state !== "draft" || port.mayExport(t.said, t.from) !== true)
+        return false;
       const sample = port.usage();
       if (
         !sample ||
@@ -535,6 +830,7 @@ export class Conversations {
         !c.day
       )
         return false;
+      if (screen && !release) return false;
       const until = Math.min(
         Date.parse(o.at) + 60000,
         Date.parse(c.expiresAt),
@@ -549,6 +845,7 @@ export class Conversations {
         await this.observe(o);
         await this.claim({ ...b, id: j.id }, true, (packet) => {
           prepared = envelope(j.id, o.at, formatRequest(packet));
+          if (screen) prepared.receipt.visual = "reserved";
           return prepared.receipt;
         });
       } finally {
@@ -559,15 +856,33 @@ export class Conversations {
 
       if (
         port.authorized(b) !== true ||
-        port.mayExport(t.said) !== true ||
+        port.mayExport(t.said, t.from) !== true ||
         this.now().getTime() >= until ||
         this.now().getTime() < Date.parse(o.at)
       )
         return false;
       // The durable claim already includes the nonce. Never retry even if this throws.
+      if (screen) {
+        const current = await this.store.turn(j.id);
+        if (
+          !current ||
+          this.route(current, b) !== j.route ||
+          (await this.invalid(j, current)) ||
+          (current.from &&
+            (await this.store.onLeave()).includes(current.from)) ||
+          !screen.authorized(b) ||
+          this.now().getTime() >= until
+        )
+          return false;
+      }
       port.create(prepared.draft, until);
     }
-    if (port.authorized(b) !== true) return false;
+    if (
+      port instanceof ScreenWindow ||
+      j.gmail?.visual ||
+      port.authorized(b) !== true
+    )
+      return false;
 
     const current = await this.read(),
       job = current.jobs.find((x) => x.id === j.id);
@@ -606,6 +921,7 @@ export class Conversations {
         : this.manual
           ? await this.draftProblem(data, target, t)
           : this.check(target, data.jobs);
+    const channel = this.screen ?? this.gmail;
     const receipt: TurnView = {
       ...t,
       status: error ? "failed" : "completed",
@@ -627,8 +943,13 @@ export class Conversations {
       data.jobs.push({
         ...target,
         id: t.id,
-        ...(this.gmail && same(target, this.gmail.binding) && this.eligible(t)
-          ? { route: this.route(t, this.gmail.binding) }
+        ...(channel &&
+        same(target, channel.binding) &&
+        this.eligible(t) &&
+        (!this.screen ||
+          (this.screen.authorized(this.screen.binding) &&
+            this.screen.mayExport(t.said, t.from)))
+          ? { route: this.route(t, channel.binding) }
           : {}),
         state: this.manual ? "draft" : "waiting",
         deadline: new Date(
@@ -681,8 +1002,8 @@ export class Conversations {
           : "特典を使い切ると通常枠へ移る可能性があるため、不足する前に中止してください。Duet 本人内のコーディングのみ。高速モードや追加クレジットが必要な長文設定など、専用枠の対象外は使わない。Claude Code への転送や Cowork は禁止。週次と24時間制限を再確認し専用クレジットだけを使用。残が0、不明、期限切れなら断り、別枠や追加課金を使わない。"),
     };
     if (stamp) {
-      if (!this.gmail || this.route(t, this.gmail.binding) !== j.route)
-        return null;
+      const channel = this.screen ?? this.gmail;
+      if (!channel || this.route(t, channel.binding) !== j.route) return null;
       j.gmail = stamp(packet);
     }
     await this.save(data);
@@ -840,14 +1161,16 @@ export class Conversations {
     opened: number;
   };
   async revokeRelay(employeeId: string) {
+    if (this.screen?.binding.employeeId === employeeId) this.closeScreen();
     if (this.gmail?.binding.employeeId === employeeId) this.stopDuet();
     if (this.relay?.target.employeeId === employeeId) this.stopRelay();
     const data = await this.read();
     const desk = data.desks?.find(
-      (x) => x.employeeId === employeeId && x.fixed,
+      (x) => x.employeeId === employeeId && (x.fixed || x.screen),
     );
     if (desk) {
       delete desk.fixed;
+      delete desk.screen;
       await this.save(data);
     }
   }
@@ -1118,6 +1441,17 @@ export class Conversations {
     }
     const action = args["action"];
     if (
+      typeof action === "string" &&
+      ["duetOpen", "duetStop", "duetResume", "duetRemove"].includes(action)
+    ) {
+      try {
+        await this.manageScreen(action, args, desk, data, openRelay);
+      } catch {
+        throw new ServiceRefusal(
+          "Duet の席・許可期限・公開用の依頼文・専用の非共有フォルダを確認してください。",
+        );
+      }
+    } else if (
       action === "restore" ||
       action === "relay" ||
       action === "disconnect" ||
@@ -1339,6 +1673,13 @@ export class Conversations {
       const expired = this.now().toISOString() >= job.deadline;
       items.push({
         id: job.id,
+        visual: job.gmail?.visual ?? null,
+        screenEligible: Boolean(
+          this.screen &&
+          job.route &&
+          this.route(turn, this.screen.binding) === job.route &&
+          this.screen.mayExport(turn.said, turn.from),
+        ),
         body: turn.said,
         state:
           expired && job.state === "draft"
@@ -1368,6 +1709,21 @@ export class Conversations {
     const count = running(last?.agents)?.length ?? null;
     return {
       panel: {
+        screen: desk.screen
+          ? {
+              live: Boolean(this.screen?.authorized(this.screen.binding)),
+              usage: desk.screenLast?.dedicated
+                ? {
+                    used: desk.screenLast.dedicated.used,
+                    remaining: desk.screenLast.dedicated.remaining,
+                    limit: desk.screenLast.dedicated.limit,
+                    at: desk.screenLast.at,
+                  }
+                : null,
+              paused: desk.screen.fixed.paused,
+              expires: desk.screen.expires,
+            }
+          : null,
         relay,
         automatic: Boolean(desk.fixed),
         restoreStopped:
@@ -1448,6 +1804,8 @@ export function implementationRequest(text: string) {
   );
 }
 interface OwnerDesk extends Target {
+  screenLast?: Observation;
+  screen?: Grant;
   fixed?: FixedRelay;
   url: string;
   last?: Observation;
@@ -1461,6 +1819,8 @@ function dotUrl(value: unknown): value is string {
 function validDesk(d: OwnerDesk) {
   return (
     Boolean(d) &&
+    (d.screen === undefined ||
+      (d.agency === "claude-duet" && validGrant(d.screen))) &&
     agency(d.agency) &&
     typeof d.employeeId === "string" &&
     typeof d.room === "string" &&

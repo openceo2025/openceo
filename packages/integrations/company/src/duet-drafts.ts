@@ -27,6 +27,7 @@ export interface Evidence extends Draft {
   origin: "local" | "native-duet";
 }
 export interface Receipt {
+  visual?: "reserved" | "created";
   nonce: string;
   hash: string;
   at: string;
@@ -74,7 +75,7 @@ export function envelope(id: string, at: string, formatted: string) {
     "Claude Duet 本人だけが処理。確認時刻 " +
       at +
       " UTC。専用枠は概算。実行前に再確認し、不明・不足なら中止。",
-    "返信は新規の宛先・CC・BCC・添付なしの下書き1件だけ。送信・削除・転送禁止。件名は次の1行。",
+    "返信は新規の宛先・CC・BCC・添付なしの下書き1件だけ。送信・削除・転送禁止。本人の会話にも返信下書きの件名と本文を同じ内容で別々に示してください。件名は次の1行。",
     names.reply,
     formatted,
   ].join("\n");

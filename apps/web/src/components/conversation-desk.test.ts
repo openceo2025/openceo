@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   activityRows,
+  screenStatus,
   deskFeedback,
   observationHeading,
   cents,
@@ -72,5 +73,22 @@ test("previous observations are explicit after restart, expiry, clock skew or mi
   assert.match(
     observationHeading(undefined, false, now).text,
     /^未確認.*更新が必要/u,
+  );
+});
+
+test("screen relay distinguishes disconnected and expired registration", () => {
+  assert.match(screenStatus(null, []), /未接続/u);
+  assert.match(
+    screenStatus(
+      {
+        live: true,
+        usage: null,
+        expires: "2026-01-01T00:00:00Z",
+        paused: false,
+      },
+      [],
+      Date.parse("2026-01-02T00:00:00Z"),
+    ),
+    /期限切れ/u,
   );
 });

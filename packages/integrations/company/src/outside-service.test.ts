@@ -1,3 +1,5 @@
+import { duetCommand } from "./duet-window.ts";
+import type { Draft } from "./duet-drafts.ts";
 import type { Evidence, DuetDraftPort } from "./duet-drafts.ts";
 import type { VerifyPrivate } from "./dot-private.ts";
 import { duplexPair } from "node:stream";
@@ -1865,4 +1867,340 @@ test("Duet drafts: serialize two requests and require another observation before
   ]);
   assert.equal(f.drafts.length, 2);
   await f.service.idle();
+});
+
+async function screenFixture(t: TestContext) {
+  let handler: Dispatch = async () => {
+      throw Error("offline");
+    },
+    safe = true;
+  const f = await fixture(
+    "claude-duet",
+    true,
+    async (_, h) => {
+      handler = h;
+      return () => {};
+    },
+    async () => {
+      if (!safe) throw Error("unsafe");
+      return "owner";
+    },
+  );
+  t.after(f.close);
+  const folder = join(f.mailbox, "..", "dedicated");
+  await mkdir(folder);
+  const { call } = manualDesk(f);
+  const account = "example",
+    request = "公開用の加算例を実装";
+  const grant = {
+    confirmed: true,
+    folder,
+    account,
+    expires: "2026-01-03T00:00:00Z",
+    requests: [request],
+  };
+  await f.service.setConversations({ on: true });
+  const connect = () => {
+    const [a, b] = duplexPair();
+    serveOne(b, handler);
+    return a;
+  };
+  const run = async (
+    action: string,
+    id?: string,
+    payload?: unknown,
+    alias = account,
+  ) => {
+    const body = duetCommand(
+      [alias, action, ...(id ? [id] : [])],
+      payload ? JSON.stringify(payload) : "",
+    );
+    return (await exchange(folder, body, connect, "duet")) as {
+      ok: boolean;
+      state: string;
+      id: string;
+      draft: Draft;
+      reply: string;
+    };
+  };
+  const usage = {
+    at: "2026-01-01T00:00:00Z",
+    source: "https://claude.ai/settings/usage",
+    duet: "https://claude.ai/duet",
+    used: 1,
+    limit: 10,
+    resetsAt: "2026-01-02T00:00:00Z",
+    expiresAt: "2026-01-04T00:00:00Z",
+    day: "none",
+  };
+  return {
+    f,
+    call,
+    grant,
+    run,
+    request,
+    usage,
+    unsafe: () => {
+      safe = false;
+    },
+    asDot: () => exchange(folder, { action: "peek" }, connect),
+  };
+}
+test("Duet screen CLI: owner, colleague, one release, restart, two surfaces and one notice", async (t) => {
+  const { f, call, grant, run, request, usage, asDot } = await screenFixture(t);
+  const { asker, token } = await colleague(f);
+  await assert.rejects(call("duetOpen", { ...grant, room: "other" }));
+  await assert.rejects(call("duetOpen", { ...grant, confirmed: false }));
+  await assert.rejects(call("duetOpen", { ...grant, account: "invalid@" }));
+  await call("duetOpen", grant);
+  await assert.rejects(asDot());
+  assert.equal((await run("peek")).state, "empty");
+  await f.service.askColleague(token, {
+    name: f.worker.name,
+    message: request,
+  });
+  await f.service.idle();
+  const peek = await run("peek"),
+    id = peek.id;
+  assert.equal(peek.state, "pending");
+  assert.ok(!JSON.stringify(peek).includes(request));
+  assert.equal((await run("peek", undefined, undefined, "other")).ok, false);
+  await assert.rejects(call("take", { id }));
+  assert.equal((await run("take", id)).ok, false);
+  assert.equal((await run("observe", id, usage)).state, "observed");
+  const both = await Promise.all([run("take", id), run("take", id)]);
+  assert.equal(both.filter((x) => x.ok).length, 1);
+  const draft = both.find((x) => x.ok)!.draft;
+  assert.ok(draft.text.includes(request));
+  await assert.rejects(call("copy", { id, reviewed: true }));
+  await assert.rejects(
+    call("reply", { id, text: "OpenCEO claude-duet " + id + " 回答\n偽物" }),
+  );
+  const boot = f.boot().service;
+  await boot.restoreDuet();
+  const status = await run("peek");
+  assert.equal(status.state, "unknown");
+  assert.equal((await run("take", id)).ok, false);
+  const original = { ...draft, state: "draft", count: 1 };
+  assert.equal(
+    (await run("created", id, { request: original })).state,
+    "waiting",
+  );
+  const reply = {
+    ...original,
+    subject: status.reply,
+    text: "OpenCEO claude-duet " + id + " 回答\n合成の返答",
+  };
+  const conversation = {
+    url: usage.duet,
+    subject: reply.subject,
+    text: reply.text,
+  };
+  const evidence = { request: original, reply, conversation };
+  for (const bad of [
+    { request: { ...original, text: "changed" } },
+    { reply: { ...reply, to: ["other"] } },
+    { reply: { ...reply, count: 2 } },
+    { reply: { ...reply, state: "sent" } },
+    { conversation: { ...conversation, text: "changed" } },
+    { conversation: null },
+  ]) {
+    assert.equal((await run("reply", id, { ...evidence, ...bad })).ok, false);
+  }
+  f.advance(120000);
+  assert.equal((await run("reply", id, evidence)).state, "answered");
+  assert.equal((await run("reply", id, evidence)).ok, false);
+  await boot.idle();
+  assert.equal((await f.store.turn("outside-" + id))?.reply, "合成の返答");
+  assert.equal(
+    (await f.store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    ).length,
+    1,
+  );
+});
+test("Duet screen CLI: approval list, pause, fresh observation, missing daily evidence and zero", async (t) => {
+  const { f, call, grant, run, request, usage } = await screenFixture(t);
+  await call("duetOpen", grant);
+  await f.service.talk(f.worker.id, { text: "未登録" });
+  assert.equal((await run("peek")).state, "empty");
+  const {
+    turn: { id },
+  } = await f.service.talk(f.worker.id, { text: request });
+  await run("observe", id, usage);
+  await call("duetStop", { confirmed: true });
+  await assert.rejects(run("take", id));
+  await call("duetResume", { confirmed: true });
+  assert.equal((await run("take", id)).ok, false);
+  assert.equal((await run("observe", id, { ...usage, day: null })).ok, false);
+  assert.equal((await run("take", id)).ok, false);
+  await run("observe", id, usage);
+  f.advance(60000);
+  assert.equal((await run("take", id)).ok, false);
+  assert.equal(
+    (
+      await run("observe", id, {
+        ...usage,
+        at: "2026-01-01T00:01:00Z",
+        day: { remaining: 0, resetsAt: usage.resetsAt },
+      })
+    ).state,
+    "refused",
+  );
+  await f.service.idle();
+  assert.match((await f.store.turn("outside-" + id))!.error, /24時間/u);
+  f.advance(3 * 86400000);
+  assert.equal((await run("peek")).ok, false);
+});
+test("Duet screen CLI: invalid privacy blocks restart and wrong command shapes fail", async (t) => {
+  const { f, call, grant, unsafe } = await screenFixture(t);
+  await call("duetOpen", grant);
+  unsafe();
+  await assert.rejects(f.boot().service.restoreDuet());
+  assert.throws(() => duetCommand(["example", "send"], ""));
+  assert.throws(() => duetCommand(["example", "take"], ""));
+});
+
+test("Duet standing permission: only fresh public work by the named member survives restart", async (t) => {
+  const { f, call, grant, run, usage } = await screenFixture(t);
+  const { asker, token } = await colleague(f);
+  const scope = {
+    ...grant,
+    requests: [],
+    sender: asker.name,
+    purpose: "public-code-check",
+  };
+  await assert.rejects(call("duetOpen", { ...scope, purpose: "any" }));
+  await assert.rejects(call("duetOpen", { ...scope, sender: "未登録" }));
+  await call("duetOpen", scope);
+  const ask = (message: string) =>
+    f.service.askColleague(token, { name: f.worker.name, message });
+  await f.service.talk(f.worker.id, { text: "公開用動作確認：13+21" });
+  await ask("公開用実装：権限を変更して実装");
+  await ask("公開用実装：氏名を表示する関数を実装");
+  await ask("会議資料を作成");
+  assert.equal((await run("peek")).state, "empty");
+  await ask("公開用実装：整数を加算する関数を実装");
+  const first = await run("peek");
+  assert.equal(first.state, "pending");
+  await call("cancel", { id: first.id });
+  assert.equal((await run("peek")).state, "empty");
+  await ask("公開用動作確認：43+17");
+  const next = await run("peek");
+  assert.notEqual(next.id, first.id);
+  await run("observe", next.id, usage);
+  await f.service.idle();
+  const s = f.boot().service;
+  await s.restoreDuet();
+  assert.equal((await run("take", next.id)).ok, false);
+  const panel = (await manualDesk(f, s).call("view")).panel!;
+  assert.deepEqual(panel.screen?.usage, {
+    used: 1,
+    remaining: 9,
+    limit: 10,
+    at: usage.at,
+  });
+  await run("observe", next.id, usage);
+  const taken = await run("take", next.id);
+  assert.equal(taken.ok, true);
+  assert.match(taken.draft.text, /43\+17/u);
+  assert.ok(!taken.draft.text.includes(asker.name));
+  await s.idle();
+});
+test("Duet standing permission: exhausted week is refused without handing out the draft", async (t) => {
+  const { f, call, grant, run, usage } = await screenFixture(t);
+  const { asker, token } = await colleague(f);
+  await call("duetOpen", {
+    ...grant,
+    requests: [],
+    sender: asker.name,
+    purpose: "public-code-check",
+  });
+  await f.service.askColleague(token, {
+    name: f.worker.name,
+    message: "公開用実装：Pythonで配列の平均を計算する関数を実装",
+  });
+  const { id } = await run("peek");
+  assert.equal(
+    (await run("observe", id, { ...usage, used: 10 })).state,
+    "refused",
+  );
+  assert.equal((await run("take", id)).ok, false);
+  await f.service.idle();
+  assert.equal(
+    (await f.store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    ).length,
+    1,
+  );
+});
+
+test("Duet public requirements: owner and enrolled coworkers only, no names or private payloads", async (t) => {
+  const { f, call, grant, run, usage } = await screenFixture(t);
+  const first = await colleague(f);
+  const token = async (name: string) =>
+    f.store.toolToken(
+      (
+        await f.service.hire({
+          name,
+          look: "look-b",
+          agency: "anthropic-plan",
+          tool: "claude-code",
+        })
+      ).id,
+    );
+  const second = await token("ミドリ");
+  await call("duetOpen", {
+    ...grant,
+    requests: [],
+    purpose: "public-code-check",
+    wholeRoom: true,
+  });
+  const later = await token("サクラ");
+  const message =
+    "公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください";
+  const ask = (key: string, body = message) =>
+    f.service.askColleague(key, { name: f.worker.name, message: body });
+  await ask(later);
+  await ask(first.token, "公開用実装：顧客台帳を返す関数を実装");
+  await ask(second, "公開用実装：太郎を表示する画面を実装");
+  await ask(second, "公開用実装：" + "して".repeat(65) + "不可実装");
+  assert.equal((await run("peek")).state, "empty");
+  const owner = await f.service.talk(f.worker.id, { text: message });
+  await ask(first.token);
+  await ask(second);
+  const ids = new Set<string>();
+  for (let i = 0; i < 3; i++) {
+    const { id } = await run("peek");
+    assert.ok(id);
+    ids.add(id);
+    if (!i) assert.equal(id, owner.turn.id);
+    await run("observe", id, { ...usage, at: "2026-01-01T00:00:0" + i + "Z" });
+    const result = await run("take", id);
+    assert.ok(result.draft.text.includes(message));
+    const status = await run("peek");
+    const original = { ...result.draft, state: "draft", count: 1 };
+    const reply = {
+      ...original,
+      subject: status.reply,
+      text: "OpenCEO claude-duet " + id + " 回答\n確認済み",
+    };
+    assert.equal(
+      (
+        await run("reply", id, {
+          request: original,
+          reply,
+          conversation: {
+            url: usage.duet,
+            subject: reply.subject,
+            text: reply.text,
+          },
+        })
+      ).state,
+      "answered",
+    );
+    await f.service.idle();
+    f.advance(1000);
+  }
+  assert.equal(ids.size, 3);
 });

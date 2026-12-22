@@ -966,7 +966,11 @@ export class CompanyService {
         root,
         scope,
         generation - 1,
-        prior?.pid ?? 0,
+        scope.startsWith("duet-screen/") &&
+          prior?.pid === process.pid &&
+          prior.paused
+          ? 0
+          : (prior?.pid ?? 0),
         this.verifyPrivate,
       );
       if (prior && prior.fingerprint !== proof) throw Error("identity");
@@ -985,17 +989,23 @@ export class CompanyService {
           typeof reply === "object" &&
           "ok" in reply &&
           reply.ok === true &&
-          (["refuse", "answer"].includes(String(input.action)) ||
+          ((scope.startsWith("duet-screen/") &&
+            "state" in reply &&
+            ["answered", "refused"].includes(String(reply.state))) ||
+            ["refuse", "answer"].includes(String(input.action)) ||
             (input.action === "observe" &&
               "active" in reply &&
               typeof reply.active === "number" &&
               reply.active >= 5))
         )
-          this.notifyOutside("chatgpt-dot");
+          this.notifyOutside(
+            scope.startsWith("duet-screen/") ? "claude-duet" : "chatgpt-dot",
+          );
         return reply;
       },
       this.dotListener,
       generation,
+      scope.startsWith("duet-screen/") ? "duet" : "dot",
     );
     if (!grant) return { close };
     try {
@@ -1023,6 +1033,12 @@ export class CompanyService {
       throw e;
     }
   };
+  restoreDuet() {
+    this.refuseInChildRoom();
+    return this.outside.serial(() =>
+      this.outside.conversations.restoreDuet(this.openDot),
+    );
+  }
   restoreDot() {
     return this.outside.serial(() =>
       this.outside.conversations.restore(this.openDot),

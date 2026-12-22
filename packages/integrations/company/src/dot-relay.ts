@@ -46,7 +46,7 @@ const file = "openceo-dot.local";
 export function generationName(index: number) {
   return "openceo-dot." + String(index).padStart(8, "0") + ".local";
 }
-async function binding(folder: string) {
+async function binding(folder: string, kind: "dot" | "duet") {
   const identity = await directory(folder);
   const entries = (await readdir(folder)).sort();
   const legacy = entries.length === 1 && entries[0] === file;
@@ -58,9 +58,10 @@ async function binding(folder: string) {
   const path = join(folder, legacy ? file : generationName(entries.length));
   const info = await lstat(path, { bigint: true });
   check(info.isFile() && info.nlink === 1n && info.size < 256n);
-  const [id, key, dir] = (await readFile(path, "utf8")).split(" ");
+  const [id, key, dir, marker] = (await readFile(path, "utf8")).split(" ");
   check(
-    Boolean(id && key && uuid.test(id) && uuid.test(key) && identity === dir),
+    marker === (kind === "duet" ? "duet" : undefined) &&
+      Boolean(id && key && uuid.test(id) && uuid.test(key) && identity === dir),
   );
   return { id: id!, key: key!, fingerprint: identity + "-" + String(info.ino) };
 }
@@ -69,6 +70,7 @@ export async function bindDot(
   handle: Dispatch,
   listen: Listen = pipe,
   generation = 0,
+  kind: "dot" | "duet" = "dot",
 ) {
   const identity = await directory(folder);
   check((await readdir(folder)).length === Math.max(0, generation - 1));
@@ -85,7 +87,7 @@ export async function bindDot(
         request.key === key &&
         "body" in request,
     );
-    const b = await binding(folder);
+    const b = await binding(folder, kind);
     check(
       ready && b.id === id && b.key === key && b.fingerprint === fingerprint,
     );
@@ -95,13 +97,13 @@ export async function bindDot(
     check((await directory(folder)) === identity);
     await writeFile(
       join(folder, generation ? generationName(generation) : file),
-      [id, key, identity].join(" "),
+      [id, key, identity, ...(kind === "duet" ? ["duet"] : [])].join(" "),
       {
         flag: "wx",
         mode: 0o600,
       },
     );
-    const current = await binding(folder);
+    const current = await binding(folder, kind);
     check(current.id === id && current.key === key);
     fingerprint = current.fingerprint;
     ready = true;
@@ -164,8 +166,9 @@ export async function exchange(
   folder: string,
   body: unknown,
   connect: (id: string) => Duplex = (id) => createConnection(address(id)),
+  kind: "dot" | "duet" = "dot",
 ) {
-  const { id, key } = await binding(folder);
+  const { id, key } = await binding(folder, kind);
   const socket = connect(id);
   const reply = receive(socket, 200000);
   socket.write(JSON.stringify({ key, body }) + "\n");

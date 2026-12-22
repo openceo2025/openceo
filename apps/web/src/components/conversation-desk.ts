@@ -147,6 +147,26 @@ const states: Record<string, string> = {
   expired: "期限切れ",
   unknown: "送信結果不明・再送禁止",
 };
+export function screenStatus(
+  screen: Panel["screen"],
+  items: Panel["items"],
+  now = Date.now(),
+) {
+  if (!screen) return "下書き窓口は未接続";
+  if (!(Date.parse(screen.expires) > now)) return "下書き窓口の許可期限切れ";
+  if (screen.paused) return "下書き窓口は停止中";
+  if (!screen.live) return "下書き窓口の復帰を確認してください";
+  const item = items.find(
+    (j) => j.visual && ["claimed", "unknown", "accepted"].includes(j.state),
+  );
+  if (item)
+    return item.visual === "created"
+      ? "依頼下書き作成済み・返信照合待ち"
+      : "下書き作成未確認・再発行禁止";
+  return items.some((j) => j.state === "draft" && j.screenEligible)
+    ? "利用状況と本人の確認待ち"
+    : "下書き窓口は待機中";
+}
 export function futureCandidate(value: string | undefined, now = Date.now()) {
   if (!value || !(Date.parse(value) > now)) return "";
   const date = new Date(value);
@@ -481,10 +501,93 @@ export function mountConversationDesk(
     transfers,
   );
   if (dot) actions.append(relay);
+  const windowForm = fold("Duet 専用の下書き窓口");
+  const enrollment = el("div");
+  const location = input(
+    enrollment,
+    "この席専用の空の非共有フォルダ（絶対パス）",
+  );
+  const alias = input(enrollment, "接続先の別名（メールアドレス不可）");
+  const windowExpiry = input(
+    enrollment,
+    "許可期限（現地時刻）",
+    "",
+    "datetime-local",
+  );
+  const wholeRoom = input(
+    enrollment,
+    "社長と登録時点の同室の在籍内部社員全員に、期限まで短い公開用実装・動作確認を許可（個別の社員名は空欄）",
+    "",
+    "checkbox",
+  );
+  const sender = input(enrollment, "継続許可する同室の社員名（任意・1名）");
+  enrollment.append(
+    el(
+      "small",
+      "この社員の公開用実装・小規模確認のみ。例「公開用実装：整数を加算する関数を実装」「公開用動作確認：12+8」。自由文の転送や承認はできません。",
+    ),
+  );
+  const permitted = area(
+    enrollment,
+    "公開可能な依頼文だけを1行1件で登録",
+    "完全一致のみ。秘密・個人情報は禁止",
+  );
+  enrollment.append(
+    confirmAction(
+      "専用窓口を登録",
+      "指定した担当が同じ会社のこの席で上記の依頼だけを受け取れます。再起動後も期限まで復帰します。送信は禁止です。",
+      safe(
+        () =>
+          void run("duetOpen", {
+            confirmed: true,
+            folder: location.value.trim(),
+            account: alias.value.trim(),
+            expires: instant(windowExpiry.value),
+            sender: sender.value.trim(),
+            wholeRoom: wholeRoom.checked,
+            purpose: "public-code-check",
+            requests: permitted.value
+              .split(/\r?\n/u)
+              .map((x) => x.trim())
+              .filter(Boolean),
+          }),
+      ),
+    ),
+  );
+  const freeze = confirmAction(
+    "窓口を停止",
+    "自動復帰も停止します。",
+    () => void run("duetStop", { confirmed: true }),
+  );
+  const restart = confirmAction(
+    "窓口を再開",
+    "同じ場所と登録内容を再確認します。",
+    () => void run("duetResume", { confirmed: true }),
+  );
+  const forget = confirmAction(
+    "登録を解除",
+    "未確定の依頼は再発行できません。専用ファイルは削除しません。",
+    () => void run("duetRemove", { confirmed: true }),
+  );
+  windowForm.append(enrollment, freeze, restart, forget);
+  if (!dot) actions.append(windowForm);
+
   let key = "";
   let replyAfterRefresh: Record<string, unknown> | undefined;
   function draw(p: Panel, renew = false) {
     suggest?.(p, renew);
+    enrollment.hidden = Boolean(p.screen);
+    freeze.hidden = !p.screen?.live;
+    restart.hidden = !p.screen || p.screen.live;
+    forget.hidden = !p.screen;
+    if (p.screen) {
+      location.value = "";
+      alias.value = "";
+      windowExpiry.value = "";
+      permitted.value = "";
+      sender.value = "";
+      wholeRoom.checked = false;
+    }
     if (
       visibleId &&
       (!p.fresh ||
@@ -647,6 +750,29 @@ export function mountConversationDesk(
     }
     if (o) status.append(el("small", o.source));
     status.append(why);
+    const measured = p.screen?.usage;
+    if (!dot && measured)
+      status.append(
+        el(
+          "p",
+          "接続担当の前回確認 " +
+            time(measured.at) +
+            " ・専用残 " +
+            amount(measured.remaining) +
+            " ・使用 " +
+            amount(measured.used) +
+            " / " +
+            amount(measured.limit),
+        ),
+      );
+    if (!dot)
+      status.append(
+        el(
+          "p",
+          screenStatus(p.screen, p.items) +
+            (p.screen ? " ・許可期限 " + time(p.screen.expires) : ""),
+        ),
+      );
     if (p.automatic)
       status.append(
         el(
@@ -734,6 +860,7 @@ export function mountConversationDesk(
         );
       } else if (
         !p.relay &&
+        !job.visual &&
         ["claimed", "unknown", "accepted"].includes(job.state)
       ) {
         const answer = area(

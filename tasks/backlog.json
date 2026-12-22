@@ -13846,6 +13846,60 @@
         "Require fresh official usage and local owner binding",
         "Never resend uncertain jobs or trust a subject alone"
       ]
+    },
+    {
+      "id": "CO-208",
+      "evidence": [
+        "Six isolated screen relay and delegation scenarios passed. See ADR 0196 for the CLI and limits."
+      ],
+      "status": "done",
+      "priority": 429,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-208"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0195-duet-drafts.md",
+        "docs/decisions/0187-fixed-dot-relay.md"
+      ],
+      "title": "Connect a private local Duet screen relay to the adult office",
+      "allowed_paths": [
+        "packages/integrations/company/src/dot-relay.ts",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/duet-window.ts",
+        "packages/integrations/company/src/duet-drafts.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/server.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "apps/web/src/components/conversation-desk.ts",
+        "apps/web/src/components/conversation-desk.test.ts",
+        "scripts/duet-relay.mjs",
+        "docs/decisions/0196-duet-window.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-207"],
+      "outcome": "An owner can bind one Duet seat to a restricted private window",
+      "scope": ["Windows owner enrollment, CLI and visible draft verification"],
+      "non_goals": ["Browser operations, mail API, live access, new timers"],
+      "invariants": ["INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Check official usage before one disclosure",
+        "Require both visible drafts and independent conversation confirmation",
+        "Recover without redisclosure after restart"
+      ]
     }
   ]
 }

@@ -164,6 +164,7 @@ export function companyService(options?: {
   });
   if (!options) {
     holder[KEY] = service;
+    if (!childMode()) void service.restoreDuet().catch(() => undefined);
     if (!childMode()) void service.restoreDot().catch(() => undefined);
     // Calls the owner from this process, whether or not a browser has the
     // office open (ADR 0102). Not in the child's room; OPENCEO_ATTENTION=0
