@@ -1,6 +1,6 @@
 import { Conversations } from "./conversations.ts";
 import type { HiredEmployee } from "@openceo/domain";
-import type { CompanyRecords } from "./records.ts";
+import type { CompanyRecords, WorkNotice } from "./records.ts";
 import type { TurnView } from "./types.ts";
 import { DEFAULT_ROOM } from "./rooms.ts";
 import { OWNER_SPEAKER, COMPANY_SPEAKER } from "./conversation.ts";
@@ -64,7 +64,7 @@ export class OutsideDesk {
   async place(profile: HiredEmployee, turn: TurnView) {
     if (await this.conversations.enabled()) {
       const receipt = await this.conversations.place(profile, turn);
-      await this.log(receipt);
+      await this.log(receipt, true);
       return receipt;
     }
     const list = await this.requests();
@@ -102,7 +102,7 @@ export class OutsideDesk {
     await this.save(list);
     return receipt;
   }
-  private async log(turn: TurnView) {
+  private async log(turn: TurnView, fresh = false) {
     const answer = Boolean(turn.outsideRequestId);
     const from = answer
       ? turn.employeeId
@@ -110,6 +110,7 @@ export class OutsideDesk {
     const to = answer ? (turn.from ?? OWNER_SPEAKER) : turn.employeeId;
     const text = answer ? turn.reply || turn.error : turn.said;
     if (
+      fresh ||
       !(await this.store.memory(turn.employeeId)).some(
         (e) => e.turnId === turn.id,
       )
@@ -131,6 +132,7 @@ export class OutsideDesk {
       });
     }
     if (
+      fresh ||
       !(await this.store.companyLog(Infinity)).some((e) => e.turnId === turn.id)
     ) {
       await this.store.appendLog({
@@ -144,40 +146,94 @@ export class OutsideDesk {
       });
     }
   }
-  async poll() {
-    if (await this.conversations.enabled()) {
+
+  // Only a read-modify-write of the notice list holds this lock.
+  private edits = Promise.resolve();
+  editNotices(change: (list: WorkNotice[]) => WorkNotice[]) {
+    const edit = this.edits.then(async () => {
+      const list = await this.store.notices();
+      const next = change(list);
+      if (next !== list) await this.store.saveNotices(next);
+    });
+    this.edits = edit.catch(() => undefined);
+    return edit;
+  }
+  private polling = Promise.resolve();
+  private queued: Promise<void> | undefined;
+  poll() {
+    if (this.queued) return this.queued;
+    const work = this.polling.then(() => {
+      this.queued = undefined;
+      return this.project();
+    });
+    this.queued = work;
+    this.polling = work.catch(() => undefined);
+    return work;
+  }
+  private async project() {
+    // Commit terminal state first. Never wait for logs, history scans or
+    // employee notification under the session/decision lock (ADR 0192).
+    const pending = await this.serial(async () => {
+      if (!(await this.conversations.enabled())) {
+        await this.pollMailbox();
+        return [];
+      }
       const data = await this.conversations.read();
+      const results = [];
+      let changed = false;
       for (const job of data.jobs) {
         if (job.recorded) continue;
+        if (
+          (job.state === "claimed" || job.state === "accepted") &&
+          !job.error &&
+          job.deadline > this.now().toISOString()
+        )
+          continue;
         const receipt = await this.store.turn(job.id);
+        const state = job.state;
         if (!receipt || !(await this.conversations.settle(job, receipt)))
           continue;
-        const id =
-            (job.state === "unknown" ? "outside-unknown-" : "outside-") +
-            job.id,
-          at = this.now().toISOString();
-        const result: TurnView = (await this.store.turn(id)) ?? {
-          id,
-          employeeId: job.employeeId,
-          outsideRequestId: job.id,
-          said: receipt.said,
-          runId: null,
-          system: true,
-          ...(receipt.from ? { from: receipt.from } : {}),
-          source: { origin: "colleague", parentTurnId: job.id },
-          startedAt: at,
-          finishedAt: at,
-          status: job.answer ? "completed" : "failed",
-          reply: job.answer ?? "",
-          error: job.error ?? "",
-        };
-        await this.store.saveTurn(result);
-        await this.record(result, job.room);
-        job.recorded = true;
-        await this.conversations.save(data);
+        if (state !== job.state) changed = true;
+        results.push({ job, receipt });
       }
-      return;
+      if (changed) await this.conversations.save(data);
+      return results;
+    });
+    for (const { job, receipt } of pending) {
+      const id =
+          (job.state === "unknown" ? "outside-unknown-" : "outside-") + job.id,
+        at = this.now().toISOString();
+      const previous = await this.store.turn(id);
+      const result: TurnView = previous ?? {
+        id,
+        employeeId: job.employeeId,
+        outsideRequestId: job.id,
+        said: receipt.said,
+        runId: null,
+        system: true,
+        ...(receipt.from ? { from: receipt.from } : {}),
+        source: { origin: "colleague", parentTurnId: job.id },
+        startedAt: at,
+        finishedAt: at,
+        status: job.answer ? "completed" : "failed",
+        reply: job.answer ?? "",
+        error: job.error ?? "",
+      };
+
+      if (!previous) await this.store.saveTurn(result);
+      await this.record(result, job.room, !previous);
+      await this.serial(async () => {
+        const data = await this.conversations.read();
+        const current = data.jobs.find((j) => j.id === job.id);
+        // An unknown delivery can be reconciled while the log is written.
+        if (current && current.state === job.state && !current.recorded) {
+          current.recorded = true;
+          await this.conversations.save(data);
+        }
+      });
     }
+  }
+  private async pollMailbox() {
     const list = await this.requests();
     for (const [index, r] of list.entries()) {
       if (r.recorded || r.state === "failed") continue;
@@ -252,28 +308,31 @@ export class OutsideDesk {
       await this.save(list);
     }
   }
-  private async record(result: TurnView, room: string) {
+  private async record(result: TurnView, room: string, fresh = false) {
     const id = result.id;
-    await this.log(result);
+    await this.log(result, fresh);
     if (result.from) {
       const asker = await this.store.employee(result.from);
       if (asker && (asker.room ?? DEFAULT_ROOM) === room) {
-        const notices = await this.store.notices();
         if (
-          !notices.some((n) => n.id === id) &&
-          !(await this.store.turnsOf(asker.id)).some((t) => t.noticeId === id)
-        ) {
-          await this.store.saveNotices([
-            ...notices,
-            {
-              id,
-              to: asker.id,
-              turnId: id,
-              tries: 0,
-              notBefore: this.now().toISOString(),
-            },
-          ]);
-        }
+          !fresh &&
+          (await this.store.turnsOf(asker.id)).some((t) => t.noticeId === id)
+        )
+          return;
+        await this.editNotices((notices) =>
+          notices.some((n) => n.id === id)
+            ? notices
+            : [
+                ...notices,
+                {
+                  id,
+                  to: asker.id,
+                  turnId: id,
+                  tries: 0,
+                  notBefore: this.now().toISOString(),
+                },
+              ],
+        );
       }
     }
   }

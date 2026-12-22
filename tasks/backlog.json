@@ -13602,6 +13602,57 @@
         "Join only before the read starts and isolate results",
         "Keep every turn and verify scan counts with parallel synthetic views"
       ]
+    },
+    {
+      "id": "CO-203",
+      "evidence": [
+        "ADR 0192 and outside-service.test.ts exercise blocked delivery, recovery, scoped late decisions, capacity and queued work. Isolated concurrent relay scans fell from 5 to 3."
+      ],
+      "status": "done",
+      "priority": 424,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-203"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0184-dot-relay.md",
+        "docs/decisions/0186-continuous-dot-relay.md"
+      ],
+      "title": "Acknowledge committed relay decisions independently of notice delivery",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-202"],
+      "outcome": "Keep relay status responsive and reconcile a delayed parent decision in the same live session",
+      "scope": [
+        "Keep relay status responsive and reconcile a delayed parent decision in the same live session"
+      ],
+      "non_goals": [
+        "Production access, credential or permission changes, external relay operation"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Never replay payloads or renew accepted work",
+        "Keep capacity, source, destination and freshness gates",
+        "Deliver committed outcomes once and recover after interruption"
+      ]
     }
   ]
 }

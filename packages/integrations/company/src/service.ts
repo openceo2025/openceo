@@ -990,7 +990,7 @@ export class CompanyService {
               typeof reply.active === "number" &&
               reply.active >= 5))
         )
-          await this.deliverNotices("chatgpt-dot").catch(() => undefined);
+          this.notifyOutside("chatgpt-dot");
         return reply;
       },
       this.dotListener,
@@ -1041,7 +1041,7 @@ export class CompanyService {
           "agency" in body &&
           body.agency === "claude-duet"))
     )
-      await this.deliverNotices(
+      this.notifyOutside(
         "agency" in body && body.agency === "claude-duet"
           ? "claude-duet"
           : "chatgpt-dot",
@@ -3779,8 +3779,8 @@ export class CompanyService {
 
   /** Settles once every conversation this process is following has ended. */
   async idle(): Promise<void> {
-    while (this.following.size > 0) {
-      await Promise.all([...this.following.values()]);
+    while (this.following.size > 0 || this.dispatches.size > 0) {
+      await Promise.all([...this.following.values(), ...this.dispatches]);
     }
   }
 
@@ -6605,8 +6605,8 @@ export class CompanyService {
     };
     await this.saveHandoffs([...(await this.handoffs()), card]);
     if (leaders.length === 0) return;
-    await this.store.saveNotices([
-      ...(await this.store.notices()),
+    await this.outside.editNotices((list) => [
+      ...list,
       ...leaders.map((to) => ({
         id: globalThis.crypto.randomUUID(),
         to,
@@ -7107,8 +7107,8 @@ export class CompanyService {
     // led to it.
     const tell = done.projectId && done.from ? done.from : done.reportTo;
     if (tell && tell !== done.employeeId && !outcome.resuming) {
-      await this.store.saveNotices([
-        ...(await this.store.notices()),
+      await this.outside.editNotices((list) => [
+        ...list,
         {
           id: globalThis.crypto.randomUUID(),
           to: tell,
@@ -7174,23 +7174,28 @@ export class CompanyService {
    * later, as when the assigner's plan ran out (ADR 0068).
    */
   private async noticeAnswered(done: TurnView): Promise<void> {
-    this.delivering.delete(done.noticeId ?? "");
-    const list = await this.store.notices();
-    const notice = list.find((one) => one.id === done.noticeId);
-    if (!notice) return;
-    const rest = list.filter((one) => one.id !== notice.id);
-    if (done.status === "completed" || notice.tries + 1 >= NOTICE_TRIES) {
-      if (done.status !== "completed") {
-        await this.store.diagnose(
-          new Error(
-            `notice ${notice.id} given up after ${String(NOTICE_TRIES)} tries`,
-          ),
-        );
-      }
-      await this.store.saveNotices(rest);
-      return;
+    let dropped = false;
+    try {
+      await this.outside.editNotices((list) => {
+        const notice = list.find((one) => one.id === done.noticeId);
+        if (!notice) return list;
+        const rest = list.filter((one) => one.id !== notice.id);
+        if (done.status === "completed") return rest;
+        if (notice.tries + 1 >= NOTICE_TRIES) {
+          dropped = true;
+          return rest;
+        }
+        return [...rest, this.later(notice)];
+      });
+    } finally {
+      this.delivering.delete(done.noticeId ?? "");
     }
-    await this.store.saveNotices([...rest, this.later(notice)]);
+    if (dropped)
+      await this.store.diagnose(
+        new Error(
+          `notice ${done.noticeId} given up after ${String(NOTICE_TRIES)} tries`,
+        ),
+      );
   }
 
   /** The same notice, tried again after a wait that grows to an hour. */
@@ -7206,6 +7211,18 @@ export class CompanyService {
     };
   }
 
+  private readonly dispatches = new Set<Promise<void>>();
+  private notifyOutside(agency: "chatgpt-dot" | "claude-duet") {
+    const delivery = this.deliverNotices(agency)
+      .catch(() =>
+        this.store
+          .diagnose(new Error("本人の会話の通知を再確認します。"))
+          .catch(() => undefined),
+      )
+      .finally(() => this.dispatches.delete(delivery));
+    this.dispatches.add(delivery);
+  }
+
   /**
    * Tells whoever assigned work that it ended, with the worker's report, as
    * soon as they are free (ADR 0068). Their answer goes to the owner. The
@@ -7217,42 +7234,53 @@ export class CompanyService {
     if (await this.restartHeld()) return;
     if (!this.child)
       await this.outside
-        .serial(() => this.outside.poll())
+        .poll()
         .catch(() =>
           this.store.diagnose(new Error("受け箱の記録を確認できません。")),
         );
     const now = this.now().toISOString();
+    // A busy recipient is retried by the completion pass. Never use a
+    // prior idle result to start work.
+    const busyRecipients = new Set<string>();
     for (const notice of await this.store.notices()) {
-      if (notice.notBefore > now || this.delivering.has(notice.id)) continue;
-      const everybody = await this.store.employees();
-      const assigner = everybody.find((one) => one.id === notice.to);
-      const ended = await this.store.turn(notice.turnId);
       if (
-        only &&
-        (!ended?.outsideRequestId ||
-          everybody.find((one) => one.id === ended.employeeId)?.agency !== only)
+        notice.notBefore > now ||
+        this.delivering.has(notice.id) ||
+        busyRecipients.has(notice.to)
       )
         continue;
+
+      const ended = await this.store.turn(notice.turnId);
+      if (only && !ended?.outsideRequestId) continue;
+      const worker = ended ? await this.store.employee(ended.employeeId) : null;
+      if (only && worker?.agency !== only) continue;
+      const assigner = await this.store.employee(notice.to);
+      const history =
+        assigner && ended?.outsideRequestId
+          ? await this.store.turnsOf(assigner.id)
+          : null;
       if (
         !assigner ||
         !ended ||
-        (ended.outsideRequestId &&
-          (await this.store.turnsOf(assigner.id)).some(
-            (t) => t.noticeId === notice.id && t.status === "completed",
-          ))
+        history?.some(
+          (t) => t.noticeId === notice.id && t.status === "completed",
+        )
       ) {
-        await this.store.saveNotices(
-          (await this.store.notices()).filter((one) => one.id !== notice.id),
+        await this.outside.editNotices((list) =>
+          list.filter((one) => one.id !== notice.id),
         );
         continue;
       }
-      const latest = await this.store.latestTurn(assigner.id);
+      const latest = history
+        ? newestOf(history).latest
+        : await this.store.latestTurn(assigner.id);
       if (
         latest &&
         (latest.status === "starting" || latest.status === "running")
-      )
+      ) {
+        busyRecipients.add(assigner.id);
         continue;
-      const worker = everybody.find((one) => one.id === ended.employeeId);
+      }
       if (
         isOutside(assigner.tool) ||
         (ended.outsideRequestId &&
@@ -7261,8 +7289,8 @@ export class CompanyService {
             ended.from !== assigner.id ||
             worker.room !== assigner.room))
       ) {
-        await this.store.saveNotices(
-          (await this.store.notices()).filter((n) => n.id !== notice.id),
+        await this.outside.editNotices((list) =>
+          list.filter((one) => one.id !== notice.id),
         );
         continue;
       }
@@ -7276,8 +7304,8 @@ export class CompanyService {
         ? await this.handoffSaid(notice.handoff, assigner.id)
         : undefined;
       if (handover === null) {
-        await this.store.saveNotices(
-          (await this.store.notices()).filter((one) => one.id !== notice.id),
+        await this.outside.editNotices((list) =>
+          list.filter((one) => one.id !== notice.id),
         );
         continue;
       }
@@ -7306,18 +7334,64 @@ export class CompanyService {
                   : `社長の承認: なし`,
                 `結果を確かめて、社長に短く報告してください。まだ足りなければ、続きを回してかまいません。`,
               ].join("\n")));
-      if (this.delivering.has(notice.id)) continue;
-      this.delivering.add(notice.id);
+      if (ended.outsideRequestId) {
+        const current = await this.store.employee(assigner.id),
+          source = await this.store.employee(ended.employeeId);
+        if (
+          !current ||
+          !source ||
+          source.tool !== "outside" ||
+          source.agency !== worker?.agency ||
+          current.room !== assigner.room ||
+          source.room !== current.room ||
+          current.tool !== assigner.tool ||
+          current.agency !== assigner.agency
+        )
+          continue;
+        if (
+          notice.id.startsWith("outside-unknown-") &&
+          !(await this.outside.conversations.read()).jobs.some(
+            (j) => j.id === ended.outsideRequestId && j.state === "unknown",
+          )
+        ) {
+          await this.outside.editNotices((list) =>
+            list.filter((n) => n.id !== notice.id),
+          );
+          continue;
+        }
+      }
+      // Reserve against the latest queue, serialized with replies and retries.
+      let reserved = false;
+      await this.outside.editNotices((list) => {
+        if (
+          !this.delivering.has(notice.id) &&
+          list.some(
+            (n) =>
+              n.id === notice.id &&
+              n.to === notice.to &&
+              n.turnId === notice.turnId &&
+              n.notBefore === notice.notBefore &&
+              n.tries === notice.tries,
+          )
+        ) {
+          this.delivering.add(notice.id);
+          reserved = true;
+        }
+        return list;
+      });
+      if (!reserved) continue;
       try {
         await this.startTurn(assigner, { said, notice: notice.id });
       } catch (error) {
         // Refused before a turn began (fallen, or busy after all).
-        this.delivering.delete(notice.id);
-        await this.store.diagnose(error).catch(() => undefined);
-        await this.store.saveNotices([
-          ...(await this.store.notices()).filter((one) => one.id !== notice.id),
-          this.later(notice),
-        ]);
+        try {
+          await this.store.diagnose(error).catch(() => undefined);
+          await this.outside.editNotices((list) =>
+            list.map((n) => (n.id === notice.id ? this.later(n) : n)),
+          );
+        } finally {
+          this.delivering.delete(notice.id);
+        }
       }
     }
   }

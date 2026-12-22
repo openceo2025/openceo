@@ -1431,3 +1431,210 @@ test("fixed Dot relay lets only one competing restart create the next generation
   assert.equal(both.filter((x) => x.status === "fulfilled").length, 1);
   assert.equal((await readdir(folder)).length, 2);
 });
+
+test("late Dot decision requires the same live disclosure and fresh post-expiry observation, never a second execution", async (t) => {
+  const { f, call, folder, observe, send } = await fakeDot(t);
+  const { service, worker, store } = f;
+  await call("relay", { confirmed: true, folder, continuous: true });
+  const id = (await service.talk(worker.id, { text: "相談" })).turn.id;
+  const other = (await service.talk(worker.id, { text: "別件" })).turn.id;
+  const decide = (action: string, key = id) =>
+    send(action, key, { id: key, action, agency: "chatgpt-dot" });
+  await observe("2026-01-01T00:00:00Z", 3);
+  assert.equal((await send("take", id)).ok, true);
+  f.advance(59000);
+  await observe("2026-01-01T00:00:59Z", 3);
+  f.advance(2000);
+  assert.equal((await send("status", id)).state, "unknown");
+  const ledger = (await store.companyRecord("conversations")) as {
+    jobs: { id: string; state: string }[];
+  };
+  assert.equal(ledger.jobs.find((j) => j.id === id)?.state, "unknown");
+  assert.equal((await decide("accept")).ok, false);
+  assert.equal((await send("take", id)).ok, false);
+  assert.equal((await send("take", other)).ok, false);
+  await service.deliverNotices();
+  await observe("2026-01-01T00:01:01Z", 4);
+  assert.equal((await decide("accept", other)).ok, false);
+  await call("pause", { confirmed: true });
+  assert.equal((await decide("accept")).ok, false);
+  await call("resume", { confirmed: true });
+  assert.equal((await decide("accept")).ok, false);
+  f.advance(1000);
+  await observe("2026-01-01T00:01:02Z", 4);
+  const original = (await store.turn(id))!;
+  await store.saveTurn({ ...original, said: "変更" });
+  assert.equal((await decide("accept")).ok, false);
+  await store.saveTurn(original);
+  const outcomes = await Promise.all([decide("accept"), decide("accept")]);
+  assert.equal(outcomes.filter((x) => x.ok).length, 1);
+  assert.equal((await send("status", id)).state, "accepted");
+  f.advance(1000);
+  await observe("2026-01-01T00:01:03Z", 4);
+  assert.equal((await send("take", other)).ok, false);
+  f.advance();
+  assert.equal((await send("status", id)).state, "unknown");
+  await observe("2026-01-02T00:01:03Z", 0);
+  assert.equal((await decide("accept")).ok, false);
+});
+test("late Dot refusal works at capacity but acceptance and repeated disclosure fail", async (t) => {
+  const { f, start, observe, send } = await fakeDot(t);
+  await start();
+  const id = (await f.service.talk(f.worker.id, { text: "計画" })).turn.id;
+  await observe("2026-01-01T00:00:00Z");
+  await send("take", id);
+  f.advance(70000);
+  await observe("2026-01-01T00:01:10Z", 5);
+  const decide = (action: string) =>
+    send(action, id, { id, agency: "chatgpt-dot", action });
+  assert.equal((await decide("accept")).ok, false);
+  assert.equal((await send("take", id)).ok, false);
+  assert.equal((await decide("refuse")).ok, true);
+  assert.equal((await decide("refuse")).ok, false);
+});
+test("committed answer and status finish while projection is blocked, delivery survives retry exactly once", async (t) => {
+  const { f, call, folder, send, observe } = await fakeDot(t);
+  const { service, store, worker } = f,
+    { token, asker } = await colleague(f);
+  await call("relay", { confirmed: true, continuous: true, folder });
+  await service.askColleague(token, { name: worker.name, message: "質問" });
+  const id = (await send("peek")).id!;
+  const other = (await service.talk(worker.id, { text: "別件" })).turn.id;
+  await observe("2026-01-01T00:00:00Z", 3);
+  await send("take", id);
+  f.advance(1000);
+  await observe("2026-01-01T00:00:01Z", 3);
+  const decide = (action: string) =>
+    send(action, id, { id, agency: "chatgpt-dot", action, answer: "回答" });
+  assert.equal((await decide("accept")).ok, true);
+  const began = Promise.withResolvers<void>(),
+    unblock = Promise.withResolvers<void>();
+  const remember = store.remember.bind(store);
+  t.mock.method(
+    store,
+    "remember",
+    async (...args: Parameters<typeof remember>) => {
+      if (args[1].turnId === "outside-" + id) {
+        began.resolve();
+        await unblock.promise;
+      }
+      return remember(...args);
+    },
+  );
+  try {
+    const [reply] = await Promise.all([
+      decide("answer"),
+      service.view(),
+      service.view(),
+      service.view(),
+    ]);
+    assert.equal(reply.ok, true);
+    await began.promise;
+    assert.equal((await send("status", id)).state, "answered");
+    assert.equal((await decide("answer")).ok, false);
+    f.advance(1000);
+    await observe("2026-01-01T00:00:02Z", 3);
+    assert.equal((await send("take", other)).id, other);
+  } finally {
+    unblock.resolve();
+  }
+  await Promise.all([
+    service.idle(),
+    service.deliverNotices(),
+    service.deliverNotices(),
+  ]);
+  await service.idle();
+  const restarted = f.boot();
+  await restarted.service.deliverNotices();
+  await restarted.service.idle();
+  assert.equal(
+    (await store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    ).length,
+    1,
+  );
+  assert.equal(
+    (await store.memory(worker.id)).filter((x) => x.turnId === "outside-" + id)
+      .length,
+    1,
+  );
+});
+test("a committed reply is recovered after a failed projection on the next boot", async (t) => {
+  const { f, send, observe, start } = await fakeDot(t);
+  const { service, store, worker } = f,
+    { token, asker } = await colleague(f);
+  await start();
+  await service.askColleague(token, { name: worker.name, message: "相談" });
+  const id = (await send("peek")).id!;
+  await observe("2026-01-01T00:00:00Z");
+  await send("take", id);
+  f.advance(1000);
+  await observe("2026-01-01T00:00:01Z");
+  const decide = (action: string) =>
+    send(action, id, { id, agency: "chatgpt-dot", action, answer: "回答" });
+  assert.equal((await decide("accept")).ok, true);
+  t.mock.method(store, "remember").mock.mockImplementationOnce(async () => {
+    throw Error("projection");
+  });
+  assert.equal((await decide("answer")).ok, true);
+  await service.idle();
+  assert.equal((await send("status", id)).state, "answered");
+  assert.equal((await store.notices()).length, 0);
+  const restarted = f.boot();
+  await restarted.service.deliverNotices();
+  await restarted.service.idle();
+  await restarted.service.deliverNotices();
+  await restarted.service.idle();
+  assert.equal(
+    (await store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    ).length,
+    1,
+  );
+});
+
+test("a backlog for one busy employee stays intact and needs one history scan per pass", async (t) => {
+  const f = await fixture("chatgpt-dot", true);
+  t.after(f.close);
+  const { asker } = await colleague(f);
+  const { service, store, worker } = f;
+  await service.setConversations({ on: true });
+  const at = "2026-01-01T00:00:00.000Z";
+  const base = {
+    startedAt: at,
+    runId: null,
+    said: "fake",
+    reply: "",
+    error: "",
+  };
+  await store.saveTurn({
+    ...base,
+    id: "busy-fake",
+    employeeId: asker.id,
+    status: "running",
+    finishedAt: null,
+  });
+  const notices = Array.from({ length: 24 }, (_, i) => ({
+    id: "notice-" + i,
+    turnId: "result-" + i,
+    to: asker.id,
+    notBefore: at,
+    tries: 0,
+  }));
+  for (const n of notices)
+    await store.saveTurn({
+      ...base,
+      id: n.turnId,
+      employeeId: worker.id,
+      from: asker.id,
+      outsideRequestId: n.id,
+      status: "completed",
+      finishedAt: at,
+    });
+  await store.saveNotices(notices);
+  const scans = t.mock.method(store, "turnsByEmployee");
+  await service.deliverNotices();
+  assert.equal(scans.mock.callCount(), 1);
+  assert.deepEqual(await store.notices(), notices);
+  assert.equal(f.bridge.started.length, 0);
+});

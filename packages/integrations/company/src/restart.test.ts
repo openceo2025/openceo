@@ -366,6 +366,9 @@ test("a run waiting for the owner's approval is set aside for the restart, and c
         (await second.service.turn(carried.id)).status === "completed",
     );
     assert.deepEqual(second.bridge.decisions, ["req-run-0001:allow"]);
+    // A completed turn can still be recording notices. Let that work
+    // finish before removing the isolated company (ADR 0192).
+    await second.service.idle();
   } finally {
     await second.cleanup();
   }

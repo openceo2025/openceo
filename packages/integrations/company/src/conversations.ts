@@ -169,6 +169,12 @@ function visibleState(job: Job, now: Date) {
     ? "unknown"
     : job.state;
 }
+function acceptJob(j: Job, now: Date) {
+  delete j.recorded;
+  j.state = "accepted";
+  delete j.error;
+  j.deadline = new Date(now.getTime() + 86400000).toISOString();
+}
 function refuse(j: Job, error: string) {
   j.state = "refused";
   j.error = error;
@@ -525,10 +531,7 @@ export class Conversations {
       r.state === "accepted" &&
       (j.state === "claimed" || j.state === "unknown")
     ) {
-      delete j.recorded;
-      j.state = "accepted";
-      delete j.error;
-      j.deadline = new Date(this.now().getTime() + 86400000).toISOString();
+      acceptJob(j, this.now());
     } else if (r.state === "unknown" && j.state === "claimed") {
       j.state = "unknown";
       j.error = uncertain;
@@ -620,6 +623,13 @@ export class Conversations {
     continuous: boolean;
     paused: boolean;
     ids: Set<string>;
+    // Volatile proof of the one disclosure still awaiting a decision.
+    pending?: {
+      id: string;
+      deadline: string;
+      from: string | undefined;
+      body: string;
+    };
     observed: string;
     opened: number;
   };
@@ -738,6 +748,21 @@ export class Conversations {
       };
     }
     const blocker = this.blockedBy(jobs);
+    const queried =
+      action === "peek"
+        ? blocker
+        : action === "status" && typeof id === "string" && session.ids.has(id)
+          ? jobs.find((j) => j.id === id)
+          : undefined;
+    if (
+      queried &&
+      queried.state !== "unknown" &&
+      visibleState(queried, this.now()) === "unknown"
+    ) {
+      queried.state = "unknown";
+      queried.error = uncertain;
+      await this.save(data);
+    }
     if (action === "peek") {
       if (blocker)
         return {
@@ -763,10 +788,26 @@ export class Conversations {
         this.check(target, data.jobs)
       )
         return { ok: false };
+      const original = await this.store.turn(job.id);
+      if (!original) return { ok: false };
       const packet = await this.claim({ ...target, id: job.id }, true);
       if (!packet) return { ok: false };
       session.ids.add(packet.id);
-      if (this.check(target, data.jobs, job.id)) return { ok: false };
+      const claimed = (await this.read()).jobs.find(
+        (j) => same(j, target) && j.id === job.id && j.state === "claimed",
+      );
+      if (
+        !claimed ||
+        original.said !== packet.body ||
+        this.check(target, data.jobs, job.id)
+      )
+        return { ok: false };
+      session.pending = {
+        id: job.id,
+        deadline: claimed.deadline,
+        body: packet.body,
+        from: original.from,
+      };
       this.observations.delete(target.agency);
       return {
         ok: true,
@@ -781,29 +822,46 @@ export class Conversations {
     if (!session.ids.has(job.id)) return { ok: false };
     if (action === "status")
       return { ok: true, id, state: visibleState(job, this.now()) };
+    const receipt = await this.store.turn(job.id);
     const payload = fields(args["payload"]);
     if (
+      !receipt ||
+      receipt.id !== job.id ||
+      receipt.status !== "completed" ||
       payload["id"] !== id ||
       payload["agency"] !== "chatgpt-dot" ||
       payload["action"] !== action ||
-      (await this.invalid(job, await this.store.turn(job.id), true))
+      (await this.invalid(job, receipt, true))
     )
       return { ok: false };
     const address = { ...target, id: job.id };
+    const deadline = Date.parse(job.deadline);
+    const observedSince =
+      deadline <= this.now().getTime() ? deadline : deadline - 60000;
     if (
       action === "accept" &&
       !session.paused &&
-      job.state === "claimed" &&
-      job.deadline > this.now().toISOString() &&
-      Date.parse(session.observed) >= Date.parse(job.deadline) - 60000 &&
+      session.pending?.id === job.id &&
+      session.pending.deadline === job.deadline &&
+      session.pending.from === receipt.from &&
+      session.pending.body === receipt.said &&
+      (job.state === "claimed" || job.state === "unknown") &&
+      this.observations.get(target.agency)?.at === session.observed &&
+      Date.parse(session.observed) >= observedSince &&
       !this.check(target, data.jobs, job.id)
     ) {
-      const ok = await this.result({ ...address, state: "accepted" });
+      // Do not mint a new claim, extend disclosure or consume another slot.
       this.observations.delete(target.agency);
+      delete session.pending;
+      acceptJob(job, this.now());
+      await this.save(data);
+      return { ok: true };
+    }
+    if (action === "refuse") {
+      const ok = await this.result({ ...address, state: "refused" });
+      if (ok && session.pending?.id === id) delete session.pending;
       return { ok };
     }
-    if (action === "refuse")
-      return { ok: await this.result({ ...address, state: "refused" }) };
     const answer = payload["answer"];
     if (
       action === "answer" &&
@@ -811,10 +869,11 @@ export class Conversations {
       (job.state === "accepted" ||
         job.state === "unknown" ||
         (job.state === "claimed" && job.deadline <= this.now().toISOString()))
-    )
-      return {
-        ok: await this.result({ ...address, state: "answered", answer }),
-      };
+    ) {
+      const ok = await this.result({ ...address, state: "answered", answer });
+      if (ok && session.pending?.id === id) delete session.pending;
+      return { ok };
+    }
     return { ok: false };
   }
   async owner(body: unknown, openRelay?: OpenRelay) {
