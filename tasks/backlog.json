@@ -13950,6 +13950,51 @@
         "Gate capability discovery on public CLI schema and advertised input shape",
         "Stop on approval, errors or ambiguity without starting a turn"
       ]
+    },
+    {
+      "id": "CO-210",
+      "evidence": [
+        "Five offline doctor tests passed, including structured precedence and fixed failure hints. ADR 0198."
+      ],
+      "status": "done",
+      "priority": 431,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-210"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0197-duet-doctor.md"],
+      "title": "Classify Computer Use probe failures without exposing tool data",
+      "allowed_paths": [
+        "scripts/lib/duet-doctor.mjs",
+        "tests/duet-doctor.test.mjs",
+        "docs/decisions/0198-duet-diagnostics.md",
+        "docs/decisions/0197-duet-doctor.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-209"],
+      "outcome": "Distinguish protocol failures from estimated tool failure categories",
+      "scope": ["Fixed diagnostic states for the existing one-shot probe"],
+      "non_goals": [
+        "Live access, retries, settings, additional tool calls, browser actions"
+      ],
+      "invariants": ["INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Prioritize server requests and structured errors",
+        "Never output raw failure text or infer unknown causes"
+      ]
     }
   ]
 }

@@ -79,6 +79,82 @@ function advertised(tool) {
 }
 // Resolve only to fixed codes. Never return protocol errors, notifications,
 // server configuration, paths, or Computer Use output to the caller.
+// Text is untrusted. These are local hints, not MCP error codes. Never
+// interpolate a match, an identifier, or a server-provided reason into output.
+function rpcFailure(code) {
+  switch (code) {
+    case -32700:
+      return "rpc-parse-error";
+    case -32600:
+      return "rpc-invalid-request";
+    case -32601:
+      return "unsupported-method";
+    case -32602:
+      return "rpc-invalid-params";
+    case -32603:
+      return "rpc-internal-error";
+    default:
+      return "request-denied-or-failed";
+  }
+}
+
+const hints = [
+  [
+    "tool-policy",
+    /\b(?:blocked|denied|disallowed|not allowed|forbidden|restricted) by (?:the |a )?(?:security |organization |sandbox )?policy\b|\bpolicy (?:violation|denied|prohibits)\b|ポリシーにより(?:拒否|禁止|制限)/iu,
+  ],
+  [
+    "tool-permission-denied",
+    /\b(?:permission|access|authorization|approval) (?:was |is )?(?:denied|declined|rejected|refused)\b|\b(?:not authorized|unauthorized|insufficient permissions|user denied|user rejected|not permitted to use)\b|(?:許可|承認|アクセス)(?:が|を)?拒否|権限がありません/iu,
+  ],
+  [
+    "tool-approval-required",
+    /\b(?:approval|permission|user consent|user confirmation|elicitation) (?:is )?required\b|\brequires? (?:explicit |user )?(?:approval|permission|confirmation|consent)\b|(?:許可|承認|同意)が必要/iu,
+  ],
+  [
+    "tool-timeout",
+    /\b(?:timed out|deadline exceeded|timeout expired|etimedout|request timeout|tool timeout)\b|^timeout$|タイムアウト/iu,
+  ],
+  [
+    "tool-context",
+    /\b(?:missing|no|without|requires?|must have) (?:an? )?(?:active |current |running |valid )?(?:turn|thread|execution context|session context|context)\b|\b(?:thread|turn|context)(?: id| context)? (?:is |was )?(?:missing|required|not found|not active|unavailable|not set)\b|(?:スレッド|ターン|コンテキスト)(?:が必要|がありません)/iu,
+  ],
+  [
+    "tool-browser-unavailable",
+    /\bno (?:supported |available |connected |compatible )?(?:browsers?|browser extensions?) (?:found|available|connected|detected)\b|\b(?:browser(?: extension| integration| bridge)?|chrome extension) (?:is )?(?:not (?:installed|enabled|connected|available|found)|disconnected|unavailable)\b|ブラウザ(?:連携|拡張機能)?(?:がありません|が見つかりません|未接続)/iu,
+  ],
+  [
+    "tool-transport",
+    /\b(?:mcp(?: server| client| transport)?|host|transport|connection|desktop bridge) (?:is |was )?(?:not connected|unavailable|disconnected|closed|lost|refused|not running)\b|\b(?:failed to connect to (?:the )?(?:mcp|host)|no connected host|econnrefused|econnreset|broken pipe)\b|ホスト未接続/iu,
+  ],
+  [
+    "tool-initialization",
+    /\b(?:repl|runtime|cua_repl|computer use) (?:is )?(?:not initialized|initialization failed|not ready)\b|\bfailed to initialize (?:the )?(?:repl|cua_repl|runtime|computer use)\b|初期化に失敗/iu,
+  ],
+  [
+    "tool-code-format",
+    /\b(?:syntaxerror|unexpected token|invalid (?:javascript|code format|tool arguments)|cua is not defined|first (?:invocation|call) must)\b|構文エラー/iu,
+  ],
+];
+function toolFailure(content) {
+  if (!Array.isArray(content) || content.length > 32) return "tool-unknown";
+  const matches = new Set();
+  for (const item of content) {
+    if (item?.type !== "text" || typeof item.text !== "string") continue;
+    if (item.text.length > 8192) return "tool-unknown";
+    const message = item.text.trim().replace(/\s+/gu, " ");
+    for (const [label, pattern] of hints)
+      if (pattern.test(message)) matches.add(label);
+  }
+  // An explicit restriction outweighs a secondary operational symptom.
+  for (const label of [
+    "tool-policy",
+    "tool-permission-denied",
+    "tool-approval-required",
+  ])
+    if (matches.has(label)) return label;
+  return matches.size === 1 ? matches.values().next().value : "tool-unknown";
+}
 export function diagnose(child, timeout = 30000) {
   return new Promise((resolveResult) => {
     let done = false,
@@ -120,12 +196,7 @@ export function diagnose(child, timeout = 30000) {
         return;
       }
       if (m.id !== id) return finish("invalid-response");
-      if ("error" in m)
-        return finish(
-          m.error?.code === -32601
-            ? "unsupported-method"
-            : "request-denied-or-failed",
-        );
+      if ("error" in m) return finish(rpcFailure(m.error?.code));
       const r = m.result;
       if (!object(r)) return finish("invalid-response");
       if (phase === "initialize") {
@@ -178,7 +249,7 @@ export function diagnose(child, timeout = 30000) {
           },
         });
       } else if (phase === call) {
-        if (r.isError === true) return finish("tool-failed");
+        if (r.isError === true) return finish(toolFailure(r.content));
         if (r.isError !== false || !Array.isArray(r.content))
           return finish("tool-result-unconfirmed");
         finish("probe-ok");
