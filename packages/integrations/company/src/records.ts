@@ -523,6 +523,7 @@ export function patchedProfile(
 }
 
 export interface CompanyRecords {
+  readonly root?: string;
   readonly dataDir?: string;
   publicationAttempts(): Promise<string[]>;
   notePublicationAttempt(turnId: string): Promise<void>;

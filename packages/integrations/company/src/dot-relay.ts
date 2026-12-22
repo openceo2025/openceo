@@ -31,7 +31,10 @@ export async function directory(folder: string) {
       !/[.\s](?:[/\\]|$)/u.test(folder),
   );
   if (process.platform === "win32") check(/^[a-z]:\\/iu.test(folder));
-  for (let path = folder; dirname(path) !== path; path = dirname(path)) {
+  const chain: string[] = [];
+  for (let part = folder; dirname(part) !== part; part = dirname(part))
+    chain.unshift(part);
+  for (const path of chain) {
     const s = await lstat(path);
     check(s.isDirectory() && !s.isSymbolicLink());
   }
@@ -40,9 +43,19 @@ export async function directory(folder: string) {
   return String(s.dev) + "-" + String(s.ino);
 }
 const file = "openceo-dot.local";
+export function generationName(index: number) {
+  return "openceo-dot." + String(index).padStart(8, "0") + ".local";
+}
 async function binding(folder: string) {
   const identity = await directory(folder);
-  const path = join(folder, file);
+  const entries = (await readdir(folder)).sort();
+  const legacy = entries.length === 1 && entries[0] === file;
+  check(
+    legacy ||
+      (entries.length > 0 &&
+        entries.every((name, i) => name === generationName(i + 1))),
+  );
+  const path = join(folder, legacy ? file : generationName(entries.length));
   const info = await lstat(path, { bigint: true });
   check(info.isFile() && info.nlink === 1n && info.size < 256n);
   const [id, key, dir] = (await readFile(path, "utf8")).split(" ");
@@ -55,9 +68,10 @@ export async function bindDot(
   folder: string,
   handle: Dispatch,
   listen: Listen = pipe,
+  generation = 0,
 ) {
   const identity = await directory(folder);
-  check(!(await readdir(folder)).length);
+  check((await readdir(folder)).length === Math.max(0, generation - 1));
   const id = randomUUID(),
     key = randomUUID();
   let ready = false;
@@ -79,11 +93,17 @@ export async function bindDot(
   });
   try {
     check((await directory(folder)) === identity);
-    await writeFile(join(folder, file), [id, key, identity].join(" "), {
-      flag: "wx",
-      mode: 0o600,
-    });
-    fingerprint = (await binding(folder)).fingerprint;
+    await writeFile(
+      join(folder, generation ? generationName(generation) : file),
+      [id, key, identity].join(" "),
+      {
+        flag: "wx",
+        mode: 0o600,
+      },
+    );
+    const current = await binding(folder);
+    check(current.id === id && current.key === key);
+    fingerprint = current.fingerprint;
     ready = true;
     return () => {
       ready = false;

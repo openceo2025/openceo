@@ -396,6 +396,24 @@ export function mountConversationDesk(
         folder: folder.value.trim(),
       }),
   );
+  const automatic = confirmAction(
+    "継続して受け付ける・次回も自動復帰",
+    "Windows のローカルアプリデータ直下に本人だけの空フォルダを指定してください。会社に場所を記録し、起動時に権限・共有と席を再検査します。毎回、新しい親Dotの実測が必要です。",
+    () =>
+      void run("relay", {
+        confirmed: true,
+        continuous: true,
+        automatic: true,
+        folder: folder.value.trim(),
+      }),
+  );
+  const restore = el("div");
+  restore.append(
+    button(
+      "登録した場所を再検査して再開",
+      () => void run("restore", { confirmed: true }),
+    ),
+  );
   const pause = confirmAction(
     "新規受付を停止",
     "受け取った依頼への回答・拒否は引き続き照合できます。",
@@ -409,7 +427,7 @@ export function mountConversationDesk(
   const transfers = el("div");
   const close = confirmAction(
     "PC窓口を閉じる",
-    "Dotの受け取りを停止します。未解決の依頼は社長が同じIDで照合してください。",
+    "Dotの受け取りを停止し、自動復帰の登録も解除します。未解決の依頼は社長が同じIDで照合してください。",
     () => void run("disconnect", { confirmed: true }),
   );
   relay.append(
@@ -419,6 +437,8 @@ export function mountConversationDesk(
     ),
     open,
     continuous,
+    automatic,
+    restore,
     pause,
     resume,
     close,
@@ -439,9 +459,12 @@ export function mountConversationDesk(
     update?.(p.items);
     open.hidden =
       continuous.hidden =
+      automatic.hidden =
       folder.disabled =
-      form.hidden =
-        Boolean(p.relay);
+        Boolean(p.relay || p.automatic);
+    form.hidden = Boolean(p.relay);
+    restore.hidden = !p.automatic || p.relay;
+    if (p.automatic) folder.value = "";
     pause.hidden = !p.continuous || p.paused;
     resume.hidden = !p.continuous || !p.paused;
     transfers.replaceChildren(
@@ -449,12 +472,14 @@ export function mountConversationDesk(
         el("p", (states[x.state] ?? unknown) + "　" + x.id),
       ),
     );
-    close.hidden = !p.relay;
+    close.hidden = !p.relay && !p.automatic;
     relay.querySelector("summary")!.textContent = p.relay
       ? "PC窓口・" +
         (p.continuous ? (p.paused ? "新規受付停止中" : "継続受付") : "単発") +
         "（停止・解除と履歴）"
-      : "接続PCのDot窓口を設定";
+      : p.automatic
+        ? "PC窓口の再開・解除"
+        : "接続PCのDot窓口を設定";
     const o = p.last,
       c = o?.dedicated;
     const title = el(
@@ -491,6 +516,14 @@ export function mountConversationDesk(
       status.querySelector("details")?.open,
     );
     status.replaceChildren(title, count);
+    if (p.automatic)
+      status.append(
+        el(
+          "p",
+          p.restoreStopped ||
+            (p.paused ? "次回の復帰も一時停止" : "自動復帰を登録済み"),
+        ),
+      );
     if (p.relay)
       status.append(
         el(

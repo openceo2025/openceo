@@ -1,3 +1,10 @@
+import type { FixedRelay } from "./dot-private.ts";
+export type OpenRelay = (
+  folder: string,
+  handle: Dispatch,
+  scope: string,
+  grant?: true | FixedRelay,
+) => Promise<{ close: () => void; fixed?: FixedRelay }>;
 import type { Dispatch } from "./dot-relay.ts";
 import type { HiredEmployee } from "@openceo/domain";
 import type { CompanyRecords } from "./records.ts";
@@ -223,9 +230,12 @@ export class Conversations {
         data.jobs.some((j) => !j.recorded || j.state === "unknown"))
     )
       throw new ServiceRefusal("環境指定または未解決の依頼があります。");
+    if (!on) for (const d of data.desks ?? []) delete d.fixed;
     await this.save({ ...data, on });
-    this.stopRelay();
-    this.observations.clear();
+    if (!on) {
+      this.stopRelay();
+      this.observations.clear();
+    }
     return { on };
   }
   async observe(o: Observation) {
@@ -549,7 +559,12 @@ export class Conversations {
     if (data.desks?.some((d) => d.agency === target.agency && !same(d, target)))
       return "この席には本人の会話がありません。";
     const owner = data.desks?.find((x) => same(x, target));
-    const o = owner?.last;
+    const o =
+      owner?.fixed &&
+      !this.relay?.observed &&
+      owner.last?.source === "親Dot の申告・PC窓口"
+        ? undefined
+        : owner?.last;
     const now = this.now().getTime();
     if (o) {
       if (!o.connected) return "本人の会話は利用できません。";
@@ -606,9 +621,39 @@ export class Conversations {
     paused: boolean;
     ids: Set<string>;
     observed: string;
+    opened: number;
   };
-  revokeRelay(employeeId: string) {
+  async revokeRelay(employeeId: string) {
     if (this.relay?.target.employeeId === employeeId) this.stopRelay();
+    const data = await this.read();
+    const desk = data.desks?.find(
+      (x) => x.employeeId === employeeId && x.fixed,
+    );
+    if (desk) {
+      delete desk.fixed;
+      await this.save(data);
+    }
+  }
+  async restore(openRelay: OpenRelay) {
+    if (!this.manual || this.relay) return;
+    const data = await this.read();
+    const desk = data.desks?.find((d) => d.agency === "chatgpt-dot" && d.fixed);
+    if (
+      !desk?.fixed ||
+      desk.fixed.paused !== false ||
+      (!data.on && !this.forced)
+    )
+      return;
+    await this.owner(
+      {
+        action: "restore",
+        confirmed: true,
+        agency: desk.agency,
+        employeeId: desk.employeeId,
+        room: desk.room,
+      },
+      openRelay,
+    );
   }
   private blockedBy(jobs: Job[]) {
     const session = this.relay;
@@ -653,6 +698,7 @@ export class Conversations {
       if (
         payload["agency"] !== "chatgpt-dot" ||
         !at ||
+        Date.parse(at) < session.opened ||
         Date.parse(at) > this.now().getTime() ||
         this.now().getTime() - Date.parse(at) >= 60000 ||
         (desk.last && Date.parse(at) <= Date.parse(desk.last.at))
@@ -771,10 +817,7 @@ export class Conversations {
       };
     return { ok: false };
   }
-  async owner(
-    body: unknown,
-    openRelay?: (folder: string, handle: Dispatch) => Promise<() => void>,
-  ) {
+  async owner(body: unknown, openRelay?: OpenRelay) {
     const args = fields(body);
     if (
       !this.manual ||
@@ -809,6 +852,7 @@ export class Conversations {
     }
     const action = args["action"];
     if (
+      action === "restore" ||
       action === "relay" ||
       action === "disconnect" ||
       action === "pause" ||
@@ -823,31 +867,84 @@ export class Conversations {
       if (action === "pause" || action === "resume") {
         if (!this.relay?.continuous || !same(target, this.relay.target))
           throw new ServiceRefusal("この席の継続窓口を確認してください。");
+        if (desk.fixed) {
+          desk.fixed.paused = action === "pause";
+          await this.save(data);
+        }
         this.relay.paused = action === "pause";
         this.observations.delete(target.agency);
-      } else if (action === "disconnect") this.stopRelay();
-      else {
-        const folder = args["folder"];
-        if (!openRelay || this.relay || typeof folder !== "string")
-          throw new ServiceRefusal("窓口と専用フォルダを確認してください。");
-        if (!desks.includes(desk)) desks.push(desk);
-        await this.save(data);
-        try {
-          const close = await openRelay(folder, (body) =>
-            this.receive(target, body),
+      } else if (action === "disconnect") {
+        if (desk.fixed) {
+          delete desk.fixed;
+          await this.save(data);
+        }
+        this.stopRelay();
+      } else {
+        const restoring = action === "restore",
+          automatic = restoring || args["automatic"] === true;
+        const continuous = restoring || args["continuous"] === true;
+        const folder = restoring ? desk.fixed?.folder : args["folder"];
+        if (
+          !openRelay ||
+          this.relay ||
+          typeof folder !== "string" ||
+          (automatic && !continuous) ||
+          Boolean(desk.fixed) !== restoring
+        )
+          throw new ServiceRefusal(
+            "登録済みの窓口と専用フォルダを確認してください。",
           );
+        if (
+          automatic &&
+          data.jobs.some(
+            (j) =>
+              same(j, target) &&
+              ["claimed", "unknown", "accepted"].includes(j.state),
+          )
+        )
+          throw new ServiceRefusal(
+            "未解決のIDがあります。再送せず本人と照合してから復帰してください。",
+          );
+        if (!desks.includes(desk)) desks.push(desk);
+        if (!automatic) await this.save(data);
+        try {
+          const scope = JSON.stringify([
+            target.agency,
+            target.employeeId,
+            target.room,
+            target.destination,
+          ]);
+          const opened = await openRelay(
+            folder,
+            (input) => this.receive(target, input),
+            scope,
+            restoring ? desk.fixed : automatic ? true : undefined,
+          );
+          if (automatic) {
+            try {
+              if (!opened.fixed) throw Error();
+              desk.fixed = opened.fixed;
+              await this.save(data);
+            } catch (e) {
+              opened.close();
+              throw e;
+            }
+          }
           this.observations.delete(p.agency);
           this.relay = {
             target,
-            close,
-            continuous: args["continuous"] === true,
+            close: opened.close,
+            continuous,
             paused: false,
             ids: new Set(),
             observed: "",
+            opened: this.now().getTime(),
           };
         } catch {
           throw new ServiceRefusal(
-            "空の専用フォルダとWindowsの窓口を確認してください。",
+            automatic
+              ? "復帰を停止しました。専用場所の所有者・共有・権限・同一性と前の会社の終了を確認してください。"
+              : "空の専用フォルダとWindowsの窓口を確認してください。",
           );
         }
       }
@@ -1005,6 +1102,13 @@ export class Conversations {
     return {
       panel: {
         relay,
+        automatic: Boolean(desk.fixed),
+        restoreStopped:
+          desk.fixed && !relay
+            ? desk.fixed.paused
+              ? "自動復帰を一時停止中です。"
+              : "自動復帰停止中。専用場所・前プロセス・未解決IDを確認してください。"
+            : "",
         continuous: session?.continuous ?? false,
         paused: session?.paused ?? false,
         observed: session?.observed ?? "",
@@ -1077,6 +1181,7 @@ export function implementationRequest(text: string) {
   );
 }
 interface OwnerDesk extends Target {
+  fixed?: FixedRelay;
   url: string;
   last?: Observation;
 }

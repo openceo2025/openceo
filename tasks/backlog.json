@@ -13369,6 +13369,56 @@
         "Single mode stays available, continuous mode blocks unresolved delivery and duplicate IDs",
         "Report precise weekly, daily and expiration refusals to colleagues"
       ]
+    },
+    {
+      "id": "CO-198",
+      "evidence": [
+        "Seven fixed relay tests with isolated files, simulated process and Windows checks, in-memory IPC, plus the owner procedure in ADR 0187."
+      ],
+      "status": "done",
+      "priority": 419,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-198"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0184-dot-relay.md",
+        "docs/decisions/0186-continuous-dot-relay.md"
+      ],
+      "title": "Revalidate an opted-in fixed Dot relay at office startup",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-197"],
+      "outcome": "Restore only the same private Windows directory with fresh single-process credentials",
+      "scope": [
+        "Private Windows directory checks, exclusive registration, startup and desk controls"
+      ],
+      "non_goals": [
+        "Operational startup, external automation or unattended revival without a verified private directory"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Restore only explicit continuous grants after identity, isolation and process checks",
+        "Never reuse old credentials, receipts or observations. Pause and revocation survive restart"
+      ]
     }
   ]
 }

@@ -4,6 +4,12 @@ import {
   type Conversations,
 } from "./conversations.ts";
 import { OutsideDesk } from "./outside-desk.ts";
+import {
+  inspectFixed,
+  verifyWindows,
+  type VerifyPrivate,
+} from "./dot-private.ts";
+import type { OpenRelay } from "./conversations.ts";
 import { bindDot, directory, type Listen } from "./dot-relay.ts";
 import type { OutsideFolder } from "./outside-folder.ts";
 import { sensitive } from "./outside.ts";
@@ -480,6 +486,7 @@ export interface ServiceOptions {
   readonly manualConversations?: boolean;
   readonly outsideFolder?: OutsideFolder;
   readonly dotListener?: Listen;
+  readonly verifyDotDirectory?: VerifyPrivate;
   readonly pollMailboxes?: boolean;
   readonly runTools?: RunTools;
   /** The owner's shared publication desk; absent in the child and offline previews. */
@@ -932,36 +939,98 @@ export class CompanyService {
   }
   // Server-local only. Never export through the employee tools or HTTP.
   private readonly dotListener: Listen | undefined;
+  private readonly verifyPrivate: VerifyPrivate;
+  private readonly openDot: OpenRelay = async (
+    folder,
+    handle,
+    scope,
+    grant,
+  ) => {
+    const prior = typeof grant === "object" ? grant : undefined;
+    const root = this.store.root ?? "";
+    const generation = grant ? (prior?.generation ?? 0) + 1 : 0;
+    let proof: string | undefined;
+    if (grant) {
+      if (
+        !root ||
+        (prior &&
+          (prior.folder !== folder ||
+            !Number.isSafeInteger(prior.pid) ||
+            prior.pid <= 0 ||
+            prior.generation < 1))
+      )
+        throw Error("registration");
+      proof = await inspectFixed(
+        folder,
+        root,
+        scope,
+        generation - 1,
+        prior?.pid ?? 0,
+        this.verifyPrivate,
+      );
+      if (prior && prior.fingerprint !== proof) throw Error("identity");
+    }
+    await directory(folder);
+    await this.outside.validateRelay(folder);
+    const close = await bindDot(
+      folder,
+      async (input) => {
+        const reply = await this.outside.serial(() => handle(input));
+        if (
+          input &&
+          typeof input === "object" &&
+          "action" in input &&
+          reply &&
+          typeof reply === "object" &&
+          "ok" in reply &&
+          reply.ok === true &&
+          (["refuse", "answer"].includes(String(input.action)) ||
+            (input.action === "observe" &&
+              "active" in reply &&
+              typeof reply.active === "number" &&
+              reply.active >= 5))
+        )
+          await this.deliverNotices("chatgpt-dot").catch(() => undefined);
+        return reply;
+      },
+      this.dotListener,
+      generation,
+    );
+    if (!grant) return { close };
+    try {
+      const fingerprint = await inspectFixed(
+        folder,
+        root,
+        scope,
+        generation,
+        0,
+        this.verifyPrivate,
+        proof,
+      );
+      return {
+        close,
+        fixed: {
+          folder,
+          generation,
+          pid: process.pid,
+          paused: false,
+          fingerprint,
+        },
+      };
+    } catch (e) {
+      close();
+      throw e;
+    }
+  };
+  restoreDot() {
+    return this.outside.serial(() =>
+      this.outside.conversations.restore(this.openDot),
+    );
+  }
   async ownerConversation(body: unknown) {
     this.refuseInChildRoom();
     const answer = await this.outside.serial(() =>
-      this.outside.conversations.owner(body, async (folder, handle) => {
-        await directory(folder);
-        await this.outside.validateRelay(folder);
-        return bindDot(
-          folder,
-          async (input) => {
-            const reply = await this.outside.serial(() => handle(input));
-            if (
-              input &&
-              typeof input === "object" &&
-              "action" in input &&
-              reply &&
-              typeof reply === "object" &&
-              "ok" in reply &&
-              reply.ok === true &&
-              (["refuse", "answer"].includes(String(input.action)) ||
-                (input.action === "observe" &&
-                  "active" in reply &&
-                  typeof reply.active === "number" &&
-                  reply.active >= 5))
-            )
-              await this.deliverNotices("chatgpt-dot").catch(() => undefined);
-            return reply;
-          },
-          this.dotListener,
-        );
-      }),
+      this.outside.conversations.owner(body, this.openDot),
     );
     if (
       body &&
@@ -999,6 +1068,7 @@ export class CompanyService {
     this.store = options.store;
     this.bridge = options.bridge;
     this.dotListener = options.dotListener;
+    this.verifyPrivate = options.verifyDotDirectory ?? verifyWindows;
     this.constitution = options.constitution;
     this.ttl = options.capabilityTtlMs ?? 20_000;
     this.settleMs = options.settleMs ?? 250;
@@ -10621,7 +10691,7 @@ export class CompanyService {
     }
     if (on && profile.tool === "outside")
       await this.outside.serial(async () => {
-        this.outside.conversations.revokeRelay(profile.id);
+        await this.outside.conversations.revokeRelay(profile.id);
         await this.store.setLeave(profile.id, on);
       });
     else await this.store.setLeave(profile.id, on);
@@ -10995,6 +11065,10 @@ export class CompanyService {
         409,
       );
     }
+    if (profile.tool === "outside")
+      await this.outside.serial(() =>
+        this.outside.conversations.revokeRelay(profile.id),
+      );
     const moved = await this.store.updateProfile(profile.id, { room: to.id });
     if (!moved) throw new ServiceRefusal("その社員は見つかりません。", 404);
     // Their seat in the room they left is nobody's now.
@@ -11088,7 +11162,7 @@ export class CompanyService {
     });
     if (profile.tool === "outside")
       await this.outside.serial(async () => {
-        this.outside.conversations.revokeRelay(profile.id);
+        await this.outside.conversations.revokeRelay(profile.id);
       });
     if (!(await this.store.dismiss(profile.id))) {
       throw new ServiceRefusal("その社員は見つかりません。", 404);

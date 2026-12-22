@@ -1,3 +1,4 @@
+import type { VerifyPrivate } from "./dot-private.ts";
 import { duplexPair } from "node:stream";
 import { exchange, serveOne } from "./dot-relay.ts";
 import type { Listen, Dispatch } from "./dot-relay.ts";
@@ -24,6 +25,7 @@ async function fixture(
   agency: OutsideAgency,
   manualConversations = false,
   dotListener?: Listen,
+  verifyDotDirectory?: VerifyPrivate,
 ) {
   const root = await mkdtemp(join(tmpdir(), "outside-"));
   const mailbox = join(root, "受け箱");
@@ -43,6 +45,7 @@ async function fixture(
       constitution: "内部資料",
       manualConversations,
       ...(dotListener ? { dotListener } : {}),
+      ...(verifyDotDirectory ? { verifyDotDirectory } : {}),
       outsideFolder: new OutsideFolder(root),
       now: () => new Date(time),
       settleMs: 1,
@@ -1202,4 +1205,225 @@ test("Duet tells the colleague which dedicated condition blocked their draft imm
     assert.match(notices[0]!.said, reason);
     assert.match((await ask()).reason, reason);
   }
+});
+
+async function fixedFixture(t: TestContext) {
+  let principal = "fake-owner",
+    priorExited = true,
+    allowed = true;
+  let handler: Dispatch = async () => {
+    throw Error("not running");
+  };
+  const opened: string[] = [];
+  const f = await fixture(
+    "chatgpt-dot",
+    true,
+    async (id, dispatch) => {
+      opened.push(id);
+      handler = dispatch;
+      return () => {};
+    },
+    async (_, pid) => {
+      if (!allowed || (pid && !priorExited))
+        throw Error("private check failed");
+      return principal;
+    },
+  );
+  t.after(f.close);
+  const folder = join(f.mailbox, "..", "private");
+  await mkdir(folder);
+  const { call } = manualDesk(f);
+  await f.service.setConversations({ on: true });
+  const enable = () =>
+    call("relay", {
+      continuous: true,
+      automatic: true,
+      confirmed: true,
+      folder,
+    });
+  const invoke = async (action: string, id?: string, payload?: unknown) => {
+    return (await exchange(folder, { action, id, payload }, () => {
+      const [client, server] = duplexPair();
+      serveOne(server, handler);
+      return client;
+    })) as {
+      ok: boolean;
+      id?: string;
+      state?: string;
+    };
+  };
+  return {
+    f,
+    folder,
+    opened,
+    call,
+    enable,
+    invoke,
+    allow: (flag: boolean) => {
+      allowed = flag;
+    },
+    invalidKey: (key: string) => handler({ key, body: { action: "peek" } }),
+    exited: (flag: boolean) => {
+      priorExited = flag;
+    },
+    user: (name: string) => {
+      principal = name;
+    },
+  };
+}
+test("fixed Dot relay restores with new credentials, scope and fresh parent data only", async (t) => {
+  const {
+    f,
+    folder,
+    opened,
+    enable,
+    invoke,
+    call,
+    exited,
+    user,
+    allow,
+    invalidKey,
+  } = await fixedFixture(t);
+  await assert.rejects(
+    call("relay", { confirmed: true, folder, automatic: true }),
+  );
+  await f.boot().service.restoreDot();
+  assert.equal(opened.length, 0);
+  allow(false);
+  await assert.rejects(enable());
+  assert.deepEqual(await readdir(folder), []);
+  allow(true);
+  const panel = (await enable()).panel!;
+  assert.equal(panel.automatic, true);
+  assert.ok(!JSON.stringify(panel).includes("private"));
+  const oldName = (await readdir(folder))[0]!,
+    first = await readFile(join(folder, oldName), "utf8");
+  const { id } = (await f.service.talk(f.worker.id, { text: "依頼" })).turn;
+  const sample = {
+    agency: "chatgpt-dot",
+    agents: [],
+    at: "2026-01-01T00:00:00Z",
+  };
+  assert.equal((await invoke("observe", undefined, sample)).ok, true);
+  const again = f.boot().service;
+  exited(false);
+  await assert.rejects(again.restoreDot());
+  exited(true);
+  user("different");
+  await assert.rejects(again.restoreDot());
+  user("fake-owner");
+  assert.equal(opened.length, 1);
+  f.advance(2000);
+  await again.restoreDot();
+  const next = manualDesk(f, again);
+  assert.equal((await next.call("view")).panel!.observed, "");
+  assert.equal(new Set(opened).size, 2);
+  const names = (await readdir(folder)).sort();
+  assert.equal(names.length, 2);
+  const second = await readFile(join(folder, names[1]!), "utf8");
+  assert.equal(await readFile(join(folder, oldName), "utf8"), first);
+  assert.ok(first.split(" ")[1] !== second.split(" ")[1]);
+  await assert.rejects(invalidKey(first.split(" ")[1]!));
+  assert.equal((await invoke("peek")).id, id);
+  assert.equal((await invoke("take", id)).ok, false);
+  assert.equal(
+    (
+      await invoke("observe", undefined, {
+        ...sample,
+        at: "2026-01-01T00:00:01Z",
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(
+    (
+      await invoke("observe", undefined, {
+        ...sample,
+        at: "2026-01-01T00:00:02Z",
+      })
+    ).ok,
+    true,
+  );
+  assert.equal((await invoke("take", id)).ok, true);
+  const third = f.boot().service;
+  await assert.rejects(third.restoreDot(), /未解決/u);
+  assert.equal(opened.length, 2);
+  const stopped = manualDesk(f, third);
+  assert.ok((await stopped.call("view")).panel!.restoreStopped);
+  await stopped.call("unsent", { id, confirmed: true });
+  await stopped.call("restore", { confirmed: true });
+  assert.equal(opened.length, 3);
+  assert.equal((await invoke("status", id)).ok, false);
+  assert.equal((await invoke("peek")).state, "empty");
+});
+test("fixed Dot relay persists pause, requires explicit retry and forgets revoked grants", async (t) => {
+  const { f, folder, opened, enable, call } = await fixedFixture(t);
+  await enable();
+  await call("pause", { confirmed: true });
+  const again = f.boot().service;
+  await again.restoreDot();
+  assert.equal(opened.length, 1);
+  const desk = manualDesk(f, again);
+  assert.match((await desk.call("view")).panel!.restoreStopped, /一時停止/u);
+  await desk.call("restore", { confirmed: true });
+  assert.equal(opened.length, 2);
+  await desk.call("disconnect", { confirmed: true });
+  await f.boot().service.restoreDot();
+  assert.equal(opened.length, 2);
+  assert.equal((await readdir(folder)).length, 2);
+});
+test("fixed Dot relay refuses altered or foreign files and never overwrites", async (t) => {
+  const { f, folder, opened, enable } = await fixedFixture(t);
+  await enable();
+  const path = join(folder, (await readdir(folder))[0]!);
+  await writeFile(path, "substituted");
+  await assert.rejects(f.boot().service.restoreDot());
+  assert.equal(await readFile(path, "utf8"), "substituted");
+  await writeFile(join(folder, "foreign"), "kept");
+  await assert.rejects(f.boot().service.restoreDot());
+  assert.equal(await readFile(join(folder, "foreign"), "utf8"), "kept");
+  assert.equal(opened.length, 1);
+});
+for (const action of ["leave", "off"] as const)
+  test("fixed Dot relay forgets registration on " + action, async (t) => {
+    const { f, opened, enable } = await fixedFixture(t);
+    await enable();
+    if (action === "off") {
+      await f.service.setConversations({ on: false });
+      await f.service.setConversations({ on: true });
+    } else {
+      await f.service.setLeave(f.worker.id, { onLeave: true });
+      await f.service.setLeave(f.worker.id, { onLeave: false });
+    }
+    await f.boot().service.restoreDot();
+    assert.equal(opened.length, 1);
+  });
+
+test("fixed Dot relay fails closed on same-path directory replacement and wrong seat", async (t) => {
+  const { f, folder, opened, enable } = await fixedFixture(t);
+  await enable();
+  await f.store.updateProfile(f.worker.id, { room: "other" });
+  await assert.rejects(f.boot().service.restoreDot());
+  await f.store.updateProfile(f.worker.id, { room: "main" });
+  const { rename, copyFile } = await import("node:fs/promises");
+  const original = join(f.mailbox, "..", "previous");
+  await rename(folder, original);
+  await mkdir(folder);
+  const [name] = await readdir(original);
+  await copyFile(join(original, name!), join(folder, name!));
+  await assert.rejects(f.boot().service.restoreDot());
+  assert.equal(opened.length, 1);
+  assert.equal((await readdir(folder)).length, 1);
+});
+test("fixed Dot relay lets only one competing restart create the next generation", async (t) => {
+  const { f, folder, enable } = await fixedFixture(t);
+  await enable();
+  const first = f.boot().service,
+    second = f.boot().service;
+  const both = await Promise.allSettled([
+    first.restoreDot(),
+    second.restoreDot(),
+  ]);
+  assert.equal(both.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal((await readdir(folder)).length, 2);
 });
