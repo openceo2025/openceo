@@ -1264,6 +1264,15 @@ button.office__menurow {
 .office__native:has(details[open]) {
   max-height: 56%;
 }
+.office__native .native-age {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.office__native [role="alert"]:empty {
+  display: none;
+}
 .office__native p {
   margin: 3px 0;
   white-space: pre-wrap;

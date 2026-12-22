@@ -13512,6 +13512,49 @@
         "Ignore inherited module paths, executable search paths and secrets regardless of casing",
         "Keep all privacy and identity checks, reject unverifiable module origin"
       ]
+    },
+    {
+      "id": "CO-201",
+      "evidence": [
+        "ADR 0190, desk regression tests and isolated 390px fake UI recovery with protected text and stale counts. Both owner handoff tests passed."
+      ],
+      "status": "done",
+      "priority": 422,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-201"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0187-fixed-dot-relay.md"],
+      "title": "Show observation age first and separate desk read errors from handoff warnings",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-200"],
+      "outcome": "Keep pending manual work during transient recovery",
+      "scope": ["Owner conversation desk and Duet request wording"],
+      "non_goals": ["Changing access, admission, notifications or sending"],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Clear read errors alone after recovery and retain protected input within its lifetime",
+        "Show last check before stale counts even at narrow widths and explain handoff"
+      ]
     }
   ]
 }

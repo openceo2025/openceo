@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   activityRows,
+  deskFeedback,
+  observationHeading,
   cents,
   usage,
   futureCandidate,
@@ -40,4 +42,35 @@ test("only future confirmed weekly and offer dates are local-time candidates", (
     assert.equal(futureCandidate(value, now), "");
   const later = "2026-01-02T01:00:00Z";
   assert.equal(Date.parse(futureCandidate(later, now)), Date.parse(later));
+});
+
+test("read recovery clears only the transient error, leaving the action warning intact", () => {
+  const transient = { textContent: "" },
+    note = { textContent: "" };
+  const feedback = deskFeedback(transient, note);
+  feedback.action("送信結果不明・再送禁止");
+  feedback.read("OpenCEO のサーバーに届きません。");
+  assert.match(transient.textContent, /届きません/u);
+  feedback.read();
+  assert.equal(transient.textContent, "");
+  assert.equal(note.textContent, "送信結果不明・再送禁止");
+});
+test("previous observations are explicit after restart, expiry, clock skew or missing data", () => {
+  const at = "2026-01-01T00:00:00Z",
+    now = Date.parse(at);
+  const last = observationHeading(at, true, now + 59999);
+  assert.equal(last.current, true);
+  assert.equal(last.delay, 1);
+  for (const stale of [
+    observationHeading(at, false, now),
+    observationHeading(at, true, now + 60000),
+    observationHeading(at, true, now - 1),
+  ]) {
+    assert.equal(stale.current, false);
+    assert.match(stale.text, /^前回確認 .*:.*更新が必要/u);
+  }
+  assert.match(
+    observationHeading(undefined, false, now).text,
+    /^未確認.*更新が必要/u,
+  );
 });

@@ -92,7 +92,9 @@ export class CompanyClient {
         cache: "no-store",
       });
     } catch {
-      throw new Error("OpenCEO のサーバーに届きません。");
+      const failure = new Error("OpenCEO のサーバーに届きません。");
+      if (path === "/conversations") failure.name = "ConversationOffline";
+      throw failure;
     }
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {

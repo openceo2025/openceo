@@ -847,6 +847,10 @@ for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
           copy,
           /2026-01-01T00:00:00.000Z.*専用残あり.*24時間制限.*概算.*本人も/u,
         );
+        assert.match(
+          copy,
+          /高速モード.*追加クレジット.*長文設定.*専用枠の対象外は使わない/u,
+        );
         assert.doesNotMatch(copy, /使用額|\$500|12\.34/u);
       }
       assert.doesNotMatch(copy, /内部資料|https:\/\//u);

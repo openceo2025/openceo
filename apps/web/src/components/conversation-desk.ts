@@ -162,6 +162,36 @@ function meter(used: number, limit: number) {
   progress.setAttribute("aria-label", "専用枠の使用額");
   return progress;
 }
+export function observationHeading(
+  at: string | undefined,
+  fresh: boolean,
+  now = Date.now(),
+) {
+  const age = now - Date.parse(at ?? "");
+  const current = Boolean(fresh && age >= 0 && age < 60000);
+  return {
+    current,
+    text: !Number.isFinite(age)
+      ? "未確認・更新が必要"
+      : current
+        ? "確認 " + time(at)
+        : "前回確認 " + time(at) + " ・更新が必要",
+    delay: current ? 60000 - age : 0,
+  };
+}
+export function deskFeedback(
+  readError: Pick<HTMLElement, "textContent">,
+  note: Pick<HTMLElement, "textContent">,
+) {
+  return {
+    read(message = "") {
+      readError.textContent = message;
+    },
+    action(message: string) {
+      note.textContent = message;
+    },
+  };
+}
 export function mountConversationDesk(
   root: HTMLElement,
   target: Target,
@@ -173,9 +203,15 @@ export function mountConversationDesk(
     busy = false,
     pending = false;
   const status = el("div", "本人の会話を確認中…"),
+    readError = el("p"),
     note = el("p"),
     actions = el("div"),
     jobs = el("div");
+  let ageTimer = 0,
+    markOld = () => {};
+  const feedback = deskFeedback(readError, note);
+  readError.setAttribute("role", "alert");
+  readError.className = "needs";
   note.setAttribute("role", "status");
   status.className = "native-status";
   jobs.className = "native-jobs";
@@ -185,7 +221,7 @@ export function mountConversationDesk(
   bar.className = "native-bar";
   bar.append(refresh, form);
   const recovery = el("div");
-  root.replaceChildren(status, note, recovery, bar, actions, jobs);
+  root.replaceChildren(readError, status, note, recovery, bar, actions, jobs);
   let epoch = 0,
     expires = 0,
     visibleId = "";
@@ -216,7 +252,7 @@ export function mountConversationDesk(
   }
   root.onkeydown = (e) => e.stopPropagation();
   const tell = (message: string) => {
-    if (!stopped) note.textContent = message;
+    if (!stopped) feedback.action(message);
   };
   const safe = (fn: () => void) => () => {
     try {
@@ -482,63 +518,46 @@ export function mountConversationDesk(
         : "接続PCのDot窓口を設定";
     const o = p.last,
       c = o?.dedicated;
-    const title = el(
-      "strong",
-      (dot ? "dot" : "Duet") +
-        " 稼働 " +
-        (p.active ?? unknown) +
-        (dot ? " / 5" : p.active === null ? "" : "件"),
-    );
+    const checked = el("div"),
+      title = el("strong");
     const count = el(
       "span",
-      "　予約 " +
+      "予約 " +
         p.reserved +
         "件" +
         (dot
           ? "　PC Codex " + (p.pc === null ? unknown : p.pc + "件") + "（別枠）"
           : ""),
     );
-    const why = el(
-      "p",
-      p.reason ||
-        (p.relay
-          ? "窓口で受付可能・受取時に再確認"
-          : "受付可能・コピー時に再確認"),
-    );
-    why.className = p.reason ? "needs" : "ready";
-    const checked = el(
-      "small",
-      (o ? o.source + " " + time(o.at) : "社長の確認なし") +
-        (p.fresh ? "" : " ・更新必要"),
-    );
+    const why = el("p");
+    const showAge = (fresh: boolean) => {
+      window.clearTimeout(ageTimer);
+      const age = observationHeading(o?.at, fresh && Boolean(o?.connected));
+      checked.className = age.current ? "native-age" : "native-age needs";
+      checked.textContent = age.text;
+      title.textContent =
+        (dot ? "dot" : "Duet") +
+        (age.current || !o ? " 稼働 " : " 前回の稼働 ") +
+        (p.active ?? unknown) +
+        (dot ? " / 5" : p.active === null ? "" : "件");
+      why.textContent =
+        p.reason ||
+        (age.current
+          ? p.relay
+            ? "窓口で受付可能・受取時に再確認"
+            : "受付可能・コピー時に再確認"
+          : "受付前に再確認してください。");
+      why.className = p.reason || !age.current ? "needs" : "ready";
+      if (age.current)
+        ageTimer = window.setTimeout(() => showAge(false), age.delay);
+    };
+    markOld = () => showAge(false);
+    showAge(p.fresh);
     const details = fold(
       "稼働内訳と確認先",
       status.querySelector("details")?.open,
     );
-    status.replaceChildren(title, count);
-    if (p.automatic)
-      status.append(
-        el(
-          "p",
-          p.restoreStopped ||
-            (p.paused ? "次回の復帰も一時停止" : "自動復帰を登録済み"),
-        ),
-      );
-    if (p.relay)
-      status.append(
-        el(
-          "p",
-          (p.paused ? "新規停止中" : p.continuous ? "継続窓口" : "単発窓口") +
-            "　" +
-            (p.observed
-              ? "親Dot申告 " + time(p.observed)
-              : "開設済み・親Dot未確認") +
-            "　" +
-            (p.handoffs.length
-              ? "直近 " + states[p.handoffs.at(-1)!.state]
-              : "受け渡しなし"),
-        ),
-      );
+    status.replaceChildren(checked, title, count);
     if (!dot) {
       status.append(
         el(
@@ -581,21 +600,20 @@ export function mountConversationDesk(
       ...(dot ? [["PC Codex", o?.pcTasks] as const] : []),
     ] as const) {
       const running = rows?.filter((r) => r.state === "running");
-      if (running?.length)
+      const first = running?.[0];
+      if (first)
         status.append(
           el(
             "p",
             label +
               "　" +
-              running
-                .map(
-                  (r) =>
-                    (r.theme ?? "テーマ不明") +
-                    "（" +
-                    (r.model ?? "モデル不明") +
-                    "）",
-                )
-                .join(" / "),
+              (first.theme ?? "テーマ不明") +
+              "（" +
+              (first.model ?? "モデル不明") +
+              "）" +
+              (running && running.length > 1
+                ? " ほか" + (running.length - 1) + "件"
+                : ""),
           ),
         );
       details.append(el("b", label));
@@ -627,8 +645,47 @@ export function mountConversationDesk(
           ),
         );
     }
-    status.append(why, checked, details);
+    if (o) status.append(el("small", o.source));
+    status.append(why);
+    if (p.automatic)
+      status.append(
+        el(
+          "p",
+          p.restoreStopped ||
+            (p.paused ? "次回の復帰も一時停止" : "自動復帰を登録済み"),
+        ),
+      );
+    if (p.relay)
+      status.append(
+        el(
+          "p",
+          (p.paused ? "新規停止中" : p.continuous ? "継続窓口" : "単発窓口") +
+            "　" +
+            (p.observed
+              ? "親Dot申告 " + time(p.observed)
+              : "開設済み・親Dot未確認") +
+            "　" +
+            (p.handoffs.length
+              ? "直近 " + states[p.handoffs.at(-1)!.state]
+              : "受け渡しなし"),
+        ),
+      );
+    status.append(details);
     if (p.url) status.append(link("本人の会話を開く", p.url));
+    if (p.url && dot && p.relay && p.continuous && !p.paused)
+      status.append(
+        el(
+          "small",
+          "未送信の依頼を急ぐときは、本人の会話で「OpenCEOの受付を今確認して」と頼んでください。",
+        ),
+      );
+    if (!dot)
+      status.append(
+        el(
+          "small",
+          "Duet は専用枠を確認し、依頼文と返信をそれぞれ貼り付けてください。",
+        ),
+      );
     url.hidden = !dot || Boolean(p.url) || Boolean(p.relay);
     const next = JSON.stringify([p.reason, p.items, p.url, p.relay]);
     if (key === next) return;
@@ -741,6 +798,7 @@ export function mountConversationDesk(
       if (stopped) return;
       if ("panel" in r && r.panel) {
         draw(r.panel, action === "observe");
+        feedback.read();
         if (action !== "view")
           tell(
             action === "reply"
@@ -806,9 +864,20 @@ export function mountConversationDesk(
         }
       }
     } catch (e) {
-      tell(e instanceof Error ? e.message : "更新できません。");
-      if (action !== "view") pending = true;
-      else {
+      if (stopped) return;
+      const message = e instanceof Error ? e.message : "更新できません。";
+      if (action !== "view") {
+        tell(
+          message +
+            (action === "copy"
+              ? " 送信権の確保は未確認です。再送せずIDを照合してください。"
+              : ""),
+        );
+        pending = true;
+      } else {
+        feedback.read(message);
+        markOld();
+        if (e instanceof Error && e.name === "ConversationOffline") return;
         clearPacket();
         status.textContent = "再確認が必要です";
         jobs.replaceChildren();
@@ -834,6 +903,7 @@ export function mountConversationDesk(
   }, 10000);
   return () => {
     stopped = true;
+    window.clearTimeout(ageTimer);
     clearPacket();
     document.removeEventListener("visibilitychange", hidePacket);
     window.removeEventListener("pagehide", clearPacket);
