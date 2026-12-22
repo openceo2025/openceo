@@ -679,13 +679,6 @@ export function mountConversationDesk(
           "未送信の依頼を急ぐときは、本人の会話で「OpenCEOの受付を今確認して」と頼んでください。",
         ),
       );
-    if (!dot)
-      status.append(
-        el(
-          "small",
-          "Duet は専用枠を確認し、依頼文と返信をそれぞれ貼り付けてください。",
-        ),
-      );
     url.hidden = !dot || Boolean(p.url) || Boolean(p.relay);
     const next = JSON.stringify([p.reason, p.items, p.url, p.relay]);
     if (key === next) return;
@@ -879,6 +872,7 @@ export function mountConversationDesk(
         markOld();
         if (e instanceof Error && e.name === "ConversationOffline") return;
         clearPacket();
+        update?.([]);
         status.textContent = "再確認が必要です";
         jobs.replaceChildren();
         key = "";

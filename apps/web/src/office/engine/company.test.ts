@@ -6125,3 +6125,138 @@ test("native desk reconciles only the visible receipt without a company refresh"
   assert.match(app.line(), /本人からの返事/u);
   app.office.destroy();
 });
+
+for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
+  test(
+    agency +
+      " labels mailbox history before loading, keeps seen state and pins the selected answer",
+    () => {
+      let receive: (
+        items: { id: string; state: string; answer: string; error: string }[],
+      ) => void = () => {};
+      const app = room({
+        desk: (_, update) => {
+          receive = update;
+          return () => {};
+        },
+      });
+      const receipt = turn({ id: "legacy", reply: "受け箱に入れました。" });
+      const result = turn({
+        id: "outside-legacy",
+        outsideRequestId: receipt.id,
+        reply: "古い回答",
+        system: true,
+        finishedAt: "2026-10-04T00:01:00Z",
+      });
+      const a = employee({
+        agency,
+        tool: "outside",
+        lastTurn: result,
+        outsideAnswer: result,
+        questions: [
+          {
+            id: "q",
+            title: "過去の質問",
+            source: { origin: "owner" },
+            answers: [
+              { turn: receipt, seen: true, pages: [] },
+              { turn: result, seen: false, pages: [] },
+            ],
+          },
+        ],
+      });
+      const view = {
+        ...company([a]),
+        nativeConversations: true,
+        viewer: "pc" as const,
+      };
+      app.show(view);
+      app.office.tap(DESK.x, DESK.y);
+      assert.match(app.line(), /以前の受け箱の履歴\n古い回答/u);
+      assert.match(
+        app.line(),
+        agency === "chatgpt-dot"
+          ? /親 Dot の確認時点.*即時配送/u
+          : /Claude Duet 本人に貼り付けて送信.*利用額・稼働状況は確認時点/u,
+      );
+      assert.ok(app.seen.has(result.id));
+      assert.ok(!app.seen.has(receipt.id));
+      const told = app.toldSeen.slice();
+      receive([{ id: "new", answer: "別件", state: "answered", error: "" }]);
+      receive([]);
+      assert.deepEqual(app.toldSeen, told);
+      assert.ok(
+        app.choices().some((b) => b.textContent === "これまでの話・社員管理"),
+      );
+      assert.ok(
+        app
+          .find("office__line")
+          .descendants()
+          .some((item) =>
+            item.textContent.includes("以前の受け箱の履歴・古い回答"),
+          ),
+      );
+      app.fail("OpenCEO のサーバーに届きません。");
+      assert.doesNotMatch(app.line(), /本人の回答|別件/u);
+      app.show({ ...view, nativeConversations: false });
+      assert.match(app.line(), /古い回答/u);
+      assert.doesNotMatch(app.line(), /以前の受け箱|即時配送|本人に貼り付け/u);
+      app.office.destroy();
+    },
+  );
+  test(
+    agency +
+      " resolves a projected answer by its request id, never a different response or an expired panel",
+    () => {
+      let receive: (
+        items: { id: string; state: string; answer: string; error: string }[],
+      ) => void = () => {};
+      const app = room({
+        desk: (_, update) => {
+          receive = update;
+          return () => {};
+        },
+      });
+      const result = turn({
+        id: "outside-current",
+        outsideRequestId: "current",
+        reply: "保存済みの履歴",
+        system: true,
+      });
+      const a = employee({
+        agency,
+        tool: "outside",
+        lastTurn: result,
+        outsideAnswer: result,
+        questions: [
+          {
+            id: "q",
+            title: "相談",
+            source: { origin: "owner" },
+            answers: [{ turn: result, seen: true, pages: [] }],
+          },
+        ],
+      });
+      const view = {
+        ...company([a]),
+        nativeConversations: true,
+        viewer: "pc" as const,
+      };
+      app.show(view);
+      app.office.tap(DESK.x, DESK.y);
+      assert.match(app.line(), /経路未確認/u);
+      receive([
+        { id: result.id, answer: "別件", state: "answered", error: "" },
+      ]);
+      assert.doesNotMatch(app.line(), /本人の回答|別件/u);
+      receive([
+        { id: "current", answer: "本人の返信", state: "answered", error: "" },
+      ]);
+      assert.match(app.line(), /本人の回答（未検証）\n本人の返信/u);
+      receive([]);
+      assert.doesNotMatch(app.line(), /本人の回答|本人の返信/u);
+      assert.match(app.line(), /経路未確認/u);
+      app.office.destroy();
+    },
+  );
+}

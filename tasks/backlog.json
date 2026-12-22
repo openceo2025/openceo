@@ -13704,6 +13704,56 @@
         "Preserve ordering and private fields, omit corrupt and misattributed records",
         "Exercise parallel synthetic views with large histories and the fake relay"
       ]
+    },
+    {
+      "id": "CO-205",
+      "evidence": [
+        "184 isolated office and desk tests passed, including both agencies, pinned history, receipt IDs and mode changes. ADR 0194."
+      ],
+      "status": "done",
+      "priority": 426,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-205"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0183-desktop-conversation-panel.md",
+        "docs/decisions/0185-verified-conversation-copy.md"
+      ],
+      "title": "Distinguish legacy mailbox history in native outside conversations",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-204"],
+      "outcome": "Label past replies and reconcile the visible native request by ID in the office",
+      "scope": [
+        "Label past replies and reconcile the visible native request by ID in the office"
+      ],
+      "non_goals": [
+        "Production access, credential or permission changes, external relay operation"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Do not present old or unverified history as live native replies",
+        "Preserve seen state, pinning, employee management and normal mailbox mode"
+      ]
     }
   ]
 }

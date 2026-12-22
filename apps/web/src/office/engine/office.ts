@@ -4067,6 +4067,70 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     return greeting.text;
   }
 
+  // A stored outside reply has its own turn id. Only the original receipt
+  // id identifies its request. Neither recency nor matching text is proof.
+  function outsideHistory(
+    employee: EmployeeView,
+    entries: readonly { turn: TurnView }[],
+  ) {
+    if (employee.tool !== "outside" || !companyView?.nativeConversations)
+      return;
+    const scoped =
+      companyView.viewer === "pc" &&
+      !companyView.child &&
+      mounted === [employee.id, employee.room, employee.agency].join(":");
+    const results = new Map(
+      (scoped ? nativeResults : []).map((r) => [r.id, r]),
+    );
+    const turns = new Map(
+      entries
+        .filter(({ turn }) => turn.employeeId === employee.id)
+        .map(({ turn }) => [turn.id, turn]),
+    );
+    const guide =
+      employee.agency === "claude-duet"
+        ? "専用枠を確認し、Claude Duet 本人に貼り付けて送信。利用額・稼働状況は確認時点です。"
+        : "「依頼と返事」で受付を確認。稼働は親 Dot の確認時点で、即時配送の保証はありません。";
+    function describe(t: TurnView) {
+      const id = t.outsideRequestId ?? t.id;
+      const receipt = t.outsideRequestId ? turns.get(id) : t;
+      const result = t.employeeId === employee.id ? results.get(id) : undefined;
+      if (
+        receipt &&
+        !receipt.outsideRequestId &&
+        receipt.reply === "受け箱に入れました。"
+      )
+        return {
+          label: "以前の受け箱の履歴",
+          body: t.outsideRequestId ? t.reply || t.error : "当時の受付記録",
+        };
+      if (result && t.id !== "outside-unknown-" + id) {
+        if (result.state === "answered" && result.answer)
+          return { label: "本人の回答（未検証）", body: result.answer };
+        return {
+          label: "本人への依頼",
+          body: result.error || "受付状況を確認してください。",
+        };
+      }
+      if (
+        receipt &&
+        !receipt.outsideRequestId &&
+        (receipt.reply ===
+          "社長の確認待ちの下書きです。未送信・本人未受理です。" ||
+          receipt.reply === "本人の会話への送信待ちです。")
+      ) {
+        return t.outsideRequestId
+          ? { label: "本人モードの履歴（未検証）", body: t.reply || t.error }
+          : { label: "本人への依頼", body: "受付状況は未確認です。" };
+      }
+      return {
+        label: "過去の履歴（以前の受け箱を含む・経路未確認）",
+        body: t.reply || t.error,
+      };
+    }
+    return { guide, describe };
+  }
+
   /** Saved answers and scheduled occurrences stay reachable while busy. */
   function renderAnswerInbox(person: Person, employee: EmployeeView): void {
     if (employee.questions === undefined) return;
@@ -4107,6 +4171,16 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       });
       panel.append(readAll);
     }
+    const historyOf = outsideHistory(employee, [
+      ...entries,
+      ...(employee.scheduleDigests ?? []).flatMap((d) => d.entries),
+    ]);
+    const previewOf = (turn: TurnView) => {
+      const item = historyOf?.describe(turn);
+      return item
+        ? item.label + "・" + item.body.slice(0, 60)
+        : turn.reply.slice(0, 60) || turn.error;
+    };
     const openAnswer = (id: string): void => {
       selectedAnswer = { employeeId: employee.id, turnId: id };
       shownKey = "";
@@ -4118,23 +4192,11 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       panel.append(title);
       for (const answer of question.answers) {
         const button = make("button");
-        const native =
-          companyView?.nativeConversations && employee.tool === "outside";
-        const result = native
-          ? nativeResults.find((r) => r.id === answer.turn.id)
-          : undefined;
-        const preview =
-          result?.answer ||
-          result?.error ||
-          (native &&
-          /受け箱に入れました|確認待ちの下書き/u.test(answer.turn.reply)
-            ? "依頼の記録"
-            : answer.turn.reply);
         const seen = answer.seen || company?.seen?.has(answer.turn.id);
         button.textContent = [
           seen ? "既読" : "未読",
           localTime(answer.turn.finishedAt ?? answer.turn.startedAt),
-          preview.slice(0, 60) || answer.turn.error,
+          previewOf(answer.turn),
         ].join("・");
         button.addEventListener("click", () => openAnswer(answer.turn.id));
         panel.append(button);
@@ -4162,7 +4224,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       }
       for (const entry of digest.entries) {
         const button = make("button");
-        button.textContent = `${entry.seen || company?.seen?.has(entry.turn.id) ? "既読" : "未読"}・${localTime(entry.turn.finishedAt ?? entry.turn.startedAt)}・${entry.turn.reply.slice(0, 60) || entry.turn.error}`;
+        button.textContent = `${entry.seen || company?.seen?.has(entry.turn.id) ? "既読" : "未読"}・${localTime(entry.turn.finishedAt ?? entry.turn.startedAt)}・${previewOf(entry.turn)}`;
         button.addEventListener("click", () => openAnswer(entry.turn.id));
         history.append(button);
       }
@@ -4212,11 +4274,9 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const unread = selected?.turn ?? unreadTurn(employee);
     const report = selected?.turn ?? ownerReport(employee)?.turn ?? null;
     const open = pendingText(employee);
-    const native =
-      employee.tool === "outside" && companyView?.nativeConversations;
-    const result = native
-      ? nativeResults.find((r) => r.id === (unread ?? report ?? turn)?.id)
-      : undefined;
+    const history = outsideHistory(employee, entries);
+    const visible = unread ?? report;
+    const item = visible ? history?.describe(visible) : undefined;
     const key = selected
       ? `${employee.id}:answer:${selected.turn.id}:${selected.turn.reply}:${selected.pages.map((p) => p.id).join()}`
       : talkKey(employee);
@@ -4224,8 +4284,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (inboxUpdate && inboxKey(employee) !== inboxShown)
       inboxUpdate.textContent =
         "新しい回答か定期予定の記録があります。一覧を開いて「回答・定期予定の一覧を更新」を押すと出ます。";
-    const displayKey = result
-      ? key + ":" + result.id + ":" + result.state
+    const displayKey = history
+      ? JSON.stringify([key, history.guide, item?.label, item?.body])
       : key;
     if (displayKey === shownKey && talking.npc?.id === person.id) return;
     shownKey = displayKey;
@@ -4318,19 +4378,18 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       // is instead (ADR 0104): a finished talk is not finished work.
       text = open || greetingFor(employee.id);
     }
-    if (native && !busy) {
-      if (result) {
-        text = result.answer
-          ? "本人の回答（未検証）\n" + result.answer
-          : result.error || "依頼の最新状況は「依頼と返事」で確認できます。";
+    if (history && (!busy || selected)) {
+      if (item && (unread || reply)) {
+        text = history.guide + "\n\n" + item.label + "\n" + item.body;
         reply = null;
       } else if (
-        text.includes("受け箱に入れました。") ||
-        text.includes("社長の確認待ちの下書きです。未送信")
+        !report &&
+        employee.reachable &&
+        !employee.fallen &&
+        !employee.resting &&
+        !employee.outOfCredit
       ) {
-        text =
-          "本人の会話を使っています。最新状況は「依頼と返事」で確認できます。";
-        reply = null;
+        text = history.guide;
       }
     }
     // What is still open, under a reply too, so the owner never has to ask.
