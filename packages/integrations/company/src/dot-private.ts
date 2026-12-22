@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { win32, join } from "node:path";
 import { promisify } from "node:util";
 import { directory, generationName } from "./dot-relay.ts";
 
@@ -25,6 +25,23 @@ const inspect = String.raw`
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 try {
+ if($PSVersionTable.PSEdition -ne 'Desktop' -or $PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1){throw 'edition'}
+ if($PSHOME -ne 'C:\Windows\System32\WindowsPowerShell\v1.0'){throw 'host'}
+ $PSModuleAutoLoadingPreference='None'
+ $modules=[IO.Path]::Combine($PSHOME,'Modules')
+ $env:PSModulePath=$modules
+ foreach($module in @('Microsoft.PowerShell.Utility','Microsoft.PowerShell.Management','Microsoft.PowerShell.Security','CimCmdlets')){
+   $basePath=[IO.Path]::Combine($modules,$module)
+   $manifest=[IO.Path]::Combine($basePath,$module+'.psd1')
+   foreach($part in @($modules,$basePath,$manifest)){
+     if(([IO.File]::GetAttributes($part) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'module'}
+   }
+   Microsoft.PowerShell.Core\Import-Module -Name $manifest -ErrorAction Stop
+   if($module -eq 'Microsoft.PowerShell.Utility'){
+     $aliasCommand=Microsoft.PowerShell.Core\Get-Command -Name Set-Alias -CommandType Cmdlet -ErrorAction Stop
+     if($aliasCommand.ModuleName -ne $module){throw 'dependency'}
+   }
+ }
  $dir=$env:OPENCEO_CHECK_DOT
  $base=[Environment]::GetFolderPath('LocalApplicationData')
  if(!$base -or [IO.Path]::GetDirectoryName($dir) -ne $base){throw 'location'}
@@ -37,7 +54,7 @@ try {
    if(([IO.File]::GetAttributes($cursor) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'link'}
    $cursor=[IO.Path]::GetDirectoryName($cursor)
  }
- $shares=@(Get-CimInstance -ClassName Win32_Share -ErrorAction Stop)
+ $shares=@(CimCmdlets\Get-CimInstance -ClassName Win32_Share -ErrorAction Stop)
  if(!$shares.Count){throw 'shares'}
  foreach($share in $shares){
    if(([uint64]$share.Type -band 65535) -ne 0){continue}
@@ -48,7 +65,7 @@ try {
  }
  function Assert-PrivateDotItem([string]$item){
    if(([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'link'}
-   $acl=Get-Acl -LiteralPath $item
+   $acl=Microsoft.PowerShell.Security\Get-Acl -LiteralPath $item -ErrorAction Stop
    if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid){throw 'owner'}
    $rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
    $self=$false
@@ -73,29 +90,58 @@ try {
  [Console]::Out.Write($sid)
 }catch{exit 1}
 `;
-export const verifyWindows: VerifyPrivate = async (folder, pid) => {
-  const windows = process.env["SystemRoot"],
-    local = process.env["LOCALAPPDATA"];
+// Only the local verifier inherits this environment. Select the Windows
+// installation independently of PATH and reject ambiguous case variants.
+export function windowsInspection(
+  parent: Readonly<NodeJS.ProcessEnv>,
+  folder: string,
+  pid: number,
+) {
+  const system = "C:\\Windows";
+  const home = win32.join(system, "System32", "WindowsPowerShell", "v1.0");
+  const value = (name: string) => {
+    const keys = Object.keys(parent).filter((k) => k.toLowerCase() === name);
+    requireSafe(keys.length <= 1);
+    return keys.length ? parent[keys[0]!] : undefined;
+  };
+  const local = value("localappdata"),
+    root = value("systemroot"),
+    windows = value("windir");
   requireSafe(
-    process.platform === "win32" &&
-      Boolean(windows && local) &&
-      relative(local!, dirname(folder)) === "" &&
-      /^[A-Za-z]:\\[^:]+$/u.test(folder),
+    root?.toLowerCase() === system.toLowerCase() &&
+      (windows === undefined || windows.toLowerCase() === system.toLowerCase()),
   );
-  const { stdout } = await promisify(execFile)(
-    join(windows!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-    ["-NoProfile", "-NonInteractive", "-Command", inspect],
-    {
+  requireSafe(
+    Boolean(local) &&
+      /^[A-Za-z]:\\[^:\0\r\n]+$/u.test(folder) &&
+      win32.normalize(folder) === folder &&
+      win32.dirname(folder).toLowerCase() === local!.toLowerCase() &&
+      Number.isSafeInteger(pid) &&
+      pid >= 0,
+  );
+  return {
+    file: win32.join(home, "powershell.exe"),
+    args: ["-NoProfile", "-NonInteractive", "-Command", inspect],
+    options: {
+      cwd: home,
       windowsHide: true,
       timeout: 12000,
       maxBuffer: 2048,
+      encoding: "utf8" as const,
       env: {
-        ...process.env,
+        SystemRoot: system,
+        windir: system,
+        PSModulePath: win32.join(home, "Modules"),
         OPENCEO_CHECK_DOT: folder,
         OPENCEO_CHECK_PRIOR: String(pid),
       },
     },
-  );
+  };
+}
+export const verifyWindows: VerifyPrivate = async (folder, pid) => {
+  requireSafe(process.platform === "win32");
+  const { file, args, options } = windowsInspection(process.env, folder, pid);
+  const { stdout } = await promisify(execFile)(file, args, options);
   requireSafe(/^S-1-[0-9-]+$/u.test(stdout));
   return stdout;
 };

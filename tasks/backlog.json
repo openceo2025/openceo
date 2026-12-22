@@ -13467,6 +13467,51 @@
         "Use one history scan and one shared office read per display request",
         "Preserve all display results and reload on the next request"
       ]
+    },
+    {
+      "id": "CO-200",
+      "evidence": [
+        "ADR 0189 and dot-private.test.ts cover mixed-case environment isolation and rejection. Nine fake verifier and fixed relay tests passed."
+      ],
+      "status": "done",
+      "priority": 421,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-200"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0187-fixed-dot-relay.md"],
+      "title": "Isolate Windows PowerShell 5.1 relay inspection from the parent shell",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-199"],
+      "outcome": "Use only built-in Windows cmdlets with a minimal child environment",
+      "scope": ["Read-only verifier environment and fake tests"],
+      "non_goals": [
+        "Changing privileges, host settings or using real relay data"
+      ],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Ignore inherited module paths, executable search paths and secrets regardless of casing",
+        "Keep all privacy and identity checks, reject unverifiable module origin"
+      ]
     }
   ]
 }
