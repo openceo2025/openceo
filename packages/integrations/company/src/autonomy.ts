@@ -292,6 +292,7 @@ export function withSpent(
 
 /** What a woken employee is told to choose from. */
 export interface WakeContext {
+  readonly delegate?: boolean;
   readonly name: string;
   readonly role: { readonly title: string; readonly mission: string } | null;
   readonly doneWhen: string;
@@ -319,7 +320,9 @@ export function wakeWords(context: WakeContext): string {
     `手がかり: ${clues.length ? clues.join(" / ") : "なし"}`,
     "次の一歩を1つだけ選んで進めてください。",
     "・返事の1行目に、進めたことを1行で書きます。その1行が社長への報告に入ります。進められることがなければ、何もせずに1行目を「進めることなし」にします。完了の条件を満たしたら、1行目を「完了」で始めます。",
-    "・プロジェクトの作業は assign_work で自分に回し、終える前に検査を通してコミットします。通らなければ wip: で始めてコミットします。",
+    context.delegate
+      ? "・実装は本人の会話へ依頼します。"
+      : "・プロジェクトの作業は assign_work で自分に回し、終える前に検査を通してコミットします。通らなければ wip: で始めてコミットします。",
     "・公開・送信・支払い・削除は、今までどおり社長の承認が要ります。社長に決めてほしいことは ask_owner で1問にします。",
   ].join("\n");
 }

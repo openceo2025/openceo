@@ -844,6 +844,23 @@ export class CompanyStore implements CompanyRecords {
   }
 
   async companyRecord(name: RecordName): Promise<unknown> {
+    if (name === "conversations") {
+      try {
+        const data: unknown = JSON.parse(
+          await readFile(join(this.root, "conversations.json"), "utf8"),
+        );
+        if (data === null) throw new Error();
+        return data;
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        )
+          return null;
+        throw new Error("本人の会話の台帳を確認できません。", { cause: error });
+      }
+    }
     return await readJson<unknown>(join(this.root, `${name}.json`));
   }
 

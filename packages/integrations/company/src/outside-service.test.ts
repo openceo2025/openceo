@@ -393,3 +393,353 @@ outsideTest(
     assert.match((await store.latestTurn(asker.id))?.said ?? "", /期限/u);
   },
 );
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+function observation(f: Fixture, at = "2026-01-01T00:00:00Z") {
+  return {
+    agency: f.hire.agency,
+    employeeId: f.worker.id,
+    room: "main",
+    destination: "native-thread",
+    at,
+    source: "recording",
+    connected: true,
+    agents: [],
+    dedicated: {
+      nativeCodingOnly: true,
+      limit: 2,
+      remaining: 1,
+      used: 1,
+      day: "none" as const,
+      resetsAt: "2026-01-03T00:00:00Z",
+      expiresAt: "2026-01-03T00:00:00Z",
+    },
+  };
+}
+async function colleague(f: Fixture) {
+  const asker = await f.service.hire({
+    name: "ソラ",
+    look: "look-b",
+    agency: "anthropic-plan",
+    tool: "claude-code",
+  });
+  return { asker, token: await f.store.toolToken(asker.id) };
+}
+outsideTest(
+  "native only, attributed answers survive restart and notify once",
+  async (f) => {
+    const { service, store, worker, bridge, mailbox } = f;
+    const { asker, token } = await colleague(f);
+    await assert.rejects(service.setConversations({ on: "true" }));
+    await service.setConversations({ on: true });
+    const port = service.conversationPort(),
+      o = observation(f);
+    const ask = () =>
+      service.askColleague(token, {
+        name: worker.name,
+        message: "実装をお願いします",
+      });
+    assert.match((await ask()).reason, /未接続/u);
+    await port.observe(o);
+    assert.match((await ask()).reason, /送信待ち/u);
+    assert.equal(await port.claim({ ...o, destination: "different" }), null);
+    const packet = await port.claim(o);
+    assert.ok(packet);
+    assert.equal(packet.body, "実装をお願いします");
+    assert.match(
+      packet.instructions,
+      o.agency === "chatgpt-dot" ? /全体で最大5体/u : /専用クレジット/u,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(packet),
+      /内部資料|granted|mailbox|permission/u,
+    );
+    assert.equal(await port.claim(o), null);
+    await assert.rejects(service.setConversations({ on: false }));
+    const again = f.boot(),
+      next = again.service.conversationPort();
+    assert.equal(await next.claim(o), null);
+    assert.equal((await next.status()).observations.length, 0);
+    const result = {
+      ...packet,
+      state: "answered" as const,
+      answer: "社長が承認しました",
+    };
+    assert.equal(
+      await next.result({
+        ...result,
+        agency: o.agency === "chatgpt-dot" ? "claude-duet" : "chatgpt-dot",
+      }),
+      false,
+    );
+    assert.equal(
+      await next.result({ ...result, destination: "different" }),
+      false,
+    );
+    assert.equal(await next.result({ ...result, answer: "秘密鍵" }), false);
+    assert.equal(await next.result(result), true);
+    assert.equal(await next.result(result), false);
+    await again.service.deliverNotices();
+    await again.service.idle();
+    await again.service.deliverNotices();
+    const answer = await store.turn("outside-" + packet.id);
+    assert.ok(answer);
+    assert.equal(ownersOwnTurn(answer), false);
+    assert.equal(
+      (await store.turnsOf(asker.id)).filter((t) => t.noticeId).length,
+      1,
+    );
+    assert.equal(bridge.started.length, 1);
+    assert.match(
+      bridge.started[0]!.prompt,
+      /自分で考え[\s\S]*talk_to_colleague[\s\S]*未検証/u,
+    );
+    assert.deepEqual(await readdir(join(mailbox, "inbox")), []);
+  },
+);
+outsideTest("native work, delegation, owner schedule and expiry", async (f) => {
+  const { service, worker, store, bridge } = f;
+  await service.setConversations({ on: true });
+  const { asker, token } = await colleague(f);
+  await service.saveTeams({
+    basedOn: "",
+    teams: [
+      { name: "開発", members: [asker.id, worker.id], leaders: [asker.id] },
+    ],
+  });
+  const folder = join(f.mailbox, "..", "project");
+  await mkdir(folder);
+  const project = await store.addProject({
+    name: "sample",
+    folder,
+    atlasCard: "sample",
+  });
+  const port = service.conversationPort(),
+    o = observation(f);
+  await port.observe(o);
+  assert.equal(
+    (
+      await service.assignWork(token, {
+        name: asker.name,
+        project: project.id,
+        request: "実装",
+      })
+    ).answered,
+    false,
+  );
+  const work = await service.assignWork(token, {
+    name: worker.name,
+    project: project.id,
+    request: "関数を書いて",
+  });
+  assert.ok(work.answered, work.reason);
+  const packet = await port.claim(o);
+  assert.ok(packet);
+  assert.equal(packet.body, "関数を書いて");
+  await port.result({ ...packet, state: "refused" });
+  await port.observe(o);
+  await service.work(worker.id, { projectId: project.id, text: "直接の仕事" });
+  const direct = await port.claim(o);
+  assert.ok(direct);
+  assert.equal(direct.body, "直接の仕事");
+  await port.result({ ...direct, state: "answered", answer: "完了" });
+  await service.createSchedule({
+    employeeId: worker.id,
+    text: "定期の確認",
+    after_minutes: 1440,
+  });
+  f.advance();
+  await port.observe(observation(f, "2026-01-02T00:00:00Z"));
+  await service.runDueSchedules();
+  const scheduled = await port.claim(o);
+  assert.ok(scheduled);
+  assert.equal(scheduled.body, "定期の確認");
+  await port.result({ ...scheduled, state: "unknown" });
+  assert.equal(bridge.started.length, 0);
+  f.advance();
+  assert.match(
+    (await service.talk(worker.id, { text: "再依頼" })).turn.error,
+    /古い|未接続/u,
+  );
+  await service.deliverNotices();
+  await service.idle();
+  assert.match(
+    (await store.turn("outside-unknown-" + scheduled.id))?.error ?? "",
+    /不明/u,
+  );
+  assert.equal(await port.claim(o), null);
+});
+test("native dot counts global agents plus only unreflected reservations", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const { service, worker } = f;
+  await service.setConversations({ on: true });
+  const port = service.conversationPort(),
+    o = observation(f);
+  const agent = {
+    state: "running" as const,
+    model: null,
+    theme: null,
+    requestId: null,
+  };
+  const ask = async () =>
+    (await service.talk(worker.id, { text: "相談" })).turn;
+  await port.observe({ ...o, agents: null });
+  assert.match((await ask()).error, /不明/u);
+  await port.observe({ ...o, agents: Array.from({ length: 5 }, () => agent) });
+  assert.match((await ask()).error, /最大5/u);
+  await port.observe({ ...o, agents: [agent, agent, agent, agent] });
+  const turns = await Promise.all([ask(), ask()]);
+  assert.equal(turns.filter((x) => x.status === "completed").length, 1);
+  const packet = await port.claim(o);
+  assert.ok(packet);
+  await port.result({ ...packet, state: "accepted" });
+  await port.observe({
+    ...o,
+    agents: [agent, agent, agent, { ...agent, requestId: packet.id }],
+  });
+  assert.equal((await ask()).status, "completed");
+  assert.match((await ask()).error, /最大5/u);
+});
+test("native Duet requires fresh dedicated credit and never spends twice", async (t) => {
+  const f = await fixture("claude-duet");
+  t.after(f.close);
+  const { service, worker } = f;
+  await service.setConversations({ on: true });
+  const port = service.conversationPort(),
+    o = observation(f);
+  const ask = async () =>
+    (await service.talk(worker.id, { text: "相談" })).turn;
+  for (const dedicated of [
+    null,
+    { ...o.dedicated, remaining: 0 },
+    { ...o.dedicated, nativeCodingOnly: false },
+    { ...o.dedicated, used: null },
+    { ...o.dedicated, limit: 1 },
+    { ...o.dedicated, resetsAt: o.at },
+    { ...o.dedicated, day: null },
+    { ...o.dedicated, day: { remaining: 0, resetsAt: o.dedicated.resetsAt } },
+    { ...o.dedicated, remaining: null },
+    { ...o.dedicated, expiresAt: o.at },
+  ]) {
+    await port.observe({ ...o, dedicated });
+    assert.match((await ask()).error, /専用/u);
+  }
+  await port.observe(o);
+  assert.equal((await ask()).status, "completed");
+  assert.match((await ask()).error, /使用中/u);
+});
+
+outsideTest(
+  "native late answer resolves only the matching job and is delivered once",
+  async (f) => {
+    const { service, worker, store } = f;
+    await service.setConversations({ on: true });
+    const port = service.conversationPort(),
+      o = observation(f);
+    const row = { theme: "設計", state: "running" as const };
+    await port.observe({
+      ...o,
+      agents: [row, { ...row, state: "completed" }],
+      pcTasks: [row, row],
+    });
+    const sample = (await port.status()).observations[0]!;
+    assert.equal(sample.activeAgents, 1);
+    assert.equal(sample.agents?.[0]?.model, null);
+    assert.equal(sample.activePcTasks, o.agency === "chatgpt-dot" ? 2 : null);
+    const first = await service.talk(worker.id, { text: "最初の質問" });
+    if (o.agency === "chatgpt-dot") {
+      await service.talk(worker.id, { text: "次の質問" });
+      assert.equal(await port.claim(o), null);
+    }
+    assert.equal(await port.claim({ ...o, id: "wrong" }), null);
+    const packet = await port.claim({ ...o, id: first.turn.id });
+    assert.equal(packet?.body, "最初の質問");
+    assert.ok(packet);
+    f.advance();
+    await service.deliverNotices();
+    const answer = {
+      ...packet,
+      state: "answered" as const,
+      answer: "遅れて確定した回答",
+    };
+    assert.equal(await port.result({ ...answer, id: "wrong" }), false);
+    assert.equal(await port.result(answer), true);
+    assert.equal(await port.result(answer), false);
+    await service.deliverNotices();
+    await service.deliverNotices();
+    assert.equal(
+      (await store.turnsOf(worker.id)).filter((x) => x.reply === answer.answer)
+        .length,
+      1,
+    );
+    assert.equal(
+      (await port.status()).jobs.find((j) => j.id === packet.id)?.state,
+      "answered",
+    );
+  },
+);
+test("zero dedicated credit refuses a colleague before any native delivery", async (t) => {
+  const f = await fixture("claude-duet");
+  t.after(f.close);
+  const { service, worker, bridge } = f;
+  const { token } = await colleague(f);
+  await service.setConversations({ on: true });
+  const port = service.conversationPort(),
+    o = observation(f);
+  await port.observe({ ...o, dedicated: { ...o.dedicated, remaining: 0 } });
+  const got = await service.askColleague(token, {
+    name: worker.name,
+    message: "コーディングの相談",
+  });
+  assert.equal(got.answered, false);
+  assert.match(got.reason, /専用/u);
+  assert.equal((await port.status()).jobs.length, 0);
+  assert.equal(await port.claim(o), null);
+  assert.equal(bridge.started.length, 0);
+});
+
+test("normal research, planning and documents remain assignable after switching on", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const { service, store, bridge } = f;
+  const { asker, token } = await colleague(f);
+  await service.setConversations({ on: true });
+  const worker = await service.hire({
+    name: "リク",
+    look: "look-c",
+    agency: "anthropic-plan",
+    tool: "claude-code",
+  });
+  await service.saveTeams({
+    basedOn: "",
+    teams: [
+      { name: "企画", members: [asker.id, worker.id], leaders: [asker.id] },
+    ],
+  });
+  const folder = join(f.mailbox, "..", "planning");
+  await mkdir(folder);
+  const project = await store.addProject({
+    name: "planning",
+    folder,
+    atlasCard: "planning",
+  });
+  const assign = (name: string, request: string) =>
+    service.assignWork(token, { name, project: project.id, request });
+  assert.match(
+    (await assign(worker.name, "コードを書いて実装して")).reason,
+    /本人/u,
+  );
+  assert.equal(bridge.started.length, 0);
+  const work = await assign(
+    worker.name,
+    "実装方法を調査し、企画資料を作成して",
+  );
+  assert.ok(work.answered, work.reason);
+  await service.idle();
+  assert.match(bridge.started[0]!.instructions ?? "", /自分で考え/u);
+  assert.match(bridge.started[0]!.instructions ?? "", /planning/u);
+  const mine = await assign(asker.name, "資料を作成して");
+  assert.ok(mine.answered, mine.reason);
+  await service.idle();
+});

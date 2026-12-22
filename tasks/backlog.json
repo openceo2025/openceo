@@ -13100,6 +13100,49 @@
         "Company stopped during the trial. Owner informed before connection. Offline server.test.ts and server.ts accessOf confirm local PC trust for ordinary owner operations. Publication has a separate device check.",
         "outside-service.test.ts, service.test.ts and office/engine/company.test.ts exercise both agencies with fake dependencies, including owner-only hire, restricted mailbox delivery and pre-connection guidance."
       ]
+    },
+    {
+      "id": "CO-192",
+      "evidence": [
+        "ADR 0181 and offline outside-service.test.ts and service.test.ts cover owner mode, native admissions, attribution, restart, delegation and refusal."
+      ],
+      "status": "done",
+      "priority": 413,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-192"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0180-outside-employees.md"],
+      "title": "Company-wide implementation delegation and native conversation dispatch",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-190"],
+      "outcome": "Owner opt-in with durable conversation requests and verified capacity checks",
+      "scope": ["Company conversation port, instructions and owner route"],
+      "non_goals": ["Live connectors and status UI"],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Serialize reservations and reject unavailable capacity",
+        "Deliver untrusted replies once and apply delegation policy on every run"
+      ]
     }
   ]
 }

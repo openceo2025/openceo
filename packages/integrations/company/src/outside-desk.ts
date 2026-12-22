@@ -1,3 +1,4 @@
+import { Conversations } from "./conversations.ts";
 import type { HiredEmployee } from "@openceo/domain";
 import type { CompanyRecords } from "./records.ts";
 import type { TurnView } from "./types.ts";
@@ -13,6 +14,7 @@ import {
 
 /** One writer for the mailbox journal, including simultaneous polls and hires. */
 export class OutsideDesk {
+  readonly conversations: Conversations;
   private tail = Promise.resolve();
   private readonly folder: OutsideFolder;
   private readonly store: CompanyRecords;
@@ -21,10 +23,12 @@ export class OutsideDesk {
     store: CompanyRecords,
     now: () => Date,
     folder = new OutsideFolder(),
+    forced = false,
   ) {
     this.store = store;
     this.now = now;
     this.folder = folder;
+    this.conversations = new Conversations(store, now, forced);
   }
   serial<T>(action: () => Promise<T>): Promise<T> {
     const work = this.tail.then(action);
@@ -51,6 +55,11 @@ export class OutsideDesk {
     return this.store.saveCompanyRecord("outside-requests", list);
   }
   async place(profile: HiredEmployee, turn: TurnView) {
+    if (await this.conversations.enabled()) {
+      const receipt = await this.conversations.place(profile, turn);
+      await this.log(receipt);
+      return receipt;
+    }
     const list = await this.requests();
     const request = placing(
       turn.id,
@@ -129,6 +138,39 @@ export class OutsideDesk {
     }
   }
   async poll() {
+    if (await this.conversations.enabled()) {
+      const data = await this.conversations.read();
+      for (const job of data.jobs) {
+        if (job.recorded) continue;
+        const receipt = await this.store.turn(job.id);
+        if (!receipt || !(await this.conversations.settle(job, receipt)))
+          continue;
+        const id =
+            (job.state === "unknown" ? "outside-unknown-" : "outside-") +
+            job.id,
+          at = this.now().toISOString();
+        const result: TurnView = (await this.store.turn(id)) ?? {
+          id,
+          employeeId: job.employeeId,
+          outsideRequestId: job.id,
+          said: receipt.said,
+          runId: null,
+          system: true,
+          ...(receipt.from ? { from: receipt.from } : {}),
+          source: { origin: "colleague", parentTurnId: job.id },
+          startedAt: at,
+          finishedAt: at,
+          status: job.answer ? "completed" : "failed",
+          reply: job.answer ?? "",
+          error: job.error ?? "",
+        };
+        await this.store.saveTurn(result);
+        await this.record(result, job.room);
+        job.recorded = true;
+        await this.conversations.save(data);
+      }
+      return;
+    }
     const list = await this.requests();
     for (const [index, r] of list.entries()) {
       if (r.recorded || r.state === "failed") continue;
@@ -193,28 +235,7 @@ export class OutsideDesk {
         };
         await this.store.saveTurn(result);
       }
-      await this.log(result);
-      if (result.from) {
-        const asker = await this.store.employee(result.from);
-        if (asker && (asker.room ?? DEFAULT_ROOM) === r.room) {
-          const notices = await this.store.notices();
-          if (
-            !notices.some((n) => n.id === id) &&
-            !(await this.store.turnsOf(asker.id)).some((t) => t.noticeId === id)
-          ) {
-            await this.store.saveNotices([
-              ...notices,
-              {
-                id,
-                to: asker.id,
-                turnId: id,
-                tries: 0,
-                notBefore: this.now().toISOString(),
-              },
-            ]);
-          }
-        }
-      }
+      await this.record(result, r.room);
       list[index] = {
         ...r,
         state: result.status === "completed" ? "answered" : "expired",
@@ -222,6 +243,31 @@ export class OutsideDesk {
         recorded: true,
       };
       await this.save(list);
+    }
+  }
+  private async record(result: TurnView, room: string) {
+    const id = result.id;
+    await this.log(result);
+    if (result.from) {
+      const asker = await this.store.employee(result.from);
+      if (asker && (asker.room ?? DEFAULT_ROOM) === room) {
+        const notices = await this.store.notices();
+        if (
+          !notices.some((n) => n.id === id) &&
+          !(await this.store.turnsOf(asker.id)).some((t) => t.noticeId === id)
+        ) {
+          await this.store.saveNotices([
+            ...notices,
+            {
+              id,
+              to: asker.id,
+              turnId: id,
+              tries: 0,
+              notBefore: this.now().toISOString(),
+            },
+          ]);
+        }
+      }
     }
   }
 }

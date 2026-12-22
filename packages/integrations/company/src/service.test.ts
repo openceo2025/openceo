@@ -12653,3 +12653,42 @@ test("an answer pressed on a report page reaches the employee once (ADR 0171)", 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("native delegation reaches existing resumed sessions and new employees, never an employee switch", async () => {
+  const bridge = new ScriptedBridge();
+  bridge.final = { text: "了解です。" };
+  const { service, store, cleanup } = await company(bridge);
+  try {
+    const first = await service.hire(hireSora);
+    await (
+      await service.talk(first.id, { text: "一回目" })
+    ).done;
+    await assert.rejects(
+      service.useTool(tokenOf(bridge.started[0]), {
+        tool: "setConversations",
+        args: { on: true },
+      }),
+    );
+    assert.equal((await service.conversationPort().status()).on, false);
+    await service.setConversations({ on: true });
+    await (
+      await service.talk(first.id, { text: "二回目" })
+    ).done;
+    assert.equal(bridge.started[1]?.sessionMode, "resume");
+    assert.match(bridge.started[1]!.prompt, /自分で考え、計画し、レビュー/u);
+    const second = await service.hire({ ...hireSora, name: "リク" });
+    await (
+      await service.talk(second.id, { text: "初回" })
+    ).done;
+    for (const p of [first, second]) {
+      const brief = await readFile(
+        join(store.roomOf(p.id), "AGENTS.md"),
+        "utf8",
+      );
+      assert.match(brief, /talk_to_colleague/u);
+      assert.doesNotMatch(brief, /assign_work を使って自分に/u);
+    }
+  } finally {
+    await cleanup();
+  }
+});

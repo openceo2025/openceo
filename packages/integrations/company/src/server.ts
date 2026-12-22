@@ -115,6 +115,7 @@ export function companyService(options?: {
       ? new PublicationReviews(join(dataDir, "publication-reviews"), "default")
       : undefined;
   const service = new CompanyService({
+    nativeConversations: process.env["OPENCEO_NATIVE_CONVERSATIONS"] === "1",
     pollMailboxes: true,
     ...(publicationReviews ? { publicationReviews } : {}),
     publisher:

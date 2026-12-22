@@ -37,6 +37,8 @@ Tests passing proves what the tests check. It does not prove provider behaviour,
 
 ### An outside employee
 
+The mailbox instructions below apply to legacy companies. Owners can opt into [native conversation dispatch](docs/decisions/0181-native-conversations.md) instead. This mode requires a trusted local connector and refuses disconnected requests. No live connector is included.
+
 The owner can choose **外の社員（ChatGPT dot）** or **外の社員（Claude Duet）** when hiring. Give each employee its own empty local folder outside repositories and company data. Open **受け箱・直近の回答** on the employee to copy the path and instructions for the selected service. Only individual request text goes into `inbox/<id>.md`. Never include secrets. The service may send this text to the cloud. OpenCEO checks `outbox/<id>.md` for a reply and records a timeout after 24 hours. Replies are unverified. Manage progress, approvals, stopping and usage on the external service. OpenCEO does not start it. [Mailbox rules](docs/decisions/0180-outside-employees.md)
 
 **Before connecting Duet**, use only the Claude Code session for that dedicated mailbox through Remote Control. Stop if it is unavailable. Never use the OpenCEO project session or the company API. Local programs can be treated as the owner by the company API. A folder alone does not isolate them. OpenCEO does not operate Duet or configure Remote Control. In two manual-mode trials, sending and saving each required separate confirmation every time. The coordinator observed one unattended run of a Claude Code in-session schedule and automatic receipt. Long-term operation and recovery after restart remain unverified.

@@ -1,3 +1,8 @@
+import {
+  delegation,
+  implementationRequest,
+  type Conversations,
+} from "./conversations.ts";
 import { OutsideDesk } from "./outside-desk.ts";
 import type { OutsideFolder } from "./outside-folder.ts";
 import { sensitive } from "./outside.ts";
@@ -470,6 +475,7 @@ import type {
 export const DEEPSEEK_ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic";
 
 export interface ServiceOptions {
+  readonly nativeConversations?: boolean;
   readonly outsideFolder?: OutsideFolder;
   readonly pollMailboxes?: boolean;
   readonly runTools?: RunTools;
@@ -906,6 +912,35 @@ export class CompanyService {
   private readonly workStepCap: number;
 
   private readonly outside: OutsideDesk;
+  private async delegates() {
+    return !this.child && (await this.outside.conversations.enabled());
+  }
+  async setConversations(body: unknown) {
+    this.refuseInChildRoom();
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("on" in body) ||
+      typeof body.on !== "boolean"
+    )
+      throw new ServiceRefusal("ON か OFF かを選んでください。");
+    const on = body.on;
+    return this.outside.serial(() => this.outside.conversations.set(on));
+  }
+  // Server-local only. Never export through the employee tools or HTTP.
+  conversationPort() {
+    this.refuseInChildRoom();
+    const c = this.outside.conversations;
+    return {
+      observe: (o: Parameters<Conversations["observe"]>[0]) =>
+        this.outside.serial(() => c.observe(o)),
+      claim: (t: Parameters<Conversations["claim"]>[0]) =>
+        this.outside.serial(() => c.claim(t)),
+      result: (r: Parameters<Conversations["result"]>[0]) =>
+        this.outside.serial(() => c.result(r)),
+      status: () => this.outside.serial(() => c.status()),
+    };
+  }
   constructor(options: ServiceOptions) {
     this.runTools = options.runTools ?? (async () => []);
     this.publicationReviews = options.publicationReviews;
@@ -916,7 +951,12 @@ export class CompanyService {
     this.ttl = options.capabilityTtlMs ?? 20_000;
     this.settleMs = options.settleMs ?? 250;
     this.now = options.now ?? (() => new Date());
-    this.outside = new OutsideDesk(this.store, this.now, options.outsideFolder);
+    this.outside = new OutsideDesk(
+      this.store,
+      this.now,
+      options.outsideFolder,
+      !options.child && options.nativeConversations === true,
+    );
     this.startedAt = this.now().toISOString();
     this.timeZone = isTimeZone(options.timeZone)
       ? options.timeZone
@@ -1519,7 +1559,9 @@ export class CompanyService {
               })),
           }
         : {}),
-      ...(profile.mailbox ? { mailbox: profile.mailbox } : {}),
+      ...(profile.mailbox && !(await this.delegates())
+        ? { mailbox: profile.mailbox }
+        : {}),
       ...(outsideAnswer ? { outsideAnswer } : {}),
       questions: inbox.questions,
       scheduleDigests: inbox.schedules,
@@ -3233,6 +3275,7 @@ export class CompanyService {
       try {
         started = await this.startTurn(profile, {
           said: wakeWords({
+            delegate: await this.delegates(),
             name: profile.name,
             role: role ? { title: role.title, mission: role.mission } : null,
             doneWhen: setting.doneWhen,
@@ -3543,7 +3586,9 @@ export class CompanyService {
     }
     if (
       isOutside(request.tool) &&
-      (request.model || request.effort || !request.mailbox)
+      (request.model ||
+        request.effort ||
+        (!request.mailbox && !(await this.delegates())))
     )
       throw new ServiceRefusal(
         "外の社員には専用の空のフォルダを指定してください。",
@@ -3575,6 +3620,7 @@ export class CompanyService {
     const profile =
       request.tool === "outside"
         ? await this.outside.serial(async () => {
+            if (await this.delegates()) return hire();
             let mailbox: string;
             try {
               mailbox = await this.outside.prepare(request.mailbox ?? "");
@@ -4214,7 +4260,6 @@ export class CompanyService {
       if (
         !ask.explicitRequest ||
         this.child ||
-        !profile.mailbox ||
         !toolAllowed(profile.agency, "outside") ||
         ask.publisher ||
         ask.resume ||
@@ -4227,10 +4272,13 @@ export class CompanyService {
         throw new ServiceRefusal("外の社員には個別に依頼してください。", 403);
       if (sensitive(said))
         throw new ServiceRefusal(
-          "機密情報の可能性があるため、受け箱に置けません。",
+          "機密情報の可能性があるため、外の社員に渡せません。",
         );
       return this.outside.serial(async () => {
-        if (!(await this.reach(profile)).ok)
+        if (await this.delegates()) {
+          if ((await this.store.onLeave()).includes(profile.id))
+            throw new ServiceRefusal("休職中です。");
+        } else if (!(await this.reach(profile)).ok)
           throw new ServiceRefusal("外の社員に依頼できません。");
         if (from) {
           const caller = await this.store.employee(from.id);
@@ -4438,7 +4486,7 @@ export class CompanyService {
           : null;
       // What waits for the owner's check is said first to everybody, in
       // every kind of run, while it stands (ADR 0154).
-      const prompt = `${holdLead(await this.accountHolds())}${system ? said : await this.promptOf(said, from, toAll)}`;
+      const prompt = `${(await this.delegates()) ? delegation : ""}${holdLead(await this.accountHolds())}${system ? said : await this.promptOf(said, from, toAll)}`;
       // The memory goes with the words, not in the room's brief (ADR 0113).
       // Work has it in its instructions. A new conversation begins from the
       // state of what they hold and a short recent memory (ADR 0129).
@@ -4870,7 +4918,9 @@ export class CompanyService {
           folder: project.folder,
           said: `${granted?.said ?? ""}\n${heard?.text ?? ""}`,
         })));
+    const delegate = await this.delegates();
     const brief = employeeBrief({
+      delegate,
       organization: await this.organizationLines(
         profile,
         organization,
@@ -4885,6 +4935,7 @@ export class CompanyService {
       child: this.child,
       ...(scope ? { reach: scope } : {}),
     });
+
     const space = this.child ? null : await this.projectSpace(project);
     // Where their open work stands, so a fresh session starts from there
     // (ADR 0124). Nothing when they have none, and never in the child's room.
@@ -4896,7 +4947,7 @@ export class CompanyService {
           ),
         );
     const standing = states.length > 0 ? `${states.join("\n")}\n` : "";
-    return `${workBrief(project, this.store.roomOf(profile.id), space ?? undefined, this.child, granted).join("\n")}\n${await this.postingLines(profile)}${standing}${brief}`;
+    return `${delegate ? delegation : ""}${workBrief(project, this.store.roomOf(profile.id), space ?? undefined, this.child, granted).join("\n")}\n${await this.postingLines(profile)}${standing}${brief}`;
   }
 
   private approvalOf(employeeId: string): ApprovalView | null {
@@ -5443,7 +5494,8 @@ export class CompanyService {
         ...(rooms.length > 1 ? { room: home.name } : {}),
         available: !busy && !fallen && reach.ok && resting === null,
         why: isOutside(one.tool)
-          ? "外の社員です。依頼本文はクラウドに渡ります。機密を含めず、回答は通知を待ってください。" +
+          ? agencyOf(one.agency).label +
+            " 外の社員です。依頼本文はクラウドに渡ります。機密を含めず、回答は通知を待ってください。" +
             reach.reason
           : busy
             ? "いま別の話に答えています。"
@@ -5517,6 +5569,12 @@ export class CompanyService {
         reason: await this.askTheirSecretary(across, colleague),
       };
     }
+    if (name !== colleague.name && (await this.delegates()))
+      return {
+        answered: false,
+        reply: "",
+        reason: "本人の正確な名前を指定してください。",
+      };
     if (isOutside(colleague.tool) && sensitive(message))
       return {
         answered: false,
@@ -5525,6 +5583,8 @@ export class CompanyService {
       };
     const busy = await this.store.latestTurn(colleague.id);
     if (busy && (busy.status === "starting" || busy.status === "running")) {
+      if (isOutside(colleague.tool))
+        return { answered: false, reply: "", reason: "本人は作業中です。" };
       await this.enqueue(colleague.id, caller.id, message);
       return {
         answered: false,
@@ -5704,7 +5764,9 @@ export class CompanyService {
     // The room's brief carries what their role reaches, not one run's work
     // (CO-139), so it stays the same from one conversation to the next.
     const reach = this.child ? undefined : await this.reachFor(profile);
+    const delegate = await this.delegates();
     const brief = employeeBrief({
+      delegate,
       organization: await this.organizationLines(
         profile,
         organization,
@@ -5727,8 +5789,16 @@ export class CompanyService {
         profile.id,
       ),
     );
-    await this.store.furnishRoom(profile.id, "CLAUDE.md", brief);
-    await this.store.furnishRoom(profile.id, "AGENTS.md", brief);
+    await this.store.furnishRoom(
+      profile.id,
+      "CLAUDE.md",
+      delegate ? delegation + brief : brief,
+    );
+    await this.store.furnishRoom(
+      profile.id,
+      "AGENTS.md",
+      delegate ? delegation + brief : brief,
+    );
     // The Artifact tools as the owner chose for them (ADR 0165).
     const artifact =
       (await this.store.artifactSettings())[profile.id] ?? DEFAULT_ARTIFACT;
@@ -6100,7 +6170,10 @@ export class CompanyService {
       const again = await this.bridge.startRun({
         ...resumedWith.request,
         // Told as a new conversation is: memory and all (ADR 0113).
-        prompt: resumedWith.fresh,
+        prompt:
+          ((await this.delegates()) && !resumedWith.fresh.includes(delegation)
+            ? delegation
+            : "") + resumedWith.fresh,
         sessionMode: "new",
         session: null,
       });
@@ -6378,6 +6451,8 @@ export class CompanyService {
     leaderId: string,
   ): Promise<string | null> {
     const card = (await this.handoffs()).find((one) => one.id === id);
+    if (card && (await this.delegates()) && implementationRequest(card.said))
+      return null;
     if (!card || card.takenBy) return null;
     const waiting = (await this.store.schedules()).some(
       (one) => one.resume?.turnId === card.turnId,
@@ -11110,6 +11185,7 @@ export class CompanyService {
         reason: `「${name}」という同僚はいません。list_colleagues で確かめてください。`,
       };
     }
+
     const self = colleague.id === caller.id;
     const across = self ? null : await this.otherRoom(caller, colleague);
     if (across) {
@@ -11166,6 +11242,13 @@ export class CompanyService {
       { text: fields["request"] },
       MAX_EMPLOYEE_REQUEST,
     ).text;
+    if (
+      !isOutside(colleague.tool) &&
+      (implementationRequest(asked) ||
+        (card && implementationRequest(card.said))) &&
+      (await this.delegates())
+    )
+      return { answered: false, reply: "", reason: delegation };
     const request = card ? await this.handoffRequest(card, asked) : asked;
     // Asked by the owner in the conversation this comes from: the owner's
     // words are the work's approval, within their scope (ADR 0098). Work
@@ -12878,6 +12961,13 @@ ${next.request ?? ""}`
       };
     }
     if (isOutside(profile.tool)) {
+      if (await this.delegates()) {
+        const reason = await this.outside.conversations.availability(profile);
+        return {
+          ok: !reason,
+          reason: reason || "本人の会話で受理時に空きを再確認します。",
+        };
+      }
       const latest = (await this.store.turnsOf(profile.id))
         .filter((t) => t.outsideRequestId && t.status === "completed")
         .map((t) => t.startedAt)

@@ -379,6 +379,7 @@ export interface AtlasBaseline {
 /** The company-wide records kept whole by name (ADR 0153). */
 export type RecordName =
   | "outside-requests"
+  | "conversations"
   | "handoffs"
   | "decisions"
   | "digests"
