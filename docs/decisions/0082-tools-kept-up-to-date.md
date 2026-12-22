@@ -22,6 +22,7 @@
 
 - `start-company.bat`（`scripts/company.mjs`）は、ブリッジを起動する前に `winget upgrade --id Anthropic.ClaudeCode` を実行します。
   - 起動する前に行うのは、ブリッジが使っているあいだは `claude.exe` を入れ替えられないからです。
+  - 更新直前に Windows で `claude.exe` の稼働を確認します。使用中または確認できない場合は、起動用リンクの消失を防ぐため、理由を表示して今回の更新だけを見送ります。
   - winget は、PATH ではなく `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe` から直接呼びます。
   - 結果は1行で知らせます。「新しい版にしました」「最新です」「winget で入れた Claude Code はありません」「更新できませんでした」のどれかです。どの場合も、会社はそのまま起動します。古い Claude Code でも、知っているモデルでは働けるからです。
   - 時間の上限は5分です。`OPENCEO_UPDATE_TOOLS=0` を付けると、この更新を飛ばします。

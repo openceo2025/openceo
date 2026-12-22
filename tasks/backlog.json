@@ -13754,6 +13754,47 @@
         "Do not present old or unverified history as live native replies",
         "Preserve seen state, pinning, employee management and normal mailbox mode"
       ]
+    },
+    {
+      "id": "CO-206",
+      "evidence": [
+        "Four offline desktop update tests passed for busy, unknown, idle and skipped checks. ADR 0082."
+      ],
+      "status": "done",
+      "priority": 427,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-206"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0082-tools-kept-up-to-date.md"],
+      "title": "Skip Windows Claude Code startup upgrade while busy or unverifiable",
+      "allowed_paths": [
+        "scripts/company.mjs",
+        "tests/company-update.test.mjs",
+        "tasks/backlog.json",
+        "docs/decisions/0082-tools-kept-up-to-date.md"
+      ],
+      "depends_on": ["CO-205"],
+      "outcome": "Leave the installed tool intact and continue startup",
+      "scope": ["Windows startup update guard and offline tests"],
+      "non_goals": ["Real updates, settings changes or process operations"],
+      "invariants": ["INV-018"],
+      "acceptance_criteria": [
+        "Only confirmed idle upgrades, busy and unknown continue startup, explicit opt-out takes precedence"
+      ]
     }
   ]
 }

@@ -176,6 +176,39 @@ function listeners(ports) {
   }
 }
 
+// A failed upgrade of a running claude.exe can remove its winget link.
+// Check by executable name across sessions without listing command lines.
+function claudeActivity() {
+  const windows = process.env.SystemRoot;
+  if (!windows || !path.isAbsolute(windows)) return "unknown";
+  try {
+    const check = spawnSync(
+      path.join(
+        windows,
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$ErrorActionPreference = 'Stop'; " +
+          "if ([System.Diagnostics.Process]::GetProcessesByName('claude').Length -gt 0) " +
+          "{ [Console]::Write('busy') } else { [Console]::Write('idle') }",
+      ],
+      { encoding: "utf8", windowsHide: true, timeout: 5000 },
+    );
+    if (check.error || check.status !== 0 || check.stderr?.trim())
+      return "unknown";
+    const state = check.stdout?.trim();
+    return state === "idle" || state === "busy" ? state : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 /**
  * Brings Claude Code up to date with winget, where winget installed it.
  * Anything that goes wrong is said and the company starts anyway: an old
@@ -189,6 +222,14 @@ function updateClaudeCode() {
   if (!local || !aliasExists(winget)) {
     process.stdout.write(
       "[update]  winget がないので、Claude Code の更新はしません。\n",
+    );
+    return;
+  }
+  const activity = claudeActivity();
+  if (activity !== "idle") {
+    const reason = activity === "busy" ? "使用中の" : "稼働を確認できない";
+    process.stdout.write(
+      "[update]  Claude Code は" + reason + "ため、今回は更新を見送ります。\n",
     );
     return;
   }
