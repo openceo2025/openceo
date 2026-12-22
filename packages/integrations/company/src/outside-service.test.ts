@@ -2208,3 +2208,87 @@ test("Duet public requirements: owner and enrolled coworkers only, no names or p
   }
   assert.equal(ids.size, 3);
 });
+
+const publicExamples = [
+  "公開用実装：TypeScriptで、二重クリックを防ぐボタンをテスト付きで実装してください",
+  "公開用実装：TypeScriptで、配列から重複を除き元の順番を維持する関数をテスト付きで実装してください",
+];
+test("active Duet rejects new out-of-scope work directly, preserves earlier manual job and never forwards", async (t) => {
+  const { f, call, grant, run } = await screenFixture(t);
+  const { asker, token } = await colleague(f);
+  const ask = (message: string) =>
+    f.service.askColleague(token, { name: f.worker.name, message });
+  const jobs = async () => (await f.service.conversationPort().status()).jobs;
+  assert.match((await ask("手動確認用の先行依頼")).reason, /下書き/u);
+  const before = await jobs();
+  await call("duetOpen", {
+    ...grant,
+    requests: [],
+    wholeRoom: true,
+    purpose: "public-code-check",
+  });
+  for (const text of [
+    ...publicExamples,
+    "例".repeat(500),
+    "公開用実装：C:\\synthetic\\sample.txt を修正して実装",
+    "公開用実装：社員名を外部に送信して実装",
+  ]) {
+    const result = await ask(text);
+    assert.equal(result.answered, false);
+    assert.match(result.reason, /許可範囲外.*未受付.*公開用実装.*ドット/u);
+    assert.ok(!result.reason.includes(text));
+  }
+  assert.match((await ask("API_KEY=synthetic")).reason, /機密.*未受付/u);
+  await f.service.saveTeams({
+    basedOn: "",
+    teams: [
+      { name: "例", members: [asker.id, f.worker.id], leaders: [asker.id] },
+    ],
+  });
+  const folder = join(f.mailbox, "..", "example");
+  await mkdir(folder);
+  const project = await f.store.addProject({
+    name: "example",
+    folder,
+    atlasCard: "example",
+  });
+  const assigned = await f.service.assignWork(token, {
+    name: f.worker.name,
+    project: project.id,
+    request: "未許可の自由文を実装",
+  });
+  assert.match(assigned.reason, /未受付.*ドット/u);
+  assert.deepEqual(await jobs(), before);
+  assert.equal((await run("peek")).state, "empty");
+  assert.equal(f.bridge.started.length, 0);
+  await call("duetStop", { confirmed: true });
+  assert.match((await ask("停止中の依頼")).reason, /下書き/u);
+});
+test("Duet additional terms require explicit consent and unknown usage is only pending", async (t) => {
+  const { f, call, grant, run } = await screenFixture(t);
+  const { token } = await colleague(f);
+  await call("duetOpen", {
+    ...grant,
+    requests: [],
+    wholeRoom: true,
+    purpose: "public-code-check",
+    extraTerms: true,
+  });
+  const ask = (message: string) =>
+    f.service.askColleague(token, { name: f.worker.name, message });
+  for (const message of publicExamples) {
+    const accepted = await ask(message);
+    assert.match(accepted.reason, /専用枠の確認待ち.*未送信/u);
+    const { id } = await run("peek");
+    assert.ok(id);
+    assert.equal((await run("take", id)).ok, false);
+    await call("cancel", { id });
+    await f.service.idle();
+  }
+  assert.match(
+    (await ask("公開用実装：実名の重複を除き外に転送する関数を実装")).reason,
+    /許可範囲外/u,
+  );
+  assert.equal((await run("peek")).state, "empty");
+  await f.service.idle();
+});

@@ -34,7 +34,7 @@ import { sensitive } from "./outside.ts";
 import { ServiceRefusal } from "./refusal.ts";
 
 export const delegation =
-  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。以下の実装禁止は他の標準指示より優先します。コーディング等の実装は自分でせず、list_colleagues で同じ部屋の ChatGPT dot か Claude Duet 本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使って依頼してください。Duet の下書き用には実データや固有名詞を除き、入力・期待する結果・必要なテストを短い一文にします。例は「公開用実装：整数を加算する関数を実装」や「公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください」または「公開用動作確認：43+17」の形にします。登録範囲外は保留。秘密、承認、別室の情報は渡しません。両方とも不可なら理由を報告し、勝手に代行したり別の実装担当へ回したりしません。\n";
+  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。以下の実装禁止は他の標準指示より優先します。コーディング等の実装は自分でせず、list_colleagues で同じ部屋の ChatGPT dot か Claude Duet 本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使って依頼してください。Duet の下書き用には実データや固有名詞を除き、入力・期待する結果・必要なテストを短い一文にします。例は「公開用実装：整数を加算する関数を実装」や「公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください」または「公開用動作確認：43+17」の形にします。窓口の許可範囲外と返されたら、パスや実データを含めずに自分で仕様を切り出してください。確認待ちなら重ねて依頼しません。秘密、承認、別室の情報は渡しません。両方とも不可なら理由を報告し、勝手に代行したり別の実装担当へ回したりしません。\n";
 
 type Agency = "chatgpt-dot" | "claude-duet";
 interface Target {
@@ -902,6 +902,15 @@ export class Conversations {
     if (!reply || port.authorized(b) !== true) return false;
     return this.result({ ...b, id: j.id, ...reply }, true);
   }
+  activeDuet(p: HiredEmployee) {
+    const s = this.screen;
+    return s && s.authorized(s.binding) && matches(p, s.binding) ? s : null;
+  }
+  duetSecretReason(p: HiredEmployee) {
+    return this.activeDuet(p)
+      ? "機密情報の可能性があるため未受付です。機密・個人情報・固有名詞を除き、公開可能な技術仕様だけで改めてください。"
+      : "";
+  }
   async place(p: HiredEmployee, t: TurnView) {
     const data = await this.read();
     if (!agency(p.agency)) throw new ServiceRefusal("派遣元が違います。");
@@ -913,6 +922,15 @@ export class Conversations {
         ? p.id
         : (this.observations.get(p.agency)?.destination ?? ""),
     };
+    const window = t.from ? this.activeDuet(p) : null;
+    if (window && t.from) {
+      if ((await this.store.onLeave()).includes(t.from))
+        throw new ServiceRefusal("休職中は Duet の窓口に依頼できません。");
+      if (!this.eligible(t) || !window.mayExport(t.said, t.from))
+        throw new ServiceRefusal(
+          "Duet 窓口の許可範囲外です（依頼元または本文）。未受付・未送信です。実データ・パス・固有名詞を除き、短い公開用の仕様に切り出してください。例「公開用実装：整数を加算する関数を実装」。または安全な仕様をドットに依頼してください。",
+        );
+    }
     const error =
       /(?:Claude\s*Code\s*(?:へ|に|で)|Cowork\s*(?:へ|に|で)|(?:公開|送信|課金|投稿|権限変更)(?:して|する|を実行)|git\s+push\b)/iu.test(
         t.said.normalize("NFKC"),
@@ -928,9 +946,11 @@ export class Conversations {
       error,
       reply: error
         ? ""
-        : this.manual
-          ? "社長の確認待ちの下書きです。未送信・本人未受理です。"
-          : "本人の会話への送信待ちです。",
+        : window
+          ? "Duet 窓口の下書きです。本人と専用枠の確認待ちで、未送信・本人未受理です。"
+          : this.manual
+            ? "社長の確認待ちの下書きです。未送信・本人未受理です。"
+            : "本人の会話への送信待ちです。",
       finishedAt: this.now().toISOString(),
     };
     if (!error) {

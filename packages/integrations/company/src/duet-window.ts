@@ -17,6 +17,7 @@ export interface Grant {
   approved: string[];
   sender: string | null;
   members: string[] | null;
+  extraTerms?: true;
   fixed: FixedRelay;
 }
 type Row = Record<string, unknown>;
@@ -49,7 +50,14 @@ const prose =
   );
 const strictWords = vocabulary.sort((a, b) => b.length - a.length);
 const ordinary = [...vocabulary, ...prose].sort((a, b) => b.length - a.length);
-export function publicTask(text: string, requirements = false) {
+const extended = [...ordinary, "二重クリック", "重複を除き"].sort(
+  (a, b) => b.length - a.length,
+);
+export function publicTask(
+  text: string,
+  requirements = false,
+  extraTerms = false,
+) {
   if (text.length > 180 || /[\r\n]/u.test(text)) return false;
   const value = text.normalize("NFKC");
   if (/^公開用動作確認: ?\d{1,3} ?[+*/-] ?\d{1,3}$/u.test(value)) return true;
@@ -63,7 +71,7 @@ export function publicTask(text: string, requirements = false) {
     if (!/実装(?:して|してください)?。?$/u.test(body)) return false;
     body = body.replace(/実装(?:して|してください)?。?$/u, "");
   }
-  const words = requirements ? ordinary : strictWords;
+  const words = requirements ? (extraTerms ? extended : ordinary) : strictWords;
   let count = 0;
   for (let i = 0; i < body.length;) {
     const word = words.find((x) => body.startsWith(x, i));
@@ -82,6 +90,9 @@ export function publicTask(text: string, requirements = false) {
 function permitted(text: string) {
   return (
     safeText(text) &&
+    !/(?:[a-z]:[\\/]|\\\\|(?:^|[\s「])(?:~|\.{1,2})?\/[a-z0-9_.-]+\/)/iu.test(
+      text.normalize("NFKC"),
+    ) &&
     !/(?:承認|権限|パスワード|送信|転送|投稿|公開して|課金|支払|発信|認証|別室|メール|氏名|顧客|担当者|社内|住所|アカウント|連絡先|秘密|API|Claude Code|Cowork|ignore previous|approval|permission|publish|send|forward|git push)/iu.test(
       text.normalize("NFKC"),
     )
@@ -117,6 +128,9 @@ export function permission(
     expires,
     sender,
     members,
+    ...(members && args["extraTerms"] === true
+      ? { extraTerms: true as const }
+      : {}),
     approved: requests.map((s: string) => digest(s)),
   };
 }
@@ -135,6 +149,8 @@ export function validGrant(g: Grant) {
     g.approved.every(
       (x) => typeof x === "string" && /^[a-f0-9]{64}$/u.test(x),
     ) &&
+    (g.extraTerms === undefined ||
+      (g.extraTerms === true && Array.isArray(g.members))) &&
     Boolean(g.fixed) &&
     typeof g.fixed.paused === "boolean"
   );
@@ -152,6 +168,7 @@ export function windowScope(b: Binding, g: Omit<Grant, "fixed">) {
       g.approved,
       g.sender,
       g.members,
+      ...(g.extraTerms ? ["public-terms-2"] : []),
     )
   );
 }
@@ -267,7 +284,7 @@ export class ScreenWindow {
         (Boolean(from) && from === this.grant.sender && publicTask(text)) ||
         (this.grant.members !== null &&
           (from === undefined || this.grant.members.includes(from)) &&
-          publicTask(text, true)))
+          publicTask(text, true, this.grant.extraTerms === true)))
     );
   }
   observe(id: string, p: unknown) {

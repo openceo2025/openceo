@@ -583,6 +583,17 @@ export function mountConversationDesk(
     "",
     "checkbox",
   );
+  const extraTerms = input(
+    enrollment,
+    "全員の許可に「二重クリック」「重複を除き」の表現も含める（任意）",
+    "",
+    "checkbox",
+  );
+  extraTerms.disabled = true;
+  wholeRoom.onchange = () => {
+    extraTerms.disabled = !wholeRoom.checked;
+    if (!wholeRoom.checked) extraTerms.checked = false;
+  };
   const sender = input(enrollment, "継続許可する同室の社員名（任意・1名）");
   enrollment.append(
     el(
@@ -608,6 +619,7 @@ export function mountConversationDesk(
             expires: instant(windowExpiry.value),
             sender: sender.value.trim(),
             wholeRoom: wholeRoom.checked,
+            extraTerms: wholeRoom.checked && extraTerms.checked,
             purpose: "public-code-check",
             requests: permitted.value
               .split(/\r?\n/u)
@@ -650,6 +662,8 @@ export function mountConversationDesk(
       permitted.value = "";
       sender.value = "";
       wholeRoom.checked = false;
+      extraTerms.checked = false;
+      extraTerms.disabled = true;
     }
     if (
       visibleId &&

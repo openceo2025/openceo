@@ -4536,7 +4536,8 @@ export class CompanyService {
         throw new ServiceRefusal("外の社員には個別に依頼してください。", 403);
       if (sensitive(said))
         throw new ServiceRefusal(
-          "機密情報の可能性があるため、外の社員に渡せません。",
+          (from && this.outside.conversations.duetSecretReason(profile)) ||
+            "機密情報の可能性があるため、外の社員に渡せません。",
         );
       return this.outside.serial(async () => {
         if (await this.delegates()) {
@@ -5854,7 +5855,9 @@ export class CompanyService {
       return {
         answered: false,
         reply: "",
-        reason: "機密情報の可能性があります。",
+        reason:
+          this.outside.conversations.duetSecretReason(colleague) ||
+          "機密情報の可能性があります。",
       };
     const busy = await this.store.latestTurn(colleague.id);
     if (busy && (busy.status === "starting" || busy.status === "running")) {

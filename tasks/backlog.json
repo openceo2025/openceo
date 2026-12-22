@@ -14048,6 +14048,58 @@
         "Render amount, source, time, freshness and next action",
         "Preserve manual operation, Dot and unverified reply labels"
       ]
+    },
+    {
+      "id": "CO-212",
+      "evidence": [
+        "240 isolated office, desk and outside-service tests passed, including the two public examples. ADR 0200."
+      ],
+      "status": "done",
+      "priority": 433,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-212"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0196-duet-window.md",
+        "docs/decisions/0199-duet-window-display.md"
+      ],
+      "title": "Explain out-of-scope Duet coworker requests immediately",
+      "allowed_paths": [
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/duet-window.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "apps/web/src/components/conversation-desk.ts",
+        "docs/decisions/0200-duet-eligibility.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-211"],
+      "outcome": "Return actionable feedback without queuing ineligible coworker requests",
+      "scope": [
+        "Only new coworker requests at an active screen window and explicitly opted-in public phrases"
+      ],
+      "non_goals": [
+        "Rewriting or forwarding requests, modifying existing approvals, external access"
+      ],
+      "invariants": ["INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Keep pending observation separate from ineligible text",
+        "Preserve prior drafts and grants, accept the two new examples by explicit choice"
+      ]
     }
   ]
 }
