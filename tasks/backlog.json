@@ -14100,6 +14100,59 @@
         "Keep pending observation separate from ineligible text",
         "Preserve prior drafts and grants, accept the two new examples by explicit choice"
       ]
+    },
+    {
+      "id": "CO-213",
+      "evidence": [
+        "ADR 0201, outside-service.test.ts and conversation-desk.test.ts: 63 offline checks including display isolation, restart and daily states"
+      ],
+      "status": "done",
+      "priority": 434,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-213"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0196-duet-window.md",
+        "docs/decisions/0199-duet-window-display.md",
+        "docs/decisions/0200-duet-eligibility.md"
+      ],
+      "title": "Record display-only Duet usage through the private window",
+      "allowed_paths": [
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/duet-window.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "scripts/duet-relay.mjs",
+        "apps/web/src/components/conversation-desk.ts",
+        "apps/web/src/components/conversation-desk.test.ts",
+        "docs/decisions/0201-duet-display-usage.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-212"],
+      "outcome": "Refresh the visible official usage after a reply without affecting jobs",
+      "scope": ["A dedicated no-ID CLI operation and separate display data"],
+      "non_goals": [
+        "Delivery, authorization changes, notifications, real services and automation"
+      ],
+      "invariants": ["INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Require the current registered operator, fresh consistent input and no live handoff",
+        "Separate not shown from unknown, none and exhausted",
+        "Never use the display record to authorize, refuse or change work"
+      ]
     }
   ]
 }

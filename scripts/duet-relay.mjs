@@ -4,7 +4,7 @@ import { duetCommand } from "../packages/integrations/company/src/duet-window.ts
 
 try {
   const [folder, ...args] = process.argv.slice(2);
-  const stdin = ["observe", "created", "reply"].includes(args[1])
+  const stdin = ["usage", "observe", "created", "reply"].includes(args[1])
     ? await text(process.stdin)
     : "";
   const body = duetCommand(args, stdin);

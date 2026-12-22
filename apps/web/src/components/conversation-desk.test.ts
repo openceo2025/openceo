@@ -114,6 +114,29 @@ test("Duet screen summary uses only operator amounts, ages independently and pre
     screenEligible: true,
   } as const;
   const current = windowSummary(screen, [created], true, now);
+  const resetsAt = new Date(now + 5000).toISOString();
+  for (const [day, label] of [
+    ["unknown", "未確認"],
+    ["none", "適用なし"],
+    ["not-shown", "表示なし"],
+    [{ remaining: 0, resetsAt }, "$0.00"],
+  ] as const) {
+    const usage = {
+      ...screen.usage,
+      displayOnly: true as const,
+      expiresAt: screen.expires,
+      resetsAt,
+      day,
+    };
+    const result = windowSummary({ ...screen, usage }, [], true, now);
+    assert.match(result.heading, /表示専用/u);
+    assert.ok(result.display.includes(label));
+    assert.equal(result.delay, 5000);
+    assert.equal(
+      windowSummary({ ...screen, usage }, [], true, now + 5000).current,
+      false,
+    );
+  }
   assert.match(current.heading, /接続担当の前回確認.*1分以内/u);
   assert.equal(current.balance, "専用枠　残り $2.77　使用 $1.23 / $4.00");
   assert.match(

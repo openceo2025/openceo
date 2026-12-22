@@ -1,5 +1,7 @@
 import {
   ScreenWindow,
+  displayUsage,
+  type DisplayUsage,
   windowScope,
   validGrant,
   permission,
@@ -270,6 +272,8 @@ export class Conversations {
       for (const d of data.desks ?? []) {
         delete d.fixed;
         delete d.screen;
+        delete d.displayUsage;
+        delete d.screenLast;
       }
     await this.save({ ...data, on });
     if (!on) {
@@ -478,6 +482,7 @@ export class Conversations {
       if (!old) throw Error("missing");
       if (action === "duetRemove") {
         delete desk.screen;
+        delete desk.displayUsage;
         delete desk.screenLast;
       } else old.fixed.paused = true;
       await this.save(data);
@@ -600,9 +605,11 @@ export class Conversations {
       Object.keys(a).sort().join() !==
         (action === "peek"
           ? "account,action,protocol"
-          : action === "take"
-            ? "account,action,id,protocol"
-            : "account,action,id,payload,protocol")
+          : action === "usage"
+            ? "account,action,payload,protocol"
+            : action === "take"
+              ? "account,action,id,protocol"
+              : "account,action,id,payload,protocol")
     )
       return deny;
     if (
@@ -623,6 +630,35 @@ export class Conversations {
       windowScope(b, grant) !== windowScope(b, s.grant)
     )
       return deny;
+    // Do not call screenJob, observe, syncDuet or any delivery operation here.
+    if (action === "usage") {
+      const desk = data.desks?.find((d) => same(d, b));
+      const now = this.now().getTime(),
+        sample = displayUsage(a["payload"], now);
+      if (
+        !desk ||
+        !sample ||
+        !s.authorized(b) ||
+        [desk.screenLast?.at, desk.displayUsage?.at].some(
+          (at) => at !== undefined && !(Date.parse(sample.at) > Date.parse(at)),
+        )
+      )
+        return deny;
+      const observed = s.usage();
+      const busy = data.jobs.some(
+        (job) =>
+          job.agency === b.agency &&
+          (["claimed", "accepted", "unknown", "waiting"].includes(job.state) ||
+            (job.state === "draft" &&
+              s.ready(job.id) &&
+              observed &&
+              now - Date.parse(observed.at) < 60000)),
+      );
+      if (busy) return { ok: false, state: "busy" };
+      desk.displayUsage = sample;
+      await this.save(data);
+      return { ok: true, state: "display-only" };
+    }
     const j = await this.screenJob(s, data.jobs);
     if (!j) return { ok: action === "peek", state: "empty" };
     const t = await this.store.turn(j.id);
@@ -1191,6 +1227,8 @@ export class Conversations {
     if (desk) {
       delete desk.fixed;
       delete desk.screen;
+      delete desk.displayUsage;
+      delete desk.screenLast;
       await this.save(data);
     }
   }
@@ -1732,14 +1770,20 @@ export class Conversations {
         screen: desk.screen
           ? {
               live: Boolean(this.screen?.authorized(this.screen.binding)),
-              usage: desk.screenLast?.dedicated
-                ? {
-                    used: desk.screenLast.dedicated.used,
-                    remaining: desk.screenLast.dedicated.remaining,
-                    limit: desk.screenLast.dedicated.limit,
-                    at: desk.screenLast.at,
-                  }
-                : null,
+              usage:
+                desk.displayUsage &&
+                (!desk.screenLast ||
+                  Date.parse(desk.displayUsage.at) >
+                    Date.parse(desk.screenLast.at))
+                  ? desk.displayUsage
+                  : desk.screenLast?.dedicated
+                    ? {
+                        used: desk.screenLast.dedicated.used,
+                        remaining: desk.screenLast.dedicated.remaining,
+                        limit: desk.screenLast.dedicated.limit,
+                        at: desk.screenLast.at,
+                      }
+                    : null,
               paused: desk.screen.fixed.paused,
               expires: desk.screen.expires,
             }
@@ -1825,6 +1869,7 @@ export function implementationRequest(text: string) {
 }
 interface OwnerDesk extends Target {
   screenLast?: Observation;
+  displayUsage?: DisplayUsage;
   screen?: Grant;
   fixed?: FixedRelay;
   url: string;

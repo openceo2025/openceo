@@ -2014,6 +2014,19 @@ test("Duet screen CLI: owner, colleague, one release, restart, two surfaces and 
   f.advance(120000);
   assert.equal((await run("reply", id, evidence)).state, "answered");
   assert.equal((await run("reply", id, evidence)).ok, false);
+  const { used, limit, resetsAt, expiresAt, source } = usage;
+  const rest = { used, limit, resetsAt, expiresAt, source };
+  assert.equal(
+    (
+      await run("usage", undefined, {
+        ...rest,
+        expanded: true,
+        day: "not-shown",
+        at: "2026-01-01T00:02:00Z",
+      })
+    ).state,
+    "display-only",
+  );
   await boot.idle();
   assert.equal((await f.store.turn("outside-" + id))?.reply, "合成の返答");
   assert.equal(
@@ -2291,4 +2304,100 @@ test("Duet additional terms require explicit consent and unknown usage is only p
   );
   assert.equal((await run("peek")).state, "empty");
   await f.service.idle();
+});
+
+test("Duet usage is owner-panel only, never evidence or a refusal", async (t) => {
+  const { f, call, grant, run, request, usage } = await screenFixture(t);
+  await call("duetOpen", grant);
+  const { duet, ...base } = usage;
+  const sample = { ...base, expanded: true, day: "not-shown" };
+  const update = (patch: Record<string, unknown> = {}) =>
+    run("usage", undefined, { ...sample, ...patch });
+  const view = async () => (await call("view")).panel!.screen?.usage;
+  await assert.rejects(call("usage", sample));
+  assert.equal((await run("usage", undefined, sample, "other")).ok, false);
+  for (const bad of [
+    { duet },
+    { source: "https://example.invalid" },
+    { expanded: false },
+    { day: null },
+    { used: 11 },
+    { used: 0.5 },
+    { remaining: 1 },
+    { at: "2026-01-01T00:00:01Z" },
+    { at: "2025-12-31T23:59:00Z" },
+    { expiresAt: base.at },
+    { resetsAt: base.at },
+    { day: { remaining: -1, resetsAt: base.resetsAt } },
+  ]) {
+    assert.equal((await update(bad)).ok, false);
+  }
+  assert.equal((await update()).state, "display-only");
+  assert.equal((await update()).ok, false);
+  assert.equal((await view())?.remaining, 9);
+  await f.service.talk(f.worker.id, { text: request });
+  await f.service.idle();
+  const { id } = await run("peek");
+  assert.ok(id);
+  await assert.rejects(run("usage", id, sample));
+  assert.equal((await run("take", id)).ok, false);
+  await assert.rejects(call("copy", { id, reviewed: true }));
+  const before = await f.service.conversationPort().status();
+  f.advance(1000);
+  const at = "2026-01-01T00:00:01Z";
+  assert.equal(
+    (
+      await update({
+        at,
+        used: 10,
+        day: { remaining: 0, resetsAt: base.resetsAt },
+      })
+    ).state,
+    "display-only",
+  );
+  assert.equal((await view())?.remaining, 0);
+  assert.deepEqual(await f.service.conversationPort().status(), before);
+  assert.equal((await run("peek")).id, id);
+  assert.equal((await run("take", id)).ok, false);
+  assert.equal((await run("observe", id, { ...usage, at })).state, "observed");
+  f.advance(1000);
+  const next = { at: "2026-01-01T00:00:02Z" };
+  assert.equal((await update(next)).state, "busy");
+  assert.equal((await run("take", id)).ok, true);
+  assert.equal((await update(next)).state, "busy");
+});
+
+test("Duet display record survives restart but cannot be written on a stopped or expired connection", async (t) => {
+  const { f, call, grant, usage, run } = await screenFixture(t);
+  const { at, used, limit, resetsAt, expiresAt } = usage;
+  const base = { at, used, limit, resetsAt, expiresAt };
+  await call("duetOpen", grant);
+  const sample = {
+    ...base,
+    source: "https://claude.ai/new#settings/usage",
+    expanded: false,
+    day: "unknown",
+  };
+  assert.equal((await run("usage", undefined, sample)).state, "display-only");
+  const boot = f.boot().service;
+  await boot.restoreDuet();
+  const after = manualDesk(f, boot).call;
+  assert.equal((await after("view")).panel!.screen?.usage?.remaining, 9);
+  await after("duetStop", { confirmed: true });
+  f.advance(1000);
+  const newer = { ...sample, at: "2026-01-01T00:00:01Z" };
+  await assert.rejects(run("usage", undefined, newer));
+  await after("duetResume", { confirmed: true });
+  assert.equal((await run("usage", undefined, newer)).state, "display-only");
+  f.advance(2 * 86400000);
+  assert.equal(
+    (
+      await run("usage", undefined, {
+        ...sample,
+        at: "2026-01-03T00:00:01Z",
+        resetsAt: base.expiresAt,
+      })
+    ).ok,
+    false,
+  );
 });

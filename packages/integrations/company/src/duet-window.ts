@@ -172,6 +172,62 @@ export function windowScope(b: Binding, g: Omit<Grant, "fixed">) {
     )
   );
 }
+// ADR 0201. This shape deliberately cannot be used as a claim observation.
+export interface DisplayUsage {
+  displayOnly: true;
+  at: string;
+  used: number;
+  limit: number;
+  remaining: number;
+  resetsAt: string;
+  expiresAt: string;
+  day:
+    "unknown" | "none" | "not-shown" | { remaining: number; resetsAt: string };
+}
+export function displayUsage(value: unknown, now: number): DisplayUsage | null {
+  const p = row(value);
+  const { source, at, used, limit, resetsAt, expiresAt, expanded, day } = p;
+  if (
+    !shape(p, "source at used limit resetsAt expiresAt expanded day") ||
+    (source !== usageUrl &&
+      source !== "https://claude.ai/new#settings/usage") ||
+    !utc(at) ||
+    Date.parse(at) > now ||
+    now - Date.parse(at) >= 60000 ||
+    !amount(used) ||
+    !amount(limit) ||
+    used > limit ||
+    !utc(resetsAt) ||
+    Date.parse(resetsAt) <= now ||
+    !utc(expiresAt) ||
+    Date.parse(expiresAt) <= now ||
+    typeof expanded !== "boolean" ||
+    (!expanded && day !== "unknown")
+  )
+    return null;
+  const base = {
+    displayOnly: true as const,
+    at,
+    used,
+    limit,
+    remaining: limit - used,
+    resetsAt,
+    expiresAt,
+  };
+  if (day === "not-shown" || day === "unknown" || day === "none")
+    return { ...base, day };
+  const daily = row(day),
+    remaining = daily["remaining"],
+    reset = daily["resetsAt"];
+  if (
+    !shape(daily, "remaining resetsAt") ||
+    !amount(remaining) ||
+    !utc(reset) ||
+    Date.parse(reset) <= now
+  )
+    return null;
+  return { ...base, day: { remaining, resetsAt: reset } };
+}
 type Usage = ReturnType<DuetDraftPort["usage"]>;
 function observation(value: unknown, account: string, now: number): Usage {
   const p = row(value);
@@ -319,11 +375,15 @@ export function duetCommand(args: string[], stdin: string) {
     !account ||
     !/^[a-zA-Z0-9_-]{1,64}$/u.test(account) ||
     !action ||
-    !["peek", "observe", "take", "created", "reply"].includes(action) ||
-    (action === "peek" ? id !== undefined : !id || !/^[a-f0-9-]{36}$/u.test(id))
+    !["peek", "usage", "observe", "take", "created", "reply"].includes(
+      action,
+    ) ||
+    (action === "peek" || action === "usage"
+      ? id !== undefined
+      : !id || !/^[a-f0-9-]{36}$/u.test(id))
   )
     throw Error("command");
-  const data = ["observe", "created", "reply"].includes(action);
+  const data = ["usage", "observe", "created", "reply"].includes(action);
   if (data !== Boolean(stdin.trim()) || stdin.length > 90000)
     throw Error("payload");
   return {

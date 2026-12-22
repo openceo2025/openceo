@@ -204,16 +204,44 @@ export function windowSummary(
   now = Date.now(),
 ) {
   const usage = screen.usage;
+  const record = usage && "displayOnly" in usage ? usage : null;
+  const daily = record?.day;
+  const display =
+    daily === "not-shown"
+      ? "24時間枠の表示なし"
+      : daily === "unknown"
+        ? "24時間枠は未確認"
+        : daily === "none"
+          ? "24時間枠は適用なし"
+          : daily
+            ? "24時間枠の残り " +
+              amount(daily.remaining) +
+              " ・解除 " +
+              time(daily.resetsAt)
+            : "";
+  const validUntil = record
+    ? Math.min(
+        Date.parse(record.resetsAt),
+        Date.parse(record.expiresAt),
+        typeof daily === "object" ? Date.parse(daily.resetsAt) : Infinity,
+      )
+    : Infinity;
   const age = observationHeading(
     usage?.at,
-    online && screen.live && Date.parse(screen.expires) > now,
+    online &&
+      screen.live &&
+      Date.parse(screen.expires) > now &&
+      now < validUntil,
     now,
   );
   return {
     ...age,
+    delay: age.current ? Math.min(age.delay, validUntil - now) : 0,
+    display,
     heading: usage
       ? "接続担当の前回確認 " +
         time(usage.at) +
+        (record ? " ・表示専用" : "") +
         (age.current ? " ・1分以内" : " ・更新が必要")
       : "接続担当の確認はまだありません",
     balance: usage
@@ -729,7 +757,11 @@ export function mountConversationDesk(
         const summary = windowSummary(screen, p.items, fresh);
         checked.className = summary.current ? "native-age" : "native-age needs";
         checked.textContent = summary.heading;
-        balance.textContent = summary.balance;
+        balance.textContent =
+          summary.balance +
+          (summary.display
+            ? " ・" + summary.display + "。受付には依頼別の確認が必要です。"
+            : "");
         why.textContent = summary.action;
         if (summary.current)
           ageTimer = window.setTimeout(() => showAge(false), summary.delay);
