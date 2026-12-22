@@ -196,6 +196,7 @@ export interface DocumentLike {
 }
 
 interface WindowLike {
+  confirm?(text: string): boolean;
   addEventListener(type: string, handler: (event: unknown) => void): void;
   removeEventListener?: (
     type: string,
@@ -274,6 +275,11 @@ export type StreamLink =
  * works here, what they are doing and what they said comes from `watch`.
  */
 export interface CompanyLink {
+  conversationDesk?(
+    root: ElementLike,
+    target: { employeeId: string; room: string; agency: string },
+  ): () => void;
+  setConversations?(on: boolean): Promise<void>;
   watch(
     onView: (view: CompanyView) => void,
     /** `pairing` is true when this browser is a phone the owner has not paired. */
@@ -838,7 +844,73 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     }
     showWide();
   });
-  dialogue.append(widen, speaker, body, choices, compose);
+  const nativeSlot = make("section", "office__native");
+  nativeSlot.hidden = true;
+  dialogue.append(widen, speaker, nativeSlot, body, choices, compose);
+  let mounted = "",
+    unmount: (() => void) | undefined;
+  function showNative(e?: EmployeeView) {
+    const show =
+      e?.tool === "outside" &&
+      companyView?.nativeConversations &&
+      companyView.viewer === "pc" &&
+      !companyView.child &&
+      company?.conversationDesk;
+    const id = show && e ? [e.id, e.room, e.agency].join(":") : "";
+    if (mounted === id) return;
+    unmount?.();
+    unmount = undefined;
+    mounted = id;
+    nativeSlot.hidden = !id;
+    if (show && e)
+      unmount = show(nativeSlot, {
+        employeeId: e.id,
+        agency: e.agency,
+        room: e.room ?? "main",
+      });
+  }
+  let changingMode = false;
+  function resetChanging() {
+    changingMode = false;
+  }
+  async function toggleNative() {
+    if (!companyView || !company?.setConversations || changingMode) return;
+    const on = !companyView.nativeConversations;
+    if (
+      !options.window?.confirm?.(
+        on
+          ? "全社で本人の会話を使います。受け箱を休止し、依頼は社長が確認して渡します。"
+          : "全社で本人の会話を停止し、従来の受け箱に戻しますか？",
+      )
+    )
+      return;
+    changingMode = true;
+    try {
+      await company.setConversations(on);
+      companyView = { ...companyView, nativeConversations: on };
+      shownKey = "";
+      closeMenu();
+      const person = talking.npc,
+        employee = person && employeeOf(person.id);
+      if (person && employee)
+        refreshTalk(person, {
+          ...employee,
+          reachable:
+            on && employee.tool === "outside" ? true : employee.reachable,
+        });
+      else
+        say(
+          null,
+          on ? "本人の会話を有効にしました。" : "従来の受け箱に戻しました。",
+          [CLOSE()],
+        );
+    } catch (error) {
+      closeMenu();
+      say(null, messageOf(error), [CLOSE()]);
+    } finally {
+      resetChanging();
+    }
+  }
 
   /**
    * How the office came by what it shows, in a word, on the room itself.
@@ -2611,6 +2683,10 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         : given;
     notifyCalls(view);
     companyView = view;
+    if (mounted)
+      showNative(
+        talking.npc ? (employeeOf(talking.npc.id) ?? undefined) : undefined,
+      );
     settleLobby();
     // What is drawn is one room of it (ADR 0179).
     const floor = floorView() ?? view;
@@ -3394,6 +3470,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     if (npc && (!talking.open || talking.npc?.id !== npc.id)) centerOn(npc);
     talking.open = true;
     talking.npc = npc;
+    showNative(npc ? (employeeOf(npc.id) ?? undefined) : undefined);
     dialogue.classList.add("talking");
     speaker.textContent = npc
       ? fill(LINES.ui.speaker, {
@@ -3467,6 +3544,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   }
 
   function closeDialogue(): void {
+    showNative();
     closeCompose();
     showFace(null);
     talking.open = false;
@@ -3712,6 +3790,16 @@ export function mountOffice(options: MountOptions): OfficeHandle {
 
   function chooseTool(npc: Person, agency: AgencyDefinition): void {
     if (agency.tools.includes("outside")) {
+      if (companyView?.nativeConversations) {
+        say(npc, "本人の会話で依頼を受ける外の社員として迎えますか？", [
+          {
+            label: "迎える",
+            action: () => hire(npc, { agency, tool: "outside" }),
+          },
+          CLOSE(),
+        ]);
+        return;
+      }
       say(
         npc,
         (agency.kind === "claude-duet" ? duetWarning + "\n" : "") +
@@ -4188,7 +4276,18 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     // the owner sets about the employee is one button (ADR 0096), so a
     // phone's window is not filled with buttons.
     say(person, text, [
-      ...(employee.mailbox
+      ...(employee.tool === "outside" &&
+      !companyView?.nativeConversations &&
+      companyView?.viewer === "pc" &&
+      company?.setConversations
+        ? [
+            {
+              label: "本人の会話を有効にする",
+              action: () => void toggleNative(),
+            },
+          ]
+        : []),
+      ...(employee.mailbox && !companyView?.nativeConversations
         ? [
             {
               label: "受け箱・直近の回答",
@@ -4303,7 +4402,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       }
       line.append(card);
     }
-    if (writable) openCompose(person, employee, !unread && !busy);
+    if (writable) openCompose(person, employee, !unread && !busy && !mounted);
   }
 
   /** Words about a screen the owner looked at, to finish and send. */
@@ -7906,6 +8005,20 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       menuRows.append(head);
     }
 
+    if (
+      at.at.id === "root" &&
+      company?.setConversations &&
+      companyView?.viewer === "pc" &&
+      !companyView.child
+    ) {
+      const mode = make("button", "office__menurow");
+      mode.setAttribute("type", "button");
+      mode.textContent = companyView.nativeConversations
+        ? "本人の会話を停止する"
+        : "本人の会話を有効にする";
+      mode.addEventListener("click", () => void toggleNative());
+      menuRows.append(mode);
+    }
     for (const [index, row] of screen.rows.entries()) {
       menuRows.append(renderRow(row, index, choosable, at));
     }
@@ -9110,6 +9223,8 @@ export function mountOffice(options: MountOptions): OfficeHandle {
   /** The model somebody runs on, short: what their PC says (ADR 0078). */
   function modelOf(id: string): string {
     const employee = employeeOf(id);
+    if (employee?.tool === "outside" && companyView?.nativeConversations)
+      return employee.agency === "chatgpt-dot" ? "ChatGPT dot" : "Claude Duet";
     if (!employee) return "";
     return (
       shortModel(employee.modelInUse || employee.model) ||
@@ -10082,6 +10197,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     deliver,
     emit,
     destroy: () => {
+      unmount?.();
       if (frameHandle !== null) win?.cancelAnimationFrame?.(frameHandle);
       for (const off of listeners) off();
       options.container.replaceChildren();

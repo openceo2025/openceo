@@ -1,3 +1,4 @@
+import type { CompanyService } from "./service.ts";
 import type { ScheduleRunsView } from "./schedule-runs.ts";
 import type { OrgTable } from "./org-table.ts";
 import type { RequestsView } from "./request-list.ts";
@@ -58,6 +59,14 @@ export class CompanyClient {
     this.base = base;
   }
 
+  async nativeDesk(body: unknown) {
+    const answer = await this.call<ConversationResponse>("/conversations", {
+      method: "POST",
+      body,
+    });
+    if ("on" in answer) this.sent += 1;
+    return answer;
+  }
   private async call<T>(
     path: string,
     /** `type` sends `body` as it is, under that type: an image (CO-067). */
@@ -68,7 +77,12 @@ export class CompanyClient {
       response = await fetch(`${this.base}${path}`, {
         method: init?.method ?? "GET",
         headers: init
-          ? { "content-type": init.type ?? "application/json" }
+          ? {
+              "content-type": init.type ?? "application/json",
+              ...(path === "/conversations"
+                ? { "x-openceo-owner": "conversations" }
+                : {}),
+            }
           : {},
         ...(init
           ? {
@@ -850,3 +864,6 @@ export type {
   TurnView,
   WakeView,
 } from "./types.ts";
+
+export type ConversationResponse =
+  Awaited<ReturnType<CompanyService["ownerConversation"]>> | { on: boolean };

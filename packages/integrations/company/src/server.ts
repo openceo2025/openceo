@@ -1001,8 +1001,7 @@ function pythonHere(): string {
   return python;
 }
 
-/** Manual delivery exposes private conversation material. Ordinary loopback
- * trust is insufficient. Use the existing pre-paired device boundary. */
+/** Same-machine conversation access only. No publication or phone grant. */
 export async function requireConversationOwner(request: Request) {
   const host = request.headers.get("host");
   const origin =
@@ -1026,13 +1025,4 @@ export async function requireConversationOwner(request: Request) {
     (await accessOf(request, "pc")) instanceof ServiceRefusal
   )
     throw new ServiceRefusal("会社PCのオフィスで操作してください。", 403);
-  try {
-    await publicationOwner(request);
-  } catch (error) {
-    if (!(error instanceof ServiceRefusal)) throw error;
-    throw new ServiceRefusal(
-      "このPCのブラウザを登録し、会社を再起動してから操作してください。",
-      403,
-    );
-  }
 }

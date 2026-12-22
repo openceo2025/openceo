@@ -1242,3 +1242,120 @@ button.office__menurow {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* The native desk owns a small scroll area. The reply and composer stay put. */
+.office__native:not([hidden]) {
+  flex: 0 1 auto;
+  min-height: 6.3rem;
+  max-height: 44%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.office__native:has(details[open]) {
+  max-height: 56%;
+}
+.office__native p {
+  margin: 3px 0;
+  white-space: pre-wrap;
+}
+.office__native strong {
+  font-size: 20px;
+  color: var(--ink);
+  margin-right: 10px;
+}
+.office__native small {
+  display: block;
+  color: #bbb7cf;
+  font-size: 12px;
+}
+.office__native details {
+  padding-block: 4px;
+  border-top: 1px solid var(--line);
+}
+.office__native summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.office__native button,
+.office__native a {
+  display: inline-block;
+  padding: 6px 9px;
+  margin: 3px 5px 3px 0;
+  background: var(--panel);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+.office__native button:hover,
+.office__native a:hover {
+  border-color: var(--accent);
+}
+.office__native button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.office__native label {
+  display: block;
+  margin: 6px 0;
+}
+.office__native :is(textarea, input:not([type="checkbox"]), select) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+  user-select: text;
+}
+.office__native progress {
+  display: block;
+  width: 100%;
+  height: 9px;
+  accent-color: var(--ok);
+}
+.office__native .ready {
+  color: var(--ok);
+}
+.office__native .needs,
+.office__native [role="status"] {
+  color: var(--accent);
+}
+.native-bar > button {
+  float: right;
+  padding: 3px 10px;
+}
+@media (max-width: 650px), (max-height: 650px) {
+  .office__native:not([hidden]) {
+    min-height: 4.8rem;
+    max-height: 35%;
+    padding: 4px 7px;
+    font-size: 13px;
+  }
+  .office__native strong {
+    font-size: 17px;
+  }
+  .office__native :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .office__dialogue:has(.office__native:not([hidden])) {
+    overflow: auto;
+  }
+}

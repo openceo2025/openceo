@@ -80,6 +80,7 @@ interface Room {
 
 function room(
   options: {
+    desk?: (id: string) => () => void;
     memory?: MemoryView;
     noAtlas?: boolean;
     /** A number the phone arrived with from the PC's QR code. */
@@ -133,6 +134,8 @@ function room(
     container,
     window: stubWindow(),
     company: {
+      conversationDesk: (_node, target) =>
+        options.desk?.(target.employeeId) ?? (() => undefined),
       watch(view, error) {
         onView = view;
         onError = error;
@@ -6043,3 +6046,35 @@ for (const [agency, label, recipient] of [
     },
   );
 }
+test("native seats immediately mount one private panel, suppress legacy instructions and release on close", () => {
+  const seen: string[] = [];
+  const app = room({
+    desk: (target) => {
+      seen.push(target);
+      return () => seen.push("closed");
+    },
+  });
+  const a = employee({
+    tool: "outside",
+    agency: "chatgpt-dot",
+    mailbox: "example",
+  });
+  const view = {
+    ...company([a]),
+    nativeConversations: true,
+    viewer: "pc" as const,
+  };
+  app.show(view);
+  app.office.tap(DESK.x, DESK.y);
+  assert.deepEqual(seen, [a.id]);
+  assert.equal(app.find("office__native").hidden, false);
+  assert.ok(!app.choices().some((b) => b.textContent.includes("受け箱")));
+  app.show(view);
+  assert.equal(seen.length, 1);
+  closeTalk(app);
+  assert.deepEqual(seen, [a.id, "closed"]);
+  app.show({ ...view, viewer: "phone" });
+  app.office.tap(DESK.x, DESK.y);
+  assert.equal(app.find("office__native").hidden, true);
+  app.office.destroy();
+});

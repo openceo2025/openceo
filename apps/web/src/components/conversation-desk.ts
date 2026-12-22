@@ -1,0 +1,556 @@
+import type {
+  CompanyClient,
+  ConversationResponse,
+} from "@openceo/integration-company/client";
+type Panel = NonNullable<
+  Extract<ConversationResponse, { panel: unknown }>["panel"]
+>;
+type Target = { employeeId: string; agency: string; room: string };
+type Call = CompanyClient["nativeDesk"];
+const unknown = "未確認";
+const amount = (n: number | null | undefined) =>
+  n === null || n === undefined ? unknown : "$" + (n / 100).toFixed(2);
+function time(value: string | undefined) {
+  return value
+    ? new Date(value).toLocaleString("ja-JP", {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : unknown;
+}
+export function cents(text: string) {
+  const s = text.trim().replace(/^\$/u, "");
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/u.test(s))
+    throw new Error("金額は米ドルで小数点以下2桁まで入力してください。");
+  const [whole = "", part = ""] = s.replaceAll(",", "").split(".");
+  const n = Number(whole) * 100 + Number(part.padEnd(2, "0"));
+  if (!Number.isSafeInteger(n)) throw new Error("金額を確認してください。");
+  return n;
+}
+export function usage(text: string) {
+  const m = /\$([\d,.]+)\s*\/\s*\$([\d,.]+)\s*USD\s*使用済み/u.exec(text);
+  if (
+    !m ||
+    !text.includes("Claude Duet クレジット") ||
+    text.length > 320 ||
+    text.split("使用済み").length !== 2
+  )
+    throw new Error(
+      "Claude Duet クレジットの使用済み欄だけを貼り付けてください。",
+    );
+  return {
+    used: cents(m[1]!),
+    limit: cents(m[2]!),
+    reset: /(\d{1,2}:\d{2})にリセット/u.exec(text)?.[1],
+  };
+}
+export function activityRows(text: string) {
+  const lines = text.trim();
+  if (!lines) return null;
+  if (lines === "0") return [];
+  const map: Record<string, string> = {
+    稼働中: "running",
+    実行中: "running",
+    待機: "waiting",
+    待機中: "waiting",
+    完了: "completed",
+    失敗: "failed",
+    停止: "stopped",
+  };
+  return lines.split(/\r?\n/u).map((line) => {
+    const [label = "", theme, model, id, ...extra] = line
+      .split(/[|｜\t]/u)
+      .map((x) => x.trim());
+    const state = map[label] ?? label;
+    if (
+      !["running", "waiting", "completed", "failed", "stopped"].includes(
+        state,
+      ) ||
+      extra.length
+    )
+      throw new Error(
+        "1行に状態｜テーマ｜モデル｜依頼IDの順で入力してください。",
+      );
+    const known = (v: string | undefined) =>
+      !v || v === "不明" || v === "未確認" ? null : v;
+    return {
+      state,
+      theme: known(theme),
+      model: known(model),
+      requestId: known(id),
+    };
+  });
+}
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+function button(text: string, fn: () => void) {
+  const b = el("button", text);
+  b.type = "button";
+  b.onclick = fn;
+  return b;
+}
+function fold(title: string, open = false) {
+  const d = el("details");
+  d.open = open;
+  d.append(el("summary", title));
+  return d;
+}
+function link(text: string, url: string) {
+  const a = el("a", text);
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  a.referrerPolicy = "no-referrer";
+  return a;
+}
+function input(
+  parent: HTMLElement,
+  label: string,
+  placeholder = "",
+  kind = "text",
+) {
+  const wrap = el("label", label),
+    field = el("input");
+  field.type = kind;
+  field.placeholder = placeholder;
+  field.autocomplete = "off";
+  wrap.append(field);
+  parent.append(wrap);
+  return field;
+}
+function area(parent: HTMLElement, label: string, placeholder: string) {
+  const wrap = el("label", label),
+    field = el("textarea");
+  field.rows = 3;
+  field.placeholder = placeholder;
+  field.spellcheck = false;
+  wrap.append(field);
+  parent.append(wrap);
+  return field;
+}
+const states: Record<string, string> = {
+  running: "稼働中",
+  waiting: "待機中",
+  completed: "完了",
+  failed: "失敗",
+  stopped: "停止",
+  draft: "確認待ち・未送信",
+  claimed: "送信権を確保・送信未確認",
+  accepted: "本人が受理",
+  answered: "回答あり",
+  refused: "拒否・取消",
+  expired: "期限切れ",
+  unknown: "送信結果不明・再送禁止",
+};
+const instant = (value: string) => (value ? new Date(value).toISOString() : "");
+function meter(used: number, limit: number) {
+  const progress = el("progress");
+  progress.max = Math.max(1, limit);
+  progress.value = used;
+  progress.setAttribute("aria-label", "専用枠の使用額");
+  return progress;
+}
+export function mountConversationDesk(
+  root: HTMLElement,
+  target: Target,
+  call: Call,
+) {
+  const dot = target.agency === "chatgpt-dot";
+  let stopped = false,
+    busy = false,
+    pending = false;
+  const status = el("div", "本人の会話を確認中…"),
+    note = el("p"),
+    actions = el("div"),
+    jobs = el("div");
+  note.setAttribute("role", "status");
+  status.className = "native-status";
+  jobs.className = "native-jobs";
+  const refresh = button("更新", () => void run("view"));
+  const form = fold("社長が確認内容を入力");
+  const bar = el("div");
+  bar.className = "native-bar";
+  bar.append(refresh, form);
+  root.replaceChildren(status, note, bar, actions, jobs);
+  root.onkeydown = (e) => e.stopPropagation();
+  const tell = (message: string) => {
+    if (!stopped) note.textContent = message;
+  };
+  const safe = (fn: () => void) => () => {
+    try {
+      fn();
+    } catch (e) {
+      tell(e instanceof Error ? e.message : "入力を確認してください。");
+    }
+  };
+  const native = area(
+    form,
+    dot ? "dot のサブエージェント" : "Duet の作業スレッド（任意）",
+    "稼働中｜テーマ｜モデル｜依頼ID\n完了｜調査｜不明",
+  );
+  form.append(
+    el(
+      "small",
+      "1件1行。モデルと依頼IDは分かるときだけ。空欄は未確認、確認済みの0件は 0。個人情報や秘密は貼らないでください。",
+    ),
+  );
+  const pc = dot
+    ? area(form, "接続PCのCodexタスク（別枠）", "稼働中｜テーマ｜モデル")
+    : null;
+  let credit: () => unknown = () => null;
+  if (!dot) {
+    form.append(
+      link("Claudeの利用状況を開く", "https://claude.ai/settings/usage"),
+    );
+    const pasted = area(
+      form,
+      "専用枠の表示（任意）",
+      "Claude Duet クレジット\n$12.34 / $500 USD 使用済み",
+    );
+    const helper = el("small");
+    const used = input(form, "週の使用額（米ドル）", "0.00"),
+      limit = input(form, "上限（米ドル）", "上限額");
+    pasted.oninput = () => {
+      used.value = "";
+      limit.value = "";
+      try {
+        const c = usage(pasted.value);
+        used.value = (c.used / 100).toFixed(2);
+        limit.value = (c.limit / 100).toFixed(2);
+        helper.textContent = c.reset
+          ? "表示時刻 " + c.reset + " の日付も確認してください。"
+          : "日時は下に入力してください。";
+      } catch {
+        helper.textContent =
+          "専用の使用済み欄を確認するか、手入力してください。";
+      }
+    };
+    form.append(helper);
+    const reset = input(
+        form,
+        "次回の週次リセット（現地時刻）",
+        "",
+        "datetime-local",
+      ),
+      end = input(form, "特典終了（現地時刻）", "", "datetime-local");
+    const day = el("select");
+    for (const [k, v] of [
+      ["", "24時間制限は未確認"],
+      ["none", "制限なしと確認"],
+      ["yes", "24時間制限あり"],
+    ] as const) {
+      const opt = el("option", v);
+      opt.value = k;
+      day.append(opt);
+    }
+    form.append(day);
+    const daily = el("div");
+    daily.hidden = true;
+    const left = input(daily, "24時間枠の残り（米ドル）"),
+      at = input(daily, "24時間枠のリセット", "", "datetime-local");
+    form.append(daily);
+    day.onchange = () => {
+      daily.hidden = day.value !== "yes";
+    };
+    form.append(
+      el(
+        "small",
+        "本人の概算は使えません。専用枠を使い切ると通常枠に移る可能性があり、実消費は保証できません。",
+      ),
+    );
+    const yes = input(
+      form,
+      "利用状況で確認済み。Duet本人内の対象作業のみ",
+      "",
+      "checkbox",
+    );
+    credit = () => {
+      if (!yes.checked)
+        throw new Error("本人内の対象と専用枠を利用状況で確認してください。");
+      return {
+        source: "usage",
+        nativeCodingOnly: true,
+        used: cents(used.value),
+        limit: cents(limit.value),
+        resetsAt: instant(reset.value),
+        expiresAt: instant(end.value),
+        day:
+          day.value === "yes"
+            ? { remaining: cents(left.value), resetsAt: instant(at.value) }
+            : day.value || null,
+      };
+    };
+  }
+  const observe = (zero = false) =>
+    safe(() => {
+      const body = {
+        agents: zero ? [] : activityRows(native.value),
+        pcTasks: pc ? activityRows(pc.value) : null,
+        connected: true,
+        confirmed: true,
+        dedicated: credit(),
+      };
+      void run("observe", body);
+    });
+  form.append(
+    button("本人の表示を確認して更新", observe()),
+    button(
+      "利用不可と記録",
+      () => void run("observe", { connected: false, confirmed: true }),
+    ),
+  );
+  if (dot) form.append(button("dot 稼働0件を確認", observe(true)));
+  const url = el("div");
+  const address = input(
+    url,
+    "普段のdotの会話URL（初回のみ）",
+    "https://chatgpt.com/dots/…",
+    "url",
+  );
+  url.append(
+    button("会話を登録", () => void run("link", { url: address.value.trim() })),
+  );
+  url.hidden = true;
+  actions.append(url);
+  let key = "";
+  let replyAfterRefresh: Record<string, unknown> | undefined;
+  function draw(p: Panel) {
+    const o = p.last,
+      c = o?.dedicated;
+    const title = el(
+      "strong",
+      (dot ? "dot" : "Duet") +
+        " 稼働 " +
+        (p.active ?? unknown) +
+        (dot ? " / 5" : p.active === null ? "" : "件"),
+    );
+    const count = el(
+      "span",
+      "　予約 " +
+        p.reserved +
+        "件" +
+        (dot
+          ? "　PC Codex " + (p.pc === null ? unknown : p.pc + "件") + "（別枠）"
+          : ""),
+    );
+    const why = el("p", p.reason || "受付可能・コピー時に再確認");
+    why.className = p.reason ? "needs" : "ready";
+    const checked = el(
+      "small",
+      (o ? o.source + " " + time(o.at) : "社長の確認なし") +
+        (p.fresh ? "" : " ・更新必要"),
+    );
+    const details = fold(
+      "稼働内訳と確認先",
+      status.querySelector("details")?.open,
+    );
+    status.replaceChildren(title, count);
+    if (!dot) {
+      status.append(
+        el(
+          "div",
+          "専用枠　残り " +
+            amount(c?.remaining) +
+            "　使用 " +
+            amount(c?.used) +
+            " / " +
+            amount(c?.limit),
+        ),
+      );
+      if (c && c.used !== null && c.limit !== null)
+        status.append(meter(c.used, c.limit));
+      details.append(
+        el(
+          "p",
+          "次の週次リセット " +
+            time(c?.resetsAt) +
+            "　特典終了 " +
+            time(c?.expiresAt),
+        ),
+        el(
+          "p",
+          "24時間制限 " +
+            (c?.day === "none"
+              ? "なし"
+              : c?.day
+                ? "残 " +
+                  amount(c.day.remaining) +
+                  "　解除 " +
+                  time(c.day.resetsAt)
+                : unknown),
+        ),
+        link("専用枠の確認", "https://claude.ai/settings/usage"),
+      );
+    }
+    for (const [label, rows] of [
+      [dot ? "dot 本人" : "Duet 本人", o?.agents],
+      ...(dot ? [["PC Codex", o?.pcTasks] as const] : []),
+    ] as const) {
+      details.append(el("b", label));
+      if (!rows?.length) details.append(el("p", rows ? "0件" : unknown));
+      for (const row of rows ?? [])
+        details.append(
+          el(
+            "p",
+            [
+              states[row.state],
+              row.theme ?? unknown,
+              row.model ?? "モデル不明",
+            ].join("　"),
+          ),
+        );
+    }
+    status.append(why, checked, details);
+    if (p.url) status.append(link("本人の会話を開く", p.url));
+    url.hidden = !dot || Boolean(p.url);
+    const next = JSON.stringify([p.reason, p.items, p.url]);
+    if (key === next) return;
+    key = next;
+    const previous = new Map(
+      Array.from(jobs.querySelectorAll("details")).map((d) => [
+        d.id,
+        { open: d.open, text: d.querySelector("textarea")?.value },
+      ]),
+    );
+    jobs.replaceChildren(el("b", "依頼と返事 " + p.items.length + "件"));
+    for (const job of p.items) {
+      const id = job.id,
+        d = fold(
+          (states[job.state] ?? unknown) + "　" + job.body.slice(0, 24),
+          previous.get(id)?.open,
+        );
+      d.id = id;
+      d.append(el("small", time(job.at) + "　" + id), el("p", job.body));
+      if (job.error) d.append(el("p", job.error));
+      if (job.answer) d.append(el("p", "本人の回答（未検証）\n" + job.answer));
+      if (job.state === "draft") {
+        d.append(el("small", "期限 " + time(job.deadline)));
+        const copy = button("依頼文をコピー", () => {
+          if (
+            window.confirm(
+              "この本文を本人の会話に渡しますか？ コピー後に貼り付けて送信してください。",
+            )
+          )
+            void run("copy", { id, reviewed: true });
+        });
+        copy.disabled = Boolean(p.reason);
+        d.append(
+          copy,
+          button("下書きを取り消す", () => {
+            if (window.confirm("依頼元に取消を伝えますか？"))
+              void run("cancel", { id });
+          }),
+        );
+      } else if (["claimed", "unknown", "accepted"].includes(job.state)) {
+        const answer = area(
+          d,
+          "ID付きの返信を貼り付け",
+          "OpenCEO から始まる先頭行も含めてください",
+        );
+        answer.value = previous.get(id)?.text ?? "";
+        answer.onpaste = (e) => {
+          const text = e.clipboardData?.getData("text/plain");
+          if (text) {
+            e.preventDefault();
+            answer.value = text;
+            void run("reply", { id, text });
+          }
+        };
+        d.append(
+          button(
+            "回答を返す",
+            () => void run("reply", { id, text: answer.value }),
+          ),
+        );
+        if (job.state !== "accepted")
+          d.append(
+            button("未送信を確認して取消", () => {
+              if (
+                window.confirm(
+                  "未送信を確認しましたか？ 送信結果が不明なら取り消さないでください。",
+                )
+              )
+                void run("unsent", { id, confirmed: true });
+            }),
+          );
+      }
+      jobs.append(d);
+    }
+  }
+  function release() {
+    busy = false;
+  }
+  async function run(action: string, values: Record<string, unknown> = {}) {
+    if (stopped) return;
+    if (busy) {
+      if (action === "reply" && !replyAfterRefresh) replyAfterRefresh = values;
+      else if (action === "view") pending = true;
+      else tell("更新中です。終わってから操作してください。");
+      return;
+    }
+    busy = true;
+    refresh.disabled = true;
+    try {
+      const r = await call({ ...target, action, ...values });
+      if (stopped) return;
+      if ("panel" in r && r.panel) {
+        draw(r.panel);
+        if (action !== "view")
+          tell(
+            action === "reply"
+              ? "本人の返信を記録しました。"
+              : "更新しました。",
+          );
+        if (action === "observe") form.open = false;
+      }
+      if ("copy" in r && r.copy) {
+        pending = true;
+        try {
+          await navigator.clipboard.writeText(r.copy);
+          tell(
+            "コピーしました。本人の会話に貼り付けて送信してください。送信は未確認です。",
+          );
+        } catch {
+          tell(
+            "コピーを確認できません。送っていない場合だけ未送信を確認し、取り消して依頼し直してください。",
+          );
+        }
+      }
+    } catch (e) {
+      tell(e instanceof Error ? e.message : "更新できません。");
+      if (action !== "view") pending = true;
+      else {
+        status.textContent = "再確認が必要です";
+        jobs.replaceChildren();
+        key = "";
+        url.hidden = true;
+      }
+    } finally {
+      release();
+      refresh.disabled = false;
+      if (replyAfterRefresh) {
+        const args = replyAfterRefresh;
+        replyAfterRefresh = undefined;
+        void run("reply", args);
+      } else if (pending) {
+        pending = false;
+        void run("view");
+      }
+    }
+  }
+  void run("view");
+  const timer = window.setInterval(() => {
+    if (document.visibilityState === "visible" && !busy) void run("view");
+  }, 10000);
+  return () => {
+    stopped = true;
+    window.clearInterval(timer);
+    root.replaceChildren();
+    root.onkeydown = null;
+  };
+}

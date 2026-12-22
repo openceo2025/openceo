@@ -13186,6 +13186,49 @@
         "Only trusted same-origin PC owners may prepare copies",
         "Fresh capacity gates delivery, bounded drafts expire and answers return once"
       ]
+    },
+    {
+      "id": "CO-194",
+      "evidence": [
+        "Offline Chrome with recorded backend, 1200/860/390 widths, paused company refresh and peak one desk request. Owner mode, copy and attributed reply, Duet usage and running count. Fake office, parser and server tests."
+      ],
+      "status": "done",
+      "priority": 415,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-194"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0182-owner-conversation-delivery.md"],
+      "title": "Owner desktop panel for native conversation delivery",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-193"],
+      "outcome": "PC-only conversation authorization and a responsive owner desk",
+      "scope": ["PC conversation boundary, owner desk and fake UI tests"],
+      "non_goals": ["Connected PC receiver, real company or external requests"],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Owner can review, copy and return replies without publication privileges",
+        "Display actual activity, credit and reservations independently of office refresh"
+      ]
     }
   ]
 }

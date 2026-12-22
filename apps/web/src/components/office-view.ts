@@ -3,6 +3,7 @@
 import { createElement, useEffect, useRef } from "react";
 import type { ReactElement } from "react";
 import { callPage } from "@openceo/integration-company";
+import { mountConversationDesk } from "./conversation-desk.ts";
 import { CompanyClient } from "@openceo/integration-company/client";
 import {
   addressOfRoom,
@@ -183,6 +184,13 @@ function mountCompany(container: HTMLDivElement, target: string): () => void {
     >[0]["container"],
     window: window as unknown as Parameters<typeof mountOffice>[0]["window"],
     company: {
+      conversationDesk: (root, target) =>
+        mountConversationDesk(root as unknown as HTMLElement, target, (body) =>
+          client.nativeDesk(body),
+        ),
+      setConversations: async (on) => {
+        await client.nativeDesk({ on });
+      },
       watch: (onView, onError) =>
         client.watch(
           (view) => {
