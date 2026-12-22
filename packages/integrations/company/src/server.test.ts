@@ -696,3 +696,33 @@ test("a large answer goes gzipped to a browser that takes it; small ones and oth
   assert.equal(small.headers.get("content-type"), "application/json");
   assert.deepEqual(await small.json(), { ok: true });
 });
+test("manual desk refuses foreign origins, proxy, employee headers and unregistered loopback", async () => {
+  const { requireConversationOwner } = await import("./server.ts");
+  const origin = "http://localhost:3000";
+  const headers = {
+    host: "localhost:3000",
+    origin,
+    "sec-fetch-site": "same-origin",
+    "x-openceo-owner": "conversations",
+    "content-type": "application/json",
+  };
+  for (const extra of [
+    { origin: "" },
+    { origin: "http://localhost:3001" },
+    { "x-openceo-front": "1" },
+    { "x-forwarded-for": "192.0.2.1" },
+    { "sec-fetch-site": "cross-site" },
+    { authorization: "employee" },
+  ]) {
+    await assert.rejects(
+      requireConversationOwner(
+        at(origin, { method: "POST", headers: { ...headers, ...extra } }),
+      ),
+      /会社PC/u,
+    );
+  }
+  await assert.rejects(
+    requireConversationOwner(at(origin, { method: "POST", headers })),
+    /登録/u,
+  );
+});

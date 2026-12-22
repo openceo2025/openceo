@@ -17,7 +17,7 @@ import { RecordedBridge } from "./recorded.ts";
 import { BUILT_IN_RECORDINGS } from "./recordings.ts";
 
 type OutsideAgency = "chatgpt-dot" | "claude-duet";
-async function fixture(agency: OutsideAgency) {
+async function fixture(agency: OutsideAgency, manualConversations = false) {
   const root = await mkdtemp(join(tmpdir(), "outside-"));
   const mailbox = join(root, "受け箱");
   await mkdir(mailbox);
@@ -34,6 +34,7 @@ async function fixture(agency: OutsideAgency) {
       store,
       bridge,
       constitution: "内部資料",
+      manualConversations,
       outsideFolder: new OutsideFolder(root),
       now: () => new Date(time),
       settleMs: 1,
@@ -742,4 +743,150 @@ test("normal research, planning and documents remain assignable after switching 
   const mine = await assign(asker.name, "資料を作成して");
   assert.ok(mine.answered, mine.reason);
   await service.idle();
+});
+
+function manualDesk(f: Fixture, service = f.service) {
+  const target = {
+    employeeId: f.worker.id,
+    room: "main",
+    agency: f.hire.agency,
+  };
+  const call = (action: string, values: Record<string, unknown> = {}) =>
+    service.ownerConversation({ ...target, action, ...values });
+  const credit = {
+    nativeCodingOnly: true,
+    used: 1234,
+    limit: 50000,
+    resetsAt: "2026-01-04T00:00:00Z",
+    expiresAt: "2026-01-06T00:00:00Z",
+    day: "none",
+    source: "usage",
+  };
+  const observe = (values: Record<string, unknown> = {}) =>
+    call("observe", {
+      connected: true,
+      confirmed: true,
+      agents: [],
+      dedicated: credit,
+      ...values,
+    });
+  return { call, observe, credit };
+}
+for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
+  test(
+    agency + " owner desk drafts, isolated preview, claim and late reply",
+    async (t) => {
+      const f = await fixture(agency, true);
+      t.after(f.close);
+      const { service, worker, store, mailbox, bridge } = f;
+      const { asker, token } = await colleague(f);
+      const { call, observe, credit } = manualDesk(f);
+      await service.setConversations({ on: true });
+      const ask = () =>
+        service.askColleague(token, {
+          name: worker.name,
+          message: "調査の相談",
+        });
+      assert.match((await ask()).reason, /下書き/u);
+      const id = (await store.latestTurn(worker.id))!.id;
+      assert.match((await ask()).reason, /同じ依頼/u);
+      await assert.rejects(call("copy", { id, reviewed: true }));
+      await assert.rejects(call("view", { room: "wrong" }));
+      if (agency === "chatgpt-dot") {
+        const baseUrl = "https://chatgpt.com/dots/";
+        for (const url of [
+          baseUrl + "bad?x",
+          baseUrl + "x/y",
+          baseUrl + "x#more",
+          baseUrl + "x%2F",
+          "https://example.invalid/dots/a",
+        ])
+          await assert.rejects(call("link", { url }));
+        await call("link", { url: baseUrl + "example" });
+      } else {
+        await assert.rejects(
+          observe({ dedicated: { ...credit, source: "estimate" } }),
+        );
+        await observe({ dedicated: { ...credit, used: 50000 } });
+        assert.match(
+          (await service.talk(worker.id, { text: "追加" })).turn.error,
+          /残り0/u,
+        );
+        await assert.rejects(call("copy", { id, reviewed: true }));
+      }
+      await observe();
+      const again = f.boot(),
+        desk = manualDesk(f, again.service);
+      const panel = (await desk.call("view")).panel;
+      assert.equal(panel?.fresh, false);
+      assert.ok(panel?.last);
+      assert.equal(panel.items.length, 1);
+      await assert.rejects(desk.call("copy", { id, reviewed: true }));
+      await desk.observe();
+      await assert.rejects(desk.call("copy", { id, reviewed: false }));
+      const copy = (await desk.call("copy", { id, reviewed: true })).copy;
+      assert.ok(copy);
+      assert.match(copy, /固定指示[\s\S]*承認ではありません[\s\S]*調査の相談/u);
+      assert.ok(copy.includes(id));
+      assert.doesNotMatch(copy, /内部資料|https:\/\//u);
+      await assert.rejects(desk.call("copy", { id, reviewed: true }));
+      f.advance();
+      await again.service.deliverNotices();
+      await again.service.idle();
+      const text = "OpenCEO " + agency + " " + id + " 回答\n確認しました";
+      await assert.rejects(
+        desk.call("reply", { id, text: text.replace(id, "wrong") }),
+      );
+      await desk.call("reply", { id, text });
+      await again.service.idle();
+      await assert.rejects(desk.call("reply", { id, text }));
+      await again.service.deliverNotices();
+      await again.service.idle();
+      assert.equal(
+        (await store.turnsOf(asker.id)).filter(
+          (x) => x.noticeId === "outside-" + id,
+        ).length,
+        1,
+      );
+      const reply = await store.turn("outside-" + id);
+      assert.ok(reply);
+      assert.equal(reply.reply, "確認しました");
+      assert.equal(ownersOwnTurn(reply), false);
+      assert.deepEqual(await readdir(join(mailbox, "inbox")), []);
+      assert.ok(
+        bridge.started.every((r) => !r.prompt.includes("https://chatgpt.com")),
+      );
+    },
+  );
+}
+test("manual draft bounds, cancellation, expiry, quota and copy recovery", async (t) => {
+  const f = await fixture("chatgpt-dot", true);
+  t.after(f.close);
+  const { service, worker } = f,
+    { observe, call } = manualDesk(f);
+  await service.setConversations({ on: true });
+  const ask = async (text: string) =>
+    (await service.talk(worker.id, { text })).turn;
+  for (let i = 0; i < 10; i++)
+    assert.match((await ask("依頼" + String(i))).reply, /下書き/u);
+  assert.match((await ask("追加")).error, /上限/u);
+  const [first, second] = (await call("view")).panel!.items;
+  await call("cancel", { id: first!.id });
+  await call("link", { url: "https://chatgpt.com/dots/example" });
+  await observe({
+    agents: Array.from({ length: 5 }, () => ({
+      state: "running",
+      theme: null,
+    })),
+  });
+  assert.match((await ask("追加")).error, /5体/u);
+  await assert.rejects(call("copy", { id: second!.id, reviewed: true }));
+  await observe();
+  await call("copy", { id: second!.id, reviewed: true });
+  await call("unsent", { id: second!.id, confirmed: true });
+  f.advance();
+  await service.deliverNotices();
+  assert.ok(
+    (await call("view")).panel?.items.every((x) => x.state === "refused"),
+  );
 });

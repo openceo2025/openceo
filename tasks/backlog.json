@@ -13143,6 +13143,49 @@
         "Serialize reservations and reject unavailable capacity",
         "Deliver untrusted replies once and apply delegation policy on every run"
       ]
+    },
+    {
+      "id": "CO-193",
+      "evidence": [
+        "Owner desk tests cover address binding, draft bounds, restart, ID-bound late replies and access refusals."
+      ],
+      "status": "done",
+      "priority": 414,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-193"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0181-native-conversations.md"],
+      "title": "Private owner desk for manual native conversation delivery",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-192"],
+      "outcome": "Limit and review drafts, persist owner observations and return ID-bound answers",
+      "scope": ["Owner adapter, native ledger, owner route, fake tests"],
+      "non_goals": ["Office panel, connector, real sends"],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Only trusted same-origin PC owners may prepare copies",
+        "Fresh capacity gates delivery, bounded drafts expire and answers return once"
+      ]
     }
   ]
 }

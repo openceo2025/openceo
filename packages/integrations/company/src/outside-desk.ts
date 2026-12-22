@@ -24,11 +24,12 @@ export class OutsideDesk {
     now: () => Date,
     folder = new OutsideFolder(),
     forced = false,
+    manual = false,
   ) {
     this.store = store;
     this.now = now;
     this.folder = folder;
-    this.conversations = new Conversations(store, now, forced);
+    this.conversations = new Conversations(store, now, forced, manual);
   }
   serial<T>(action: () => Promise<T>): Promise<T> {
     const work = this.tail.then(action);

@@ -476,6 +476,7 @@ export const DEEPSEEK_ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic";
 
 export interface ServiceOptions {
   readonly nativeConversations?: boolean;
+  readonly manualConversations?: boolean;
   readonly outsideFolder?: OutsideFolder;
   readonly pollMailboxes?: boolean;
   readonly runTools?: RunTools;
@@ -928,6 +929,20 @@ export class CompanyService {
     return this.outside.serial(() => this.outside.conversations.set(on));
   }
   // Server-local only. Never export through the employee tools or HTTP.
+  async ownerConversation(body: unknown) {
+    this.refuseInChildRoom();
+    const answer = await this.outside.serial(() =>
+      this.outside.conversations.owner(body),
+    );
+    if (
+      body &&
+      typeof body === "object" &&
+      "action" in body &&
+      ["reply", "cancel", "unsent"].includes(String(body.action))
+    )
+      await this.deliverNotices();
+    return answer;
+  }
   conversationPort() {
     this.refuseInChildRoom();
     const c = this.outside.conversations;
@@ -956,6 +971,7 @@ export class CompanyService {
       this.now,
       options.outsideFolder,
       !options.child && options.nativeConversations === true,
+      !options.child && options.manualConversations === true,
     );
     this.startedAt = this.now().toISOString();
     this.timeZone = isTimeZone(options.timeZone)
@@ -1186,6 +1202,7 @@ export class CompanyService {
       ? {}
       : await this.store.teamColourSlots(teams.map((one) => one.id));
     const view: CompanyView = {
+      ...((await this.delegates()) ? { nativeConversations: true } : {}),
       name: company.name,
       employees,
       ...(rooms.length > 1 ? { rooms: await this.roomViews(rooms) } : {}),
@@ -11356,10 +11373,12 @@ export class CompanyService {
         return { answered: false, reply: "", reason: started.turn.error };
       if (isOutside(colleague.tool))
         return {
-          answered: true,
+          answered: !started.turn.reply.includes("下書き"),
           turnId: started.turn.id,
           reply: started.turn.reply + "回答が届いたら知らせます。",
-          reason: "",
+          reason: started.turn.reply.includes("下書き")
+            ? started.turn.reply
+            : "",
         };
       if (card) await this.takeHandoff(card, colleague);
       return {

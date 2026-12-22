@@ -422,6 +422,7 @@ export interface PermissionsView {
 }
 
 export interface CompanyView {
+  readonly nativeConversations?: boolean;
   readonly name: string;
   readonly employees: readonly EmployeeView[];
   /**

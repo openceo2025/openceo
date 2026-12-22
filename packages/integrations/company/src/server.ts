@@ -116,6 +116,7 @@ export function companyService(options?: {
       : undefined;
   const service = new CompanyService({
     nativeConversations: process.env["OPENCEO_NATIVE_CONVERSATIONS"] === "1",
+    manualConversations: true,
     pollMailboxes: true,
     ...(publicationReviews ? { publicationReviews } : {}),
     publisher:
@@ -998,4 +999,40 @@ function pythonHere(): string {
     python = "";
   }
   return python;
+}
+
+/** Manual delivery exposes private conversation material. Ordinary loopback
+ * trust is insufficient. Use the existing pre-paired device boundary. */
+export async function requireConversationOwner(request: Request) {
+  const host = request.headers.get("host");
+  const origin =
+    "http://localhost:" + String(portFrom("OPENCEO_WEB_PORT", 3000));
+  if (
+    childMode() ||
+    request.method !== "POST" ||
+    host !== new URL(origin).host ||
+    request.headers.get("origin") !== origin ||
+    request.headers.get("sec-fetch-site") !== "same-origin" ||
+    request.headers.get("x-openceo-owner") !== "conversations" ||
+    request.headers.has("authorization") ||
+    request.headers.has("forwarded") ||
+    request.headers.has(FRONT_HEADER) ||
+    (request.headers.has("x-forwarded-host") &&
+      request.headers.get("x-forwarded-host") !== host) ||
+    (request.headers.has("x-forwarded-for") &&
+      !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+        request.headers.get("x-forwarded-for") ?? "",
+      )) ||
+    (await accessOf(request, "pc")) instanceof ServiceRefusal
+  )
+    throw new ServiceRefusal("会社PCのオフィスで操作してください。", 403);
+  try {
+    await publicationOwner(request);
+  } catch (error) {
+    if (!(error instanceof ServiceRefusal)) throw error;
+    throw new ServiceRefusal(
+      "このPCのブラウザを登録し、会社を再起動してから操作してください。",
+      403,
+    );
+  }
 }
