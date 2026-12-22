@@ -13229,6 +13229,50 @@
         "Owner can review, copy and return replies without publication privileges",
         "Display actual activity, credit and reservations independently of office refresh"
       ]
+    },
+    {
+      "id": "CO-195",
+      "evidence": [
+        "Isolated in-memory Dot relay tests for fresh single claim, scoped late answer, full rejection, folder and seat integrity. ADR 0184 gives CLI steps."
+      ],
+      "status": "done",
+      "priority": 416,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-195"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": ["docs/decisions/0183-desktop-conversation-panel.md"],
+      "title": "One-request local Dot handoff",
+      "allowed_paths": [
+        "packages/integrations/company/**",
+        "apps/web/**",
+        "docs/**",
+        "README.md",
+        "tasks/backlog.json",
+        "scripts/dot-relay.mjs"
+      ],
+      "depends_on": ["CO-194"],
+      "outcome": "Explicit desktop activation and a narrow Dot-only relay",
+      "scope": ["Dot relay, desktop control and isolated tests"],
+      "non_goals": ["Live connections, delegation or external operations"],
+      "invariants": ["INV-008", "INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "One fresh draft at most per claim with exact recipient and reply binding",
+        "Reject stale or full activity and keep PC tasks separate"
+      ]
     }
   ]
 }

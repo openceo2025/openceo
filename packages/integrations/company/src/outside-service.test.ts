@@ -1,3 +1,6 @@
+import { duplexPair } from "node:stream";
+import { exchange, serveOne } from "./dot-relay.ts";
+import type { Listen, Dispatch } from "./dot-relay.ts";
 import assert from "node:assert/strict";
 import {
   mkdir,
@@ -9,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { CompanyService, ownersOwnTurn } from "./service.ts";
 import { CompanyStore } from "./store.ts";
 import { OutsideFolder } from "./outside-folder.ts";
@@ -17,7 +20,11 @@ import { RecordedBridge } from "./recorded.ts";
 import { BUILT_IN_RECORDINGS } from "./recordings.ts";
 
 type OutsideAgency = "chatgpt-dot" | "claude-duet";
-async function fixture(agency: OutsideAgency, manualConversations = false) {
+async function fixture(
+  agency: OutsideAgency,
+  manualConversations = false,
+  dotListener?: Listen,
+) {
   const root = await mkdtemp(join(tmpdir(), "outside-"));
   const mailbox = join(root, "受け箱");
   await mkdir(mailbox);
@@ -35,6 +42,7 @@ async function fixture(agency: OutsideAgency, manualConversations = false) {
       bridge,
       constitution: "内部資料",
       manualConversations,
+      ...(dotListener ? { dotListener } : {}),
       outsideFolder: new OutsideFolder(root),
       now: () => new Date(time),
       settleMs: 1,
@@ -74,8 +82,8 @@ async function fixture(agency: OutsideAgency, manualConversations = false) {
     worker,
     hire,
     calls,
-    advance() {
-      time += 86400000;
+    advance(ms = 86400000) {
+      time += ms;
     },
     async close() {
       await service.idle();
@@ -889,4 +897,170 @@ test("manual draft bounds, cancellation, expiry, quota and copy recovery", async
   assert.ok(
     (await call("view")).panel?.items.every((x) => x.state === "refused"),
   );
+});
+
+async function fakeDot(t: TestContext, agency: OutsideAgency = "chatgpt-dot") {
+  let handle: Dispatch = async () => {
+    throw Error("no listener");
+  };
+  const f = await fixture(agency, true, async (_id, h) => {
+    handle = h;
+    return () => {};
+  });
+  t.after(f.close);
+  const folder = join(f.mailbox, "..", "relay");
+  await mkdir(folder);
+  const { call } = manualDesk(f);
+  await f.service.setConversations({ on: true });
+  const start = () => call("relay", { confirmed: true, folder });
+  const path = join(folder, "openceo-dot.local");
+  async function send(action: string, id?: string, payload?: unknown) {
+    return (await exchange(folder, { action, id, payload }, () => {
+      const [client, server] = duplexPair();
+      serveOne(server, handle);
+      return client;
+    })) as {
+      ok: boolean;
+      state?: string;
+      body?: string;
+      id?: string;
+      active?: number;
+    };
+  }
+  const observe = (at: string, n = 0) =>
+    send("observe", undefined, {
+      agency,
+      at,
+      agents: [
+        ...Array.from({ length: n }, () => ({
+          state: "running",
+          theme: "調査",
+        })),
+        { state: "waiting" },
+        { state: "completed" },
+      ],
+      pcTasks: [{ state: "running", theme: "別枠", model: "fake" }],
+    });
+  return {
+    f,
+    folder,
+    call,
+    start,
+    path,
+    send,
+    observe,
+    invalid: () => handle({ key: "wrong", body: { action: "peek" } }),
+  };
+}
+test("Dot relay is one scoped claim, separate from PC activity and owner copies", async (t) => {
+  const { f, call, start, path, send, observe, invalid } = await fakeDot(t);
+  const { asker, token } = await colleague(f);
+  await call("link", { url: "https://chatgpt.com/dots/example" });
+  await start();
+  await assert.rejects(invalid());
+  assert.equal((await send("peek")).state, "empty");
+  assert.equal((await send("publish")).ok, false);
+  await f.service.askColleague(token, {
+    name: f.worker.name,
+    message: "計画の相談",
+  });
+  const id = (await send("peek")).id!;
+  assert.ok(id);
+  assert.equal((await send("take", id)).ok, false);
+  assert.equal((await observe("2026-01-01T00:00:00Z", 4)).active, 4);
+  const panel = (await call("view")).panel!;
+  assert.equal(panel.pc, 1);
+  assert.equal(panel.relay, true);
+  assert.equal(panel.active, 4);
+  await assert.rejects(call("copy", { id, reviewed: true }));
+  f.advance(60000);
+  assert.equal((await send("take", id)).ok, false);
+  await observe("2026-01-01T00:01:00Z", 4);
+  const replies = await Promise.all([send("take", id), send("take", id)]);
+  assert.deepEqual(
+    replies.filter((r) => r.ok).map((r) => r.body),
+    ["計画の相談"],
+  );
+  assert.doesNotMatch(JSON.stringify(replies), /https:|内部資料/u);
+  const address = { agency: "chatgpt-dot", id };
+  assert.equal(
+    (await send("accept", id, { ...address, action: "accept" })).ok,
+    false,
+  );
+  f.advance(1000);
+  await observe("2026-01-01T00:01:01Z", 4);
+  assert.equal(
+    (await send("accept", id, { ...address, action: "accept" })).ok,
+    true,
+  );
+  assert.equal((await call("view")).panel!.reserved, 1);
+  const reply = { ...address, action: "answer", answer: "確認しました" };
+  assert.equal((await send("answer", id, { ...reply, id: "other" })).ok, false);
+  assert.equal(
+    (await send("answer", id, { ...reply, agency: "claude-duet" })).ok,
+    false,
+  );
+  f.advance();
+  await f.service.deliverNotices();
+  await f.service.idle();
+  assert.equal((await send("status", id)).state, "unknown");
+  assert.equal((await send("answer", id, reply)).ok, true);
+  assert.equal((await send("answer", id, reply)).ok, false);
+  await f.service.idle();
+  assert.equal(
+    (await f.store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    ).length,
+    1,
+  );
+  assert.equal((await f.store.turn("outside-" + id))?.reply, reply.answer);
+  assert.equal(
+    (await manualDesk(f, f.boot().service).call("view")).panel!.relay,
+    false,
+  );
+  assert.doesNotMatch(
+    await readFile(path, "utf8"),
+    /相談|確認しました|https:/u,
+  );
+  await call("disconnect", { confirmed: true });
+  await assert.rejects(send("peek"));
+});
+test("Dot relay full report refuses outstanding colleague drafts before disclosure", async (t) => {
+  const { f, start, observe, send, call } = await fakeDot(t);
+  const { token, asker } = await colleague(f);
+  await start();
+  const ask = () =>
+    f.service.askColleague(token, { name: f.worker.name, message: "相談" });
+  await ask();
+  const id = (await send("peek")).id!;
+  await observe("2026-01-01T00:00:00Z", 5);
+  await f.service.idle();
+  assert.equal((await send("take", id)).ok, false);
+  assert.match((await ask()).reason, /5体/u);
+  assert.match((await call("view")).panel!.items[0]!.error, /5体/u);
+  assert.equal(
+    (await f.store.turnsOf(asker.id)).filter(
+      (x) => x.noticeId === "outside-" + id,
+    ).length,
+    1,
+  );
+});
+test("Dot relay rejects wrong seat, unsafe folders, substitution and stale handles", async (t) => {
+  const duet = await fakeDot(t, "claude-duet");
+  await assert.rejects(duet.start());
+  const { f, folder, path, start, send, call, observe } = await fakeDot(t);
+  for (const p of [f.mailbox, folder + "/../relay", "../bad"])
+    await assert.rejects(call("relay", { folder: p, confirmed: true }));
+  await start();
+  await observe("2026-01-01T00:00:00Z");
+  const { id } = (await f.service.talk(f.worker.id, { text: "確認" })).turn;
+  assert.equal((await send("take", id)).ok, true);
+  assert.equal(
+    (await send("refuse", id, { agency: "chatgpt-dot", id, action: "refuse" }))
+      .ok,
+    true,
+  );
+  const { link } = await import("node:fs/promises");
+  await link(path, join(folder, "copy"));
+  await assert.rejects(send("peek"));
 });

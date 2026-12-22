@@ -4,6 +4,7 @@ import {
   type Conversations,
 } from "./conversations.ts";
 import { OutsideDesk } from "./outside-desk.ts";
+import { bindDot, directory, type Listen } from "./dot-relay.ts";
 import type { OutsideFolder } from "./outside-folder.ts";
 import { sensitive } from "./outside.ts";
 import {
@@ -478,6 +479,7 @@ export interface ServiceOptions {
   readonly nativeConversations?: boolean;
   readonly manualConversations?: boolean;
   readonly outsideFolder?: OutsideFolder;
+  readonly dotListener?: Listen;
   readonly pollMailboxes?: boolean;
   readonly runTools?: RunTools;
   /** The owner's shared publication desk; absent in the child and offline previews. */
@@ -929,10 +931,29 @@ export class CompanyService {
     return this.outside.serial(() => this.outside.conversations.set(on));
   }
   // Server-local only. Never export through the employee tools or HTTP.
+  private readonly dotListener: Listen | undefined;
   async ownerConversation(body: unknown) {
     this.refuseInChildRoom();
     const answer = await this.outside.serial(() =>
-      this.outside.conversations.owner(body),
+      this.outside.conversations.owner(body, async (folder, handle) => {
+        await directory(folder);
+        await this.outside.validateRelay(folder);
+        return bindDot(
+          folder,
+          async (input) => {
+            const reply = await this.outside.serial(() => handle(input));
+            if (
+              input &&
+              typeof input === "object" &&
+              "action" in input &&
+              ["observe", "refuse", "answer"].includes(String(input.action))
+            )
+              await this.deliverNotices().catch(() => undefined);
+            return reply;
+          },
+          this.dotListener,
+        );
+      }),
     );
     if (
       body &&
@@ -962,6 +983,7 @@ export class CompanyService {
     this.publisher = options.child ? null : (options.publisher ?? null);
     this.store = options.store;
     this.bridge = options.bridge;
+    this.dotListener = options.dotListener;
     this.constitution = options.constitution;
     this.ttl = options.capabilityTtlMs ?? 20_000;
     this.settleMs = options.settleMs ?? 250;

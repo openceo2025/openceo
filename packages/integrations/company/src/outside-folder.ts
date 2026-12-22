@@ -52,7 +52,7 @@ export class OutsideFolder {
   constructor(boundary?: string) {
     this.boundary = boundary;
   }
-  async prepare(path: string, excluded: readonly string[]) {
+  async validate(path: string, excluded: readonly string[]) {
     check(
       isAbsolute(path) &&
         !/^[/\\]{2}/u.test(path) &&
@@ -73,6 +73,10 @@ export class OutsideFolder {
       check(!(await statIfPresent(join(dir, ".git"))));
       if (dir === dirname(dir)) break;
     }
+    return root;
+  }
+  async prepare(path: string, excluded: readonly string[]) {
+    const root = await this.validate(path, excluded);
     check(
       (await readdir(root)).every(
         (name) => name === "inbox" || name === "outbox",

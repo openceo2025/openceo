@@ -317,9 +317,37 @@ export function mountConversationDesk(
   );
   url.hidden = true;
   actions.append(url);
+  const relay = fold("接続PCから親Dotへ1件だけ渡す");
+  const folder = input(relay, "非共有の空フォルダ（毎回新しい絶対パス）");
+  const open = button("この席で窓口を開く", () => {
+    if (
+      window.confirm(
+        "このフォルダにアクセスできる担当に、下書き1件の受け取りと本人申告の取次ぎを許可しますか？",
+      )
+    )
+      void run("relay", { confirmed: true, folder: folder.value.trim() });
+  });
+  const close = button(
+    "PC窓口を閉じる",
+    () => void run("disconnect", { confirmed: true }),
+  );
+  relay.append(
+    el(
+      "small",
+      "受渡担当の判断・実装は禁止。親Dotが確認・判断します。閉じると再取得できません。未解決の回答は社長がIDを照合してください。",
+    ),
+    open,
+    close,
+  );
+  if (dot) actions.append(relay);
   let key = "";
   let replyAfterRefresh: Record<string, unknown> | undefined;
   function draw(p: Panel) {
+    open.hidden = folder.disabled = form.hidden = Boolean(p.relay);
+    close.hidden = !p.relay;
+    relay.querySelector("summary")!.textContent = p.relay
+      ? "PC窓口を開いています・1件限定"
+      : "接続PCから親Dotへ1件だけ渡す";
     const o = p.last,
       c = o?.dedicated;
     const title = el(
@@ -338,7 +366,13 @@ export function mountConversationDesk(
           ? "　PC Codex " + (p.pc === null ? unknown : p.pc + "件") + "（別枠）"
           : ""),
     );
-    const why = el("p", p.reason || "受付可能・コピー時に再確認");
+    const why = el(
+      "p",
+      p.reason ||
+        (p.relay
+          ? "窓口で受付可能・受取時に再確認"
+          : "受付可能・コピー時に再確認"),
+    );
     why.className = p.reason ? "needs" : "ready";
     const checked = el(
       "small",
@@ -392,6 +426,21 @@ export function mountConversationDesk(
       ...(dot ? [["PC Codex", o?.pcTasks] as const] : []),
     ] as const) {
       details.append(el("b", label));
+      if (rows)
+        details.append(
+          el(
+            "p",
+            ["waiting", "running", "completed"]
+              .map(
+                (s, i) =>
+                  ["準備中", "稼働中", "完了"][i] +
+                  " " +
+                  rows.filter((r) => r.state === s).length +
+                  "件",
+              )
+              .join("　"),
+          ),
+        );
       if (!rows?.length) details.append(el("p", rows ? "0件" : unknown));
       for (const row of rows ?? [])
         details.append(
@@ -407,8 +456,8 @@ export function mountConversationDesk(
     }
     status.append(why, checked, details);
     if (p.url) status.append(link("本人の会話を開く", p.url));
-    url.hidden = !dot || Boolean(p.url);
-    const next = JSON.stringify([p.reason, p.items, p.url]);
+    url.hidden = !dot || Boolean(p.url) || Boolean(p.relay);
+    const next = JSON.stringify([p.reason, p.items, p.url, p.relay]);
     if (key === next) return;
     key = next;
     const previous = new Map(
@@ -438,6 +487,7 @@ export function mountConversationDesk(
           )
             void run("copy", { id, reviewed: true });
         });
+        copy.hidden = Boolean(p.relay);
         copy.disabled = Boolean(p.reason);
         d.append(
           copy,
@@ -446,7 +496,10 @@ export function mountConversationDesk(
               void run("cancel", { id });
           }),
         );
-      } else if (["claimed", "unknown", "accepted"].includes(job.state)) {
+      } else if (
+        !p.relay &&
+        ["claimed", "unknown", "accepted"].includes(job.state)
+      ) {
         const answer = area(
           d,
           "ID付きの返信を貼り付け",

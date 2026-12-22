@@ -39,7 +39,13 @@ export class OutsideDesk {
     );
     return work;
   }
+  async validateRelay(path: string) {
+    return this.folder.validate(path, await this.excluded());
+  }
   async prepare(path: string) {
+    return this.folder.prepare(path, await this.excluded());
+  }
+  private async excluded() {
     const excluded = [
       ...(this.store.dataDir ? [this.store.dataDir] : []),
       ...(await this.store.projects()).map((p) => p.folder),
@@ -47,7 +53,7 @@ export class OutsideDesk {
         p.mailbox ? [p.mailbox] : [],
       ),
     ];
-    return this.folder.prepare(path, excluded);
+    return excluded;
   }
   private async requests() {
     return requestsFrom(await this.store.companyRecord("outside-requests"));

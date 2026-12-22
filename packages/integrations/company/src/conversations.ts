@@ -1,3 +1,4 @@
+import type { Dispatch } from "./dot-relay.ts";
 import type { HiredEmployee } from "@openceo/domain";
 import type { CompanyRecords } from "./records.ts";
 import type { TurnView } from "./types.ts";
@@ -205,6 +206,7 @@ export class Conversations {
     )
       throw new ServiceRefusal("環境指定または未解決の依頼があります。");
     await this.save({ ...data, on });
+    this.stopRelay();
     this.observations.clear();
     return { on };
   }
@@ -585,7 +587,150 @@ export class Conversations {
       ).length
     );
   }
-  async owner(body: unknown) {
+  private relay?: { target: Target; close: () => void; id?: string };
+  private stopRelay() {
+    this.relay?.close();
+    delete this.relay;
+    this.observations.delete("chatgpt-dot");
+  }
+  private async receive(target: Target, body: unknown) {
+    const session = this.relay;
+    if (
+      !session ||
+      session.target !== target ||
+      !(await this.enabled()) ||
+      !matches(await this.store.employee(target.employeeId), target) ||
+      (await this.store.onLeave()).includes(target.employeeId)
+    )
+      return { ok: false };
+    const data = await this.read(),
+      desk = data.desks?.find((x) => same(x, target));
+    if (!desk) return { ok: false };
+    const args = fields(body),
+      action = args["action"],
+      id = args["id"];
+    if (Object.keys(args).some((k) => !["action", "id", "payload"].includes(k)))
+      return { ok: false };
+    const jobs = data.jobs.filter((x) => same(x, target));
+    if (action === "observe") {
+      this.observations.delete(target.agency);
+      const payload = fields(args["payload"]),
+        at = utc(payload["at"]);
+      if (
+        payload["agency"] !== "chatgpt-dot" ||
+        !at ||
+        Date.parse(at) > this.now().getTime() ||
+        this.now().getTime() - Date.parse(at) >= 60000 ||
+        (desk.last && Date.parse(at) <= Date.parse(desk.last.at))
+      )
+        return { ok: false };
+      const sample = {
+        ...target,
+        at,
+        source: "親Dot の申告・PC窓口",
+        connected: true,
+        agents: ownerRows(payload["agents"]),
+        pcTasks: ownerRows(payload["pcTasks"]),
+      };
+      await this.observe(sample);
+      desk.last = sample;
+      const full = (running(sample.agents)?.length ?? 0) >= 5;
+      if (full)
+        for (const j of jobs)
+          if (
+            j.state === "draft" ||
+            (j.id === session.id &&
+              j.state === "claimed" &&
+              j.deadline > this.now().toISOString())
+          )
+            refuse(j, "dot は稼働5体です。");
+      try {
+        await this.save(data);
+      } catch (e) {
+        this.observations.delete(target.agency);
+        throw e;
+      }
+      return {
+        ok: true,
+        active: running(sample.agents)?.length ?? null,
+        reason: this.check(target, data.jobs),
+      };
+    }
+    if (action === "peek") {
+      if (session.id) return { ok: true, state: "claimed", id: session.id };
+      const first = jobs.find(
+        (j) => j.state === "draft" && j.deadline > this.now().toISOString(),
+      );
+      return first
+        ? { ok: true, state: "draft", id: first.id }
+        : { ok: true, state: "empty" };
+    }
+    const job = jobs.find((j) => j.id === id);
+    if (!job) return { ok: false };
+    if (action === "take") {
+      if (session.id || job.state !== "draft" || this.check(target, data.jobs))
+        return { ok: false };
+      const packet = await this.claim({ ...target, id: job.id }, true);
+      if (!packet) return { ok: false };
+      session.id = packet.id;
+      if (this.check(target, data.jobs, job.id)) return { ok: false };
+      this.observations.delete(target.agency);
+      return {
+        ok: true,
+        id: packet.id,
+        agency: "chatgpt-dot",
+        instructions:
+          "受渡担当は判断・実装をせず、同じ親Dotにだけ渡すこと。親Dotは既存の固定指示を守り、対象・権限・空きを照合してから受理してください。" +
+          packet.instructions,
+        body: packet.body,
+      };
+    }
+    if (session.id !== job.id) return { ok: false };
+    if (action === "status")
+      return {
+        ok: true,
+        id,
+        state:
+          (job.state === "claimed" || job.state === "accepted") &&
+          job.deadline <= this.now().toISOString()
+            ? "unknown"
+            : job.state,
+      };
+    const payload = fields(args["payload"]);
+    if (
+      payload["id"] !== id ||
+      payload["agency"] !== "chatgpt-dot" ||
+      payload["action"] !== action ||
+      (await this.invalid(job, await this.store.turn(job.id), true))
+    )
+      return { ok: false };
+    const address = { ...target, id: job.id };
+    if (
+      action === "accept" &&
+      job.state === "claimed" &&
+      job.deadline > this.now().toISOString() &&
+      !this.check(target, data.jobs, job.id)
+    )
+      return { ok: await this.result({ ...address, state: "accepted" }) };
+    if (action === "refuse")
+      return { ok: await this.result({ ...address, state: "refused" }) };
+    const answer = payload["answer"];
+    if (
+      action === "answer" &&
+      typeof answer === "string" &&
+      (job.state === "accepted" ||
+        job.state === "unknown" ||
+        (job.state === "claimed" && job.deadline <= this.now().toISOString()))
+    )
+      return {
+        ok: await this.result({ ...address, state: "answered", answer }),
+      };
+    return { ok: false };
+  }
+  async owner(
+    body: unknown,
+    openRelay?: (folder: string, handle: Dispatch) => Promise<() => void>,
+  ) {
     const args = fields(body);
     if (
       !this.manual ||
@@ -619,7 +764,39 @@ export class Conversations {
       };
     }
     const action = args["action"];
-    if (action === "link" || action === "observe") {
+    if (action === "relay" || action === "disconnect") {
+      if (
+        p.agency !== "chatgpt-dot" ||
+        args["confirmed"] !== true ||
+        desks.some((x) => x.agency === p.agency && !same(x, target))
+      )
+        throw new ServiceRefusal("Dot 本人の席を確認してください。");
+      if (action === "disconnect") this.stopRelay();
+      else {
+        const folder = args["folder"];
+        if (!openRelay || this.relay || typeof folder !== "string")
+          throw new ServiceRefusal("窓口と専用フォルダを確認してください。");
+        if (!desks.includes(desk)) desks.push(desk);
+        await this.save(data);
+        try {
+          const close = await openRelay(folder, (body) =>
+            this.receive(target, body),
+          );
+          this.observations.delete(p.agency);
+          this.relay = { target, close };
+        } catch {
+          throw new ServiceRefusal(
+            "空の専用フォルダとWindowsの窓口を確認してください。",
+          );
+        }
+      }
+    } else if (
+      this.relay &&
+      same(target, this.relay.target) &&
+      ["observe", "link", "copy", "unsent", "reply"].includes(String(action))
+    )
+      throw new ServiceRefusal("先にPC窓口を閉じてください。");
+    else if (action === "link" || action === "observe") {
       if (desks.some((x) => x.agency === p.agency && !same(x, target)))
         throw new ServiceRefusal("この会話は別の席で使用中です。");
       if (!desks.includes(desk)) desks.push(desk);
@@ -725,10 +902,12 @@ export class Conversations {
       Date.parse(live.at) <= this.now().getTime() &&
       this.now().getTime() - Date.parse(live.at) < 60000,
     );
+    const relay = this.relay !== undefined && same(this.relay.target, target);
     const last = desk.last;
     const count = running(last?.agents)?.length ?? null;
     return {
       panel: {
+        relay,
         url: desk.url,
         items,
         last: last ?? null,
@@ -736,11 +915,14 @@ export class Conversations {
         pc: running(last?.pcTasks)?.length ?? null,
         reserved: this.reservations(last, jobs) - (count ?? 0),
         fresh,
-        reason: !desk.url
-          ? "普段の会話URLを登録してください。"
-          : !fresh
-            ? "本人の最新の状況を確認してください。"
-            : this.check(target, updated.jobs),
+        reason:
+          relay && this.relay?.id
+            ? "PC窓口で1件確保済みです。"
+            : !desk.url && !relay
+              ? "普段の会話URLを登録してください。"
+              : !fresh
+                ? "本人の最新の状況を確認してください。"
+                : this.check(target, updated.jobs),
       },
     };
   }
