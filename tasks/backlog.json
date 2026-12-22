@@ -14153,6 +14153,53 @@
         "Separate not shown from unknown, none and exhausted",
         "Never use the display record to authorize, refuse or change work"
       ]
+    },
+    {
+      "id": "CO-214",
+      "evidence": [
+        "Both READMEs and the historical survey point to the current handoff and explain the limits of one reported trial."
+      ],
+      "status": "done",
+      "priority": 435,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-214"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0196-duet-window.md",
+        "docs/decisions/0199-duet-window-display.md",
+        "docs/decisions/0200-duet-eligibility.md",
+        "docs/decisions/0201-duet-display-usage.md"
+      ],
+      "title": "Align Duet guides with the operator-assisted handoff",
+      "allowed_paths": [
+        "README.md",
+        "README.ja.md",
+        "docs/development/duet-through-openceo.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-213"],
+      "outcome": "Owners can distinguish native Duet handoff from the legacy mailbox",
+      "scope": ["README guidance and introduction to the historical survey"],
+      "non_goals": ["Code, configuration, live operation and automation"],
+      "invariants": ["INV-017", "INV-018", "INV-019"],
+      "acceptance_criteria": [
+        "Link ADRs 0196, 0199, 0200 and 0201 and preserve the old investigation",
+        "Distinguish operator observations from automatic execution, authorization and offline tests"
+      ]
     }
   ]
 }
