@@ -50,6 +50,7 @@ import {
   type PostingRecordDraft,
 } from "./posting-memory.ts";
 import type { ArtifactSetting } from "./room-settings.ts";
+import type { ToolTrial, ToolTrialDraft } from "./tool-trials.ts";
 import {
   isIfLate,
   isRepeat,
@@ -688,6 +689,13 @@ export interface CompanyRecords {
     id: string,
     record: PostingRecordDraft,
   ): Promise<PostingRecord>;
+  /** Every model trial the company recorded, oldest first (ADR 0181). */
+  toolTrials(): Promise<ToolTrial[]>;
+  /**
+   * Adds one trial with the next seq. A trial whose id is already there is
+   * returned as it is.
+   */
+  addToolTrial(draft: ToolTrialDraft): Promise<ToolTrial>;
   /** How each employee's conversation goes on, by id (ADR 0129). */
   conversationModes(): Promise<Record<string, ConversationMode>>;
   setConversationMode(id: string, mode: ConversationMode): Promise<void>;
@@ -1021,6 +1029,22 @@ export class MemoryRecords implements CompanyRecords {
     const record = { ...draft, seq: lastSeq(records) + 1 } as PostingRecord;
     this.postingKept.set(id, [...records, record]);
     return record;
+  }
+
+  private trialsKept: ToolTrial[] = [];
+
+  async toolTrials(): Promise<ToolTrial[]> {
+    return [...this.trialsKept];
+  }
+
+  async addToolTrial(draft: ToolTrialDraft): Promise<ToolTrial> {
+    const existing = this.trialsKept.find((one) => one.id === draft.id);
+    if (existing) return existing;
+    const seq =
+      this.trialsKept.reduce((most, one) => Math.max(most, one.seq), 0) + 1;
+    const trial: ToolTrial = { ...draft, seq };
+    this.trialsKept = [...this.trialsKept, trial];
+    return trial;
   }
   private read: string[] = [];
 

@@ -157,6 +157,9 @@ test("the colleague tools call the company with the run's token and pass the ans
         "note_post_experience",
         "record_post_result",
         "write_posting_principles",
+        // Trials of newer models (ADR 0181).
+        "record_tool_trial",
+        "read_tool_trials",
         "note_my_wait",
         "clear_my_wait",
         "ask_owner",

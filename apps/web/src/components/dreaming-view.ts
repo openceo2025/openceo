@@ -90,6 +90,11 @@ function TopBar(): ReactElement {
       "権限と予定 →",
     ),
     h(
+      "a",
+      { className: "org-back", href: "/improvement-loops" },
+      "改善ループ →",
+    ),
+    h(
       "p",
       { className: "org-lead" },
       "発信する社員が、自分の投稿の記録から学んだこと（dreaming）。アカウントごとに KPI と原則が別々です。",

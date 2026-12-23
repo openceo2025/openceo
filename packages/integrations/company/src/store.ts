@@ -95,6 +95,11 @@ import { isPage, type Page } from "./pages.ts";
 import { DUTIES_KEPT, isDuty, type Duty } from "./duties.ts";
 import { isWorkState, type WorkState } from "./work-state.ts";
 import {
+  isToolTrial,
+  type ToolTrial,
+  type ToolTrialDraft,
+} from "./tool-trials.ts";
+import {
   isConversationMode,
   isTurnMeasure,
   type ConversationMode,
@@ -150,6 +155,7 @@ export type {
  *     employees/<id>/memory.jsonl   what was said, oldest first, never edited
  *     employees/<id>/posting-experience.jsonl  posts, numbers and passes (ADR 0131)
  *     posting-profiles.json          each poster's account and KPI (ADR 0131)
+ *     tool-trials.jsonl              models tried against the ones in use (ADR 0181)
  *     employees/<id>/session.json   the provider conversation to resume
  *     employees/<id>/resting.json   why they sleep, and when they may wake
  *     employees/<id>/usage.json     token totals
@@ -174,6 +180,8 @@ export class CompanyStore implements CompanyRecords {
   private colourWrite: Promise<void> = Promise.resolve();
   /** Posting records, one employee's writes at a time (ADR 0131). */
   private readonly postingWrites = new Map<string, Promise<unknown>>();
+  /** Tool trials, one write at a time for the whole company (ADR 0181). */
+  private toolTrialWrite: Promise<unknown> = Promise.resolve();
   private postingProfileWrite: Promise<void> = Promise.resolve();
 
   constructor(
@@ -679,6 +687,39 @@ export class CompanyStore implements CompanyRecords {
       id,
       run.catch(() => undefined),
     );
+    return await run;
+  }
+
+  /**
+   * Every model trial the company recorded, oldest first (ADR 0181). Lines
+   * cut short by a crash are skipped.
+   */
+  async toolTrials(): Promise<ToolTrial[]> {
+    return (await readLines(join(this.root, "tool-trials.jsonl"))).filter(
+      isToolTrial,
+    );
+  }
+
+  /**
+   * Appends one trial with the next seq, and never the same id twice. Writes
+   * go one at a time, so two trials recorded together cannot share a seq.
+   */
+  async addToolTrial(draft: ToolTrialDraft): Promise<ToolTrial> {
+    const run = this.toolTrialWrite.then(async () => {
+      const trials = await this.toolTrials();
+      const existing = trials.find((one) => one.id === draft.id);
+      if (existing) return existing;
+      const seq = trials.reduce((most, one) => Math.max(most, one.seq), 0) + 1;
+      const trial: ToolTrial = { ...draft, seq };
+      await mkdir(this.root, { recursive: true });
+      await appendFile(
+        join(this.root, "tool-trials.jsonl"),
+        `${JSON.stringify(trial)}\n`,
+        "utf8",
+      );
+      return trial;
+    });
+    this.toolTrialWrite = run.catch(() => undefined);
     return await run;
   }
 

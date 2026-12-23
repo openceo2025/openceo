@@ -197,6 +197,12 @@ import {
   toolkitLines,
   toolkitReading,
 } from "./toolkit.ts";
+import {
+  toolTrialFrom,
+  toolTrialsView,
+  type ToolTrialsView,
+} from "./tool-trials.ts";
+import { improvementView, type ImprovementView } from "./improvement-view.ts";
 import { requestList, type RequestsView } from "./request-list.ts";
 import {
   EVERYBODY,
@@ -7162,6 +7168,117 @@ export class CompanyService {
   }
 
   /**
+   * The owner's improvement screen (ADR 0181): the tools' versions at the
+   * last start, the trials of newer models, each poster's templates and what
+   * it tries next, and the accounts with their KPIs. Read-only.
+   */
+  async improvementView(): Promise<ImprovementView> {
+    this.refuseInChildRoom();
+    const [profiles, everybody, organization, toolkit, trials] =
+      await Promise.all([
+        this.store.postingProfiles(),
+        this.store.employees(),
+        this.store.organization(),
+        this.store.companyRecord("toolkit"),
+        this.toolTrialsReading(),
+      ]);
+    const content = [];
+    for (const one of everybody) {
+      const profile = profiles[one.id] ?? null;
+      const records = await this.store.postingRecords(one.id);
+      if (profile === null && records.length === 0) continue;
+      const view = postingMemoryView({
+        profile,
+        records,
+        now: this.now(),
+        timeZone: this.timeZone,
+      });
+      content.push({
+        id: one.id,
+        name: one.name,
+        title: organization.roles[one.id]?.title ?? "",
+        account: profile?.account ?? "",
+        kpi: profile?.kpi ?? null,
+        goal: profile?.goal ?? "",
+        principlesVersion: view.principles?.version ?? null,
+        principlesAt: view.principles?.at ?? null,
+        tryNext: view.principles?.tryNext ?? [],
+        templates: view.templates,
+        posts: view.counts.posts,
+        unmeasured: view.counts.unmeasured,
+      });
+    }
+    return improvementView({
+      toolkit: isToolkitSnapshot(toolkit) ? toolkit : null,
+      trials,
+      content,
+      at: this.now().toISOString(),
+      timeZone: this.timeZone,
+    });
+  }
+
+  /**
+   * An employee records a trial of a newer model against the one in use
+   * (ADR 0181). A record for the next trial and the owner: nothing about the
+   * company's models, settings or keys changes because of it.
+   */
+  async recordToolTrialFor(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    this.refuseInChildRoom();
+    const caller = await this.requireEmployee(await this.requireCaller(token));
+    const draft = toolTrialFrom(
+      args,
+      caller.id,
+      this.now().toISOString(),
+      globalThis.crypto.randomUUID(),
+    );
+    if ("problem" in draft) return { recorded: false, reason: draft.problem };
+    const trial = await this.store.addToolTrial(draft);
+    return {
+      recorded: true,
+      id: trial.id,
+      seq: trial.seq,
+      next:
+        trial.verdict === "switch"
+          ? "入れ替えるかどうかは社長が決めます。ask_owner で1問だけ聞いてください（既定は「今のまま」）。答えがあるまで、何も入れ替えません。"
+          : "記録しました。何も入れ替えていません。",
+    };
+  }
+
+  /** The company's model trials, newest first, for an employee (ADR 0181). */
+  async readToolTrialsFor(
+    token: unknown,
+    args: Record<string, unknown>,
+  ): Promise<ToolTrialsView> {
+    this.refuseInChildRoom();
+    await this.requireEmployee(await this.requireCaller(token));
+    return await this.toolTrialsReading(args);
+  }
+
+  private async toolTrialsReading(
+    args: Record<string, unknown> = {},
+  ): Promise<ToolTrialsView> {
+    const [trials, everybody] = await Promise.all([
+      this.store.toolTrials(),
+      this.store.employees(),
+    ]);
+    const names = new Map(everybody.map((one) => [one.id, one.name]));
+    const before = args["before"];
+    return toolTrialsView({
+      trials,
+      nameOf: (id) => names.get(id) ?? "",
+      ...(typeof before === "number" && Number.isSafeInteger(before)
+        ? { before }
+        : {}),
+      ...(typeof args["purpose"] === "string"
+        ? { purpose: args["purpose"] }
+        : {}),
+    });
+  }
+
+  /**
    * An employee records its account and the KPI the owner decided for it.
    * The KPI is the owner's, never the employee's own choice; this only
    * writes down what the owner said.
@@ -7387,7 +7504,7 @@ export class CompanyService {
       return {
         noted: false,
         reason:
-          "form（型）・topic（題材）・gist（要点）のどれかを書いてください。",
+          "form（型）・topic（題材）・gist（要点）・template（テンプレートと版）のどれかを書いてください。",
       };
     const record = await this.store.addPostingRecord(caller.id, draft);
     return { noted: true, post_id: post.id, id: record.id };
@@ -11765,6 +11882,8 @@ export class CompanyService {
         "note_post_experience",
         "record_post_result",
         "write_posting_principles",
+        "record_tool_trial",
+        "read_tool_trials",
         "ask_owner",
         "hold_account",
       ].includes(String(fields["tool"] ?? ""))
@@ -11845,6 +11964,10 @@ export class CompanyService {
         return await this.recordPostResult(token, args);
       case "write_posting_principles":
         return await this.writePostingPrinciples(token, args);
+      case "record_tool_trial":
+        return await this.recordToolTrialFor(token, args);
+      case "read_tool_trials":
+        return await this.readToolTrialsFor(token, args);
       case "note_my_wait":
         return await this.noteMyWait(token, args);
       case "clear_my_wait":
