@@ -162,6 +162,25 @@ const pipe: Listen = async (id, handle) => {
   server.unref();
   return () => server.close();
 };
+// Pin this one operator invocation to the Duet generation it opened. Re-reading
+// the usual binding for each operation still enforces folder identity and kind.
+export async function openDuetSession(
+  folder: string,
+  connect: (id: string) => Duplex = (id) => createConnection(address(id)),
+) {
+  const initial = await binding(folder, "duet");
+  return (body: unknown) =>
+    exchange(
+      folder,
+      body,
+      (id) => {
+        check(id === initial.id);
+        return connect(id);
+      },
+      "duet",
+    );
+}
+
 export async function exchange(
   folder: string,
   body: unknown,

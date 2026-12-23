@@ -2,6 +2,8 @@
 
 ADRは、変更しにくい判断の背景、選択、結果を残します。現時点の必須制約の一覧は [architecture invariants](../architecture/invariants.md) を参照してください。
 
+R10 で提供済みの Duet 専用枠画像だけを読む単発 CLI は [0203](0203-duet-r10-local-ocr.md) を参照。
+
 ## Status
 
 - `Proposed`: review中であり、実装根拠にしない。

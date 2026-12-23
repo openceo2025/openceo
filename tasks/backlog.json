@@ -14365,6 +14365,73 @@
       "evidence": [
         "2026-12-23 the owner adopted the improvement-loop plan (three layers: models, content, aims) and asked for the missing parts to be built here, not on the PC."
       ]
+    },
+    {
+      "id": "CO-217",
+      "status": "done",
+      "priority": 421,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test tests/duet-r10.test.mjs"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-217"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0196-duet-window.md",
+        "docs/decisions/0201-duet-display-usage.md",
+        "docs/decisions/0203-duet-r10-local-ocr.md"
+      ],
+      "title": "Read a supplied Duet credit crop with standalone R10 before a single local handoff",
+      "allowed_paths": [
+        "scripts/duet-r10.mjs",
+        "scripts/lib/duet-r10.mjs",
+        "scripts/lib/duet-r10-ocr.py",
+        "tests/duet-r10-ocr.py",
+        "packages/integrations/company/src/dot-relay.ts",
+        "tests/duet-r10.test.mjs",
+        "docs/decisions/0203-duet-r10-local-ocr.md",
+        "docs/decisions/README.md",
+        "docs/development/duet-through-openceo.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-213", "CO-214"],
+      "outcome": "The registered operator can run the local R10 Windows OCR on one supplied cropped image and compare its result to an independent, fresh official observation before recording display-only usage or reserving one exact Duet draft packet.",
+      "scope": [
+        "Pinned standalone R10 OCR module, explicit synthetic self-test and exact integer money parsing",
+        "Bound existing private Duet relay generation; display and exact-ID preparation operate separately",
+        "Document independently supplied evidence and where the unattended route stops"
+      ],
+      "non_goals": [
+        "No capture, browser, Gmail access, external call, new approvals, fallback model, resident worker or scheduling",
+        "No change to normal intake, posting or the child office"
+      ],
+      "invariants": ["INV-006", "INV-018"],
+      "acceptance_criteria": [
+        "OCR runs only on provided local pixels and never produces a live action or authority by itself",
+        "Ambiguous or unmatched amounts, stale evidence, uncertain 24h limits and wrong bindings cannot release a draft",
+        "Display cannot take a job; prepare uses a live pending ID at most once, returning a recipientless draft packet only through the existing relay",
+        "Synthetic/offline positive and negative paths, reproducible local OCR smoke and documented limits"
+      ],
+      "evidence": [
+        "Targeted offline fake tests: correct image binding, age and budget, optional day, unknown/duplicate release, pinned generation, one coworker notice using the real CompanyService and isolated private relay. Python box-layout regressions cover strict reset placement and malformed amounts.",
+        "Installed standalone R10 WindowsOcr(ja) on generated PNGs: plain, reset on a separate line, and reset beside the heading read exactly 1234 of 50000 synthetic US cents. Two similar amount rows were rejected. No real company, screen, Gmail, provider or credentials accessed."
+      ]
     }
   ]
 }
