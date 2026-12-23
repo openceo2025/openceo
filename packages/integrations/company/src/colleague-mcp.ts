@@ -29,6 +29,8 @@ const token = process.env["OPENCEO_RUN_TOKEN"] ?? "";
  * keeps them out of the model's hands in the first place (ADR 0091).
  */
 const CHILD_OFF = new Set([
+  "record_tool_trial",
+  "read_tool_trials",
   "retire_posting_principles",
   "read_posting_learning_batch",
   "read_account_posting_experience",
@@ -829,7 +831,7 @@ const TOOLS = [
   {
     name: "note_post_experience",
     description:
-      "After posting, note what you made: the form (型, e.g. 箇条書き・体験談), the topic (題材), and the gist in one or two lines. Name the post with post_id, or leave it out for the newest post (the one just published). This is the raw record a later consolidation reads; the numbers come separately with record_post_result.",
+      "After posting, note what you made: the form (型, e.g. 箇条書き・体験談), the topic (題材), the gist in one or two lines, and the template with its version when you used one (template, e.g. 記事テンプレA v3), so readings compare templates. Name the post with post_id, or leave it out for the newest post (the one just published). This is the raw record a later consolidation reads; the numbers come separately with record_post_result.",
     inputSchema: {
       type: "object",
       properties: {
@@ -837,6 +839,11 @@ const TOOLS = [
         form: { type: "string", description: "型, in a few words." },
         topic: { type: "string", description: "題材, in a few words." },
         gist: { type: "string", description: "要点, in one or two lines." },
+        template: {
+          type: "string",
+          description:
+            "The template's name and version, e.g. 記事テンプレA v3.",
+        },
       },
       additionalProperties: false,
     },
@@ -893,6 +900,47 @@ const TOOLS = [
         },
       },
       required: ["principles"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "record_tool_trial",
+    description:
+      "Record a trial of a newer model (ADR 0181): what it is for (purpose, e.g. 画像生成), the model in use (current) and the one tried (candidate), the fixed tasks both were given (eval_set), what you found on quality, speed and cost (at least one), where the outputs and figures are (evidence), and what you recommend (verdict: switch, keep or undecided). A record, never a change: switching is the owner's choice, asked with ask_owner.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        purpose: { type: "string", description: "What the model is for." },
+        current: { type: "string", description: "The model in use." },
+        candidate: { type: "string", description: "The model tried." },
+        eval_set: {
+          type: "string",
+          description: "The fixed tasks: where they are, or their name.",
+        },
+        quality: { type: "string" },
+        speed: { type: "string" },
+        cost: { type: "string" },
+        verdict: { type: "string", enum: ["switch", "keep", "undecided"] },
+        evidence: {
+          type: "string",
+          description: "Where the outputs and figures are.",
+        },
+        note: { type: "string" },
+      },
+      required: ["purpose", "candidate", "eval_set", "verdict", "evidence"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "read_tool_trials",
+    description:
+      "Read the company's model trials (ADR 0181), newest first, at most 12, and the newest trial of each purpose. Give purpose to read one kind only, and before (a seq) to read older ones.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        purpose: { type: "string" },
+        before: { type: "integer", minimum: 1 },
+      },
       additionalProperties: false,
     },
   },

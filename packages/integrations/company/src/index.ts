@@ -55,8 +55,19 @@ export {
   type PostingMemoryView,
   type PostingProfile,
   type PostingRecord,
+  type PostingTemplateSummary,
 } from "./posting-memory.ts";
 export { readRepeat, repeatText, type Repeat } from "./schedule-repeat.ts";
+export {
+  TOOL_TRIAL_VERDICT_LABELS,
+  type ToolTrialView,
+  type ToolTrialsView,
+} from "./tool-trials.ts";
+export type {
+  ImprovementAccountRow,
+  ImprovementContentRow,
+  ImprovementView,
+} from "./improvement-view.ts";
 export type { LogEntry } from "./conversation.ts";
 export type { LedgerView } from "./ledger.ts";
 export type { Practice, Proposal } from "./improvement.ts";

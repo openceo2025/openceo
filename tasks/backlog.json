@@ -13088,6 +13088,171 @@
         "Existing tests and gate pass"
       ],
       "evidence": []
+    },
+    {
+      "id": "CO-191",
+      "status": "done",
+      "priority": 418,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-191"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0181-improvement-loops-trials-templates-and-a-screen.md",
+        "docs/decisions/0131-posting-experience-and-dreaming.md"
+      ],
+      "title": "Trials of newer models, kept for the whole company",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "An employee records a trial of a newer model against the one in use (purpose, current, candidate, the fixed tasks, findings on quality, speed or cost, evidence, a recommendation) in the company's append-only tool-trials.jsonl, and anyone reads them back newest first with the newest of each purpose. A recommendation changes nothing; switching is the owner's choice.",
+      "scope": [
+        "tool-trials.ts records and reading",
+        "CompanyStore and MemoryRecords keep tool-trials.jsonl",
+        "record_tool_trial and read_tool_trials tools, refused in the child's room",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No model, setting, key or plan changed by a trial",
+        "No network or real model in tests"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "A trial missing its purpose, candidate, eval set, evidence, verdict or every finding is refused",
+        "A recorded trial is one line in the company's file and the employee's model is unchanged",
+        "A reading names who tried, pages with before, and lists the newest of each purpose",
+        "A switch recommendation answers that the owner decides with ask_owner",
+        "The child's room refuses both tools"
+      ],
+      "evidence": [
+        "2026-12-23 the owner adopted the improvement-loop plan (three layers: models, content, aims) and asked for the missing parts to be built here, not on the PC."
+      ]
+    },
+    {
+      "id": "CO-192",
+      "status": "done",
+      "priority": 419,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-192"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0181-improvement-loops-trials-templates-and-a-screen.md",
+        "docs/decisions/0131-posting-experience-and-dreaming.md"
+      ],
+      "title": "Posting notes name the template and its version; readings compare templates",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "note_post_experience takes template (name and version). read_posting_experience shows it per post and sums up each template's posts and the averages of their newest numbers; the brief carries one line of it when there is any.",
+      "scope": [
+        "template on posting notes",
+        "templates summary in postingMemoryView",
+        "one brief line",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No automatic reading of numbers from X or note",
+        "Older records read as before"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "A note with only a template is kept",
+        "Templates are summed up most used first with the averages of measured posts",
+        "A brief line appears only when a note names a template",
+        "Records without a template read as before"
+      ],
+      "evidence": [
+        "2026-12-23 the owner adopted the improvement-loop plan (three layers: models, content, aims) and asked for the missing parts to be built here, not on the PC."
+      ]
+    },
+    {
+      "id": "CO-193",
+      "status": "done",
+      "priority": 420,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "low",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-193"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0181-improvement-loops-trials-templates-and-a-screen.md",
+        "docs/decisions/0131-posting-experience-and-dreaming.md"
+      ],
+      "title": "An improvement screen with the three loops side by side",
+      "allowed_paths": [
+        "packages/integrations/company/src/**",
+        "apps/web/**",
+        "docs/**",
+        "tasks/backlog.json"
+      ],
+      "depends_on": [],
+      "outcome": "/improvement-loops shows the tools' versions from the last start and the newest trial of each purpose, each poster's templates and what it tries next, and each account's KPI, the owner's words and who posts for it. Read-only, refused in the child's room, reached from the dreaming screen.",
+      "scope": [
+        "improvement-view.ts",
+        "improvementView in the service and GET /api/company/improvement-loops",
+        "the page and its link from /dreaming",
+        "Offline tests"
+      ],
+      "non_goals": [
+        "No buttons that change models, templates, KPIs or accounts"
+      ],
+      "invariants": ["INV-012"],
+      "acceptance_criteria": [
+        "The three loops are read from the company's records only",
+        "Two posters' different KPIs for one account are both shown",
+        "Before the first start the tools are empty",
+        "The child's room refuses the screen"
+      ],
+      "evidence": [
+        "2026-12-23 the owner adopted the improvement-loop plan (three layers: models, content, aims) and asked for the missing parts to be built here, not on the PC."
+      ]
     }
   ]
 }
