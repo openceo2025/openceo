@@ -761,6 +761,29 @@ export function mountConversationDesk(
     () => void run("duetRemove", { confirmed: true }),
   );
   windowForm.append(enrollment, freeze, restart, forget);
+  const guideButton = button(
+    "このPCでR10の確認画面を開く",
+    () => void run("duetGuide", { confirmed: true }),
+  );
+  const guideText = el("small");
+  const guideLabels: Record<string, string> = {
+    ready:
+      "小さな利用枠PNGと、別途公式画面で読み取った額を用意してください。画像や依頼本文をWebへ送りません。",
+    running: "このPCの確認画面で続けてください。下書きの作成・送信はしません。",
+    "held-no-gmail":
+      "確認額を表示用に記録。Gmailの認可を使っていないので依頼は未取得です。",
+    "held-daily": "表示用に記録。24時間枠を確認できず、依頼は保留です。",
+    refused:
+      "この依頼は確認した専用枠で受付できません。履歴の該当IDの理由を確認してください。",
+    cancelled: "確認を取り消しました。",
+    unavailable:
+      "R10本体、WindowsのPython・Tk、会社起動時の設定を確認してください。",
+    changed:
+      "窓口・依頼・確認時刻が変わりました。再送せず状況を更新してください。",
+    mismatch: "画像と独立確認の金額が一致しないか読み取り不能です。",
+    incomplete:
+      "公式表示・本人・日付・権限を確認できず、受け取りませんでした。",
+  };
   if (!dot) actions.append(windowForm);
 
   let key = "";
@@ -900,6 +923,17 @@ export function mountConversationDesk(
             " ・窓口の登録だけでは自動配達されません。",
         ),
       );
+      guideText.textContent =
+        guideLabels[screen.guide ?? "unavailable"] ?? "状況は未確認です。";
+      guideButton.disabled =
+        !screen.live ||
+        screen.paused ||
+        !(Date.parse(screen.expires) > Date.now()) ||
+        screen.guide === "running" ||
+        screen.guide === "unavailable" ||
+        !screen.guide ||
+        !p.items.some((j) => j.state === "draft" && j.screenEligible);
+      status.append(guideButton, guideText);
       details.append(
         el(
           "p",
@@ -1180,7 +1214,9 @@ export function mountConversationDesk(
           tell(
             action === "reply"
               ? "本人の返信を記録しました。"
-              : "更新しました。",
+              : action === "duetGuide"
+                ? "このPCでの単発確認を開始しました。Gmailへの送信ではありません。"
+                : "更新しました。",
           );
         if (action === "observe") form.open = false;
       }

@@ -186,8 +186,8 @@ export async function runEvidence(
 ) {
   const readOnly = mode === "read";
   if (
-    !["read", "display", "prepare"].includes(mode) ||
-    (mode === "prepare" ? !uuid.test(id) : id !== null) ||
+    !["read", "display", "prepare", "check"].includes(mode) ||
+    (["prepare", "check"].includes(mode) ? !uuid.test(id) : id !== null) ||
     (!readOnly && !validAlias(account)) ||
     !has(input, readOnly ? "png" : "png check")
   )
@@ -213,7 +213,7 @@ export async function runEvidence(
             data ? JSON.stringify(data) : "",
           ),
         );
-      if (mode === "prepare") {
+      if (mode === "prepare" || mode === "check") {
         const r = await call("peek");
         if (!r?.ok || r.state !== "pending" || r.id !== id) {
           if (r?.ok && r.state === "empty") return { ok: true, state: "empty" };
@@ -243,6 +243,34 @@ export async function runEvidence(
       return r?.ok && r.state === "display-only"
         ? { ok: true, state: "display-only" }
         : fail(r?.state === "busy" ? "busy" : "hold");
+    }
+    // Desktop without an authenticated Gmail path: even a fresh positive observation
+    // must NOT arm a take. Only a verified per-ID exhaustion enters the refusal path.
+    if (mode === "check") {
+      const knownDay = p.day !== "unknown" && p.day !== "not-shown";
+      const exhausted =
+        p.used >= p.limit ||
+        Date.parse(p.expiresAt) <= clock() ||
+        (typeof p.day === "object" && p.day.remaining === 0);
+      const same = await call("peek");
+      if (
+        !same?.ok ||
+        same.id !== id ||
+        same.state !== "pending" ||
+        !fresh(p.at, clock())
+      )
+        return fail("check-id");
+      if (!knownDay || !exhausted) {
+        if (!displayUsage(p, clock())) return fail("hold");
+        const saved = await call("usage", p);
+        if (!saved?.ok || saved.state !== "display-only")
+          return fail(saved?.state === "busy" ? "busy" : "hold");
+        return {
+          ok: true,
+          state: knownDay ? "held-no-gmail" : "held-daily",
+          id,
+        };
+      }
     }
     if (p.day === "unknown" || p.day === "not-shown")
       return fail("day-unconfirmed");
@@ -277,6 +305,7 @@ export async function runEvidence(
         (!p.day.remaining || Date.parse(p.day.resetsAt) <= clock()))
     )
       return fail();
+    if (mode === "check") return fail("hold");
     mayHaveReserved = true;
     const packet = await call("take");
     if (packet?.ok && packet.state === "refused" && packet.id === id)

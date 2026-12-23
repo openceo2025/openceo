@@ -6,7 +6,7 @@ R10 で提供済みの Duet 専用枠画像だけを読む単発 CLI は [0203](
 
 同じ依頼を宛先なしの Gmail 下書きに一度だけ渡し、本人の回答と照合する手順は [0204](0204-duet-gmail-draft-adapter.md) を参照。
 
-専用枠の週・24時間と同じ依頼の拒否理由を席で確かめる手順は [0205](0205-duet-week-and-day-in-the-desk.md) を参照。
+専用枠の週・24時間と同じ依頼の拒否理由を席で確かめる手順は [0205](0205-duet-week-and-day-in-the-desk.md)、Windowsの席からR10で照合する手順は [0206](0206-local-duet-quota-guide.md) を参照。
 
 ## Status
 

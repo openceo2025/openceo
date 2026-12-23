@@ -1,3 +1,4 @@
+import { localDuetGuide } from "./duet-guide.ts";
 import { scopedRunTools } from "./scoped-tools.ts";
 import { defaultToolProfiles, repositoryRoot } from "./default-tools.ts";
 import { execFileSync } from "node:child_process";
@@ -117,6 +118,9 @@ export function companyService(options?: {
   const service = new CompanyService({
     nativeConversations: process.env["OPENCEO_NATIVE_CONVERSATIONS"] === "1",
     manualConversations: true,
+    ...(!childMode() && !options
+      ? { localDuetGuide: localDuetGuide(repositoryRoot()) }
+      : {}),
     pollMailboxes: true,
     ...(publicationReviews ? { publicationReviews } : {}),
     publisher:

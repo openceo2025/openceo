@@ -1,3 +1,4 @@
+import type { LocalGuide } from "./duet-guide.ts";
 import type { Binding, DuetDraftPort } from "./duet-drafts.ts";
 import {
   delegation,
@@ -489,6 +490,7 @@ import type {
 export const DEEPSEEK_ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic";
 
 export interface ServiceOptions {
+  readonly localDuetGuide?: LocalGuide;
   readonly nativeConversations?: boolean;
   readonly manualConversations?: boolean;
   readonly outsideFolder?: OutsideFolder;
@@ -947,6 +949,7 @@ export class CompanyService {
   // Server-local only. Never export through the employee tools or HTTP.
   private readonly dotListener: Listen | undefined;
   private readonly verifyPrivate: VerifyPrivate;
+  private readonly localDuetGuide: ServiceOptions["localDuetGuide"];
   private readonly openDot: OpenRelay = async (
     folder,
     handle,
@@ -1053,7 +1056,7 @@ export class CompanyService {
   async ownerConversation(body: unknown) {
     this.refuseInChildRoom();
     const answer = await this.outside.serial(() =>
-      this.outside.conversations.owner(body, this.openDot),
+      this.outside.conversations.owner(body, this.openDot, this.localDuetGuide),
     );
     if (
       body &&
@@ -1111,6 +1114,7 @@ export class CompanyService {
     this.bridge = options.bridge;
     this.dotListener = options.dotListener;
     this.verifyPrivate = options.verifyDotDirectory ?? verifyWindows;
+    this.localDuetGuide = options.child ? undefined : options.localDuetGuide;
     this.constitution = options.constitution;
     this.ttl = options.capabilityTtlMs ?? 20_000;
     this.settleMs = options.settleMs ?? 250;

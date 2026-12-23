@@ -14569,6 +14569,79 @@
         "旧実装で通常窓口、R10→Gmail経路の架空会社、Web右欄の3回帰が失敗。修正後は週次残あり・24時間残0の依頼、二つのリセットと特典期限、該当IDの拒否理由を確認した。",
         "表示専用、依頼別、欠落、古さを混同せず、記録から配達・着手・消費は推測しない。受付・通知・権限の変更や実サービスの操作なし。"
       ]
+    },
+    {
+      "id": "CO-220",
+      "status": "done",
+      "priority": 424,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test tests/duet-guide.test.mjs"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-220"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0196-duet-window.md",
+        "docs/decisions/0203-duet-r10-local-ocr.md",
+        "docs/decisions/0204-duet-gmail-draft-adapter.md",
+        "docs/decisions/0205-duet-week-and-day-in-the-desk.md",
+        "docs/decisions/0206-local-duet-quota-guide.md"
+      ],
+      "title": "Open a one-shot local R10 allowance check from the registered Duet seat",
+      "allowed_paths": [
+        "apps/web/src/components/conversation-desk.ts",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/duet-guide.ts",
+        "packages/integrations/company/src/server.ts",
+        "packages/integrations/company/src/service.ts",
+        "scripts/duet-guide.mjs",
+        "scripts/lib/duet-guide.mjs",
+        "scripts/lib/duet-guide-form.py",
+        "scripts/lib/duet-r10.mjs",
+        "tests/duet-guide.test.mjs",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "docs/decisions/0206-local-duet-quota-guide.md",
+        "docs/decisions/README.md",
+        "docs/development/duet-through-openceo.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-219"],
+      "outcome": "From the owner PC seat a single local form combines operator-independent evidence and a supplied PNG for the pending request, without hand-building IDs, JSON or hashes.",
+      "scope": [
+        "Local one-shot guide and private window, real R10; no image transport to Web",
+        "Latest approved same seat/job with explicit source, identity, dates, daily status and independent amount",
+        "No Gmail grant means hold or verified refusal without a body; optional already-authorized caller only"
+      ],
+      "non_goals": [
+        "No new external service, automation, credential management or installation",
+        "No live account, company, browser, screenshot capture, real network or release in development"
+      ],
+      "invariants": ["INV-006", "INV-018"],
+      "acceptance_criteria": [
+        "The PC owner can open an available local form only for one authorized main office Duet desk; UI cannot select an executable, registration or company path",
+        "No meaningful action occurs on unconfirmed identity, stale evidence or mismatched OCR; no real pixels or credential reach Web",
+        "Separate weekly/daily refusal and display-only positive/unknown outcome; same pending ID, no unauthorized take, sending or false attribution"
+      ],
+      "evidence": [
+        "Synthetic one-shot guide covers independent pre-OCR values, exact pending ID, original seat and account, fresh image, positive without auth, unknown/absent daily, verified weekly/daily zero, mismatch, cancellation and refused wrong Gmail principal.",
+        "Installed adjacent R10 Japanese Windows OCR read the generated local PNG; a fake private relay recorded display only, no request body, draft, or notification. Fake company checks owner, mode, target seat, duplicate/paused and unsupported inputs. Tk import/parser verified without opening a window; no real company or service used."
+      ]
     }
   ]
 }

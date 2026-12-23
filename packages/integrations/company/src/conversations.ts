@@ -22,6 +22,7 @@ import {
   type DuetDraftPort,
   type Receipt,
 } from "./duet-drafts.ts";
+import type { LocalGuide } from "./duet-guide.ts";
 import type { FixedRelay } from "./dot-private.ts";
 export type OpenRelay = (
   folder: string,
@@ -1492,7 +1493,7 @@ export class Conversations {
     }
     return { ok: false };
   }
-  async owner(body: unknown, openRelay?: OpenRelay) {
+  async owner(body: unknown, openRelay?: OpenRelay, guide?: LocalGuide) {
     const args = fields(body);
     if (
       !this.manual ||
@@ -1526,7 +1527,56 @@ export class Conversations {
       };
     }
     const action = args["action"];
-    if (
+    if (action === "duetGuide") {
+      const s = this.screen,
+        g = desk.screen;
+      if (
+        Object.keys(args).sort().join() !==
+          "action,agency,confirmed,employeeId,room" ||
+        args["confirmed"] !== true ||
+        !guide ||
+        !s ||
+        !g ||
+        g.fixed.paused ||
+        p.agency !== "claude-duet" ||
+        target.room !== DEFAULT_ROOM ||
+        !same(s.binding, target) ||
+        !s.authorized(s.binding)
+      )
+        throw new ServiceRefusal(
+          "本社の社長PCで、本人モードと期限内の専用窓口を確認してください。",
+        );
+      const current = await this.receiveDuet(s, {
+        protocol: "duet-screen-v1",
+        action: "peek",
+        account: g.account,
+      });
+      if (
+        !current.ok ||
+        current.state !== "pending" ||
+        !("id" in current) ||
+        typeof current.id !== "string"
+      )
+        throw new ServiceRefusal(
+          "いま新しく確認できる依頼はありません。取得済みの依頼を再発行しません。",
+        );
+      const slot = windowScope(s.binding, g) + "/" + g.fixed.generation;
+      if (guide.status(slot) === "running")
+        throw new ServiceRefusal("このPCに確認画面が既に開いています。");
+      const state = guide.start(slot, {
+        folder: g.fixed.folder,
+        account: g.account,
+        id: current.id,
+      });
+      if (state === "busy")
+        throw new ServiceRefusal(
+          "このPCで別の確認画面がまだ開いています。閉じてからもう一度確認してください。",
+        );
+      if (state === "unavailable")
+        throw new ServiceRefusal(
+          "会社のWindows起動設定にR10本体とPythonの絶対パスが必要です。",
+        );
+    } else if (
       typeof action === "string" &&
       ["duetOpen", "duetStop", "duetResume", "duetRemove"].includes(action)
     ) {
@@ -1826,6 +1876,18 @@ export class Conversations {
                         at: desk.screenLast.at,
                       }
                     : null,
+              ...(guide &&
+              this.screen &&
+              same(target, this.screen.binding) &&
+              target.room === DEFAULT_ROOM
+                ? {
+                    guide: guide.status(
+                      windowScope(this.screen.binding, desk.screen) +
+                        "/" +
+                        desk.screen.fixed.generation,
+                    ),
+                  }
+                : {}),
               paused: desk.screen.fixed.paused,
               expires: desk.screen.expires,
             }

@@ -1,4 +1,5 @@
 import { duetCommand } from "./duet-window.ts";
+import type { LocalGuide } from "./duet-guide.ts";
 import type { Draft } from "./duet-drafts.ts";
 import type { Evidence, DuetDraftPort } from "./duet-drafts.ts";
 import type { VerifyPrivate } from "./dot-private.ts";
@@ -29,6 +30,7 @@ async function fixture(
   manualConversations = false,
   dotListener?: Listen,
   verifyDotDirectory?: VerifyPrivate,
+  guide?: LocalGuide,
 ) {
   const root = await mkdtemp(join(tmpdir(), "outside-"));
   const mailbox = join(root, "受け箱");
@@ -46,6 +48,7 @@ async function fixture(
       store,
       bridge,
       constitution: "内部資料",
+      ...(guide ? { localDuetGuide: guide } : {}),
       manualConversations,
       ...(dotListener ? { dotListener } : {}),
       ...(verifyDotDirectory ? { verifyDotDirectory } : {}),
@@ -1873,7 +1876,7 @@ test("Duet drafts: serialize two requests and require another observation before
   await f.service.idle();
 });
 
-async function screenFixture(t: TestContext) {
+async function screenFixture(t: TestContext, guide?: LocalGuide) {
   let handler: Dispatch = async () => {
       throw Error("offline");
     },
@@ -1889,6 +1892,7 @@ async function screenFixture(t: TestContext) {
       if (!safe) throw Error("unsafe");
       return "owner";
     },
+    guide,
   );
   t.after(f.close);
   const folder = join(f.mailbox, "..", "dedicated");
@@ -1950,6 +1954,46 @@ async function screenFixture(t: TestContext) {
     asDot: () => exchange(folder, { action: "peek" }, connect),
   };
 }
+test("CO-220 owner PC guide can open only the actual pending job in the registered main Duet seat", async (t) => {
+  const launches: Array<{ folder: string; account: string; id: string }> = [];
+  let busy = false;
+  const { f, call, grant, request, run, asDot } = await screenFixture(t, {
+    status: () => (busy ? "running" : "ready"),
+    start: (_, target) => {
+      launches.push(target);
+      busy = true;
+      return "running";
+    },
+  });
+  await assert.rejects(call("duetGuide", { confirmed: true }));
+  await call("duetOpen", grant);
+  await assert.rejects(call("duetGuide", { confirmed: true }));
+  const {
+    turn: { id },
+  } = await f.service.talk(f.worker.id, { text: request });
+  for (const bad of [
+    { confirmed: false },
+    { confirmed: true, room: "other" },
+    { confirmed: true, folder: "other" },
+    { confirmed: true, id },
+    { confirmed: true, python: "other" },
+    { confirmed: true, agency: "chatgpt-dot" },
+  ])
+    await assert.rejects(call("duetGuide", bad));
+  await assert.rejects(asDot());
+  const opened = await call("duetGuide", { confirmed: true });
+  assert.equal(opened.panel?.screen?.guide, "running");
+  assert.deepEqual(launches, [
+    { folder: grant.folder, account: grant.account, id },
+  ]);
+  assert.ok(!JSON.stringify(opened.panel?.screen).includes(grant.folder));
+  await assert.rejects(call("duetGuide", { confirmed: true }));
+  assert.equal((await run("peek")).state, "pending");
+  assert.equal((await run("take", id)).ok, false);
+  await call("duetStop", { confirmed: true });
+  await assert.rejects(call("duetGuide", { confirmed: true }));
+  assert.equal(launches.length, 1);
+});
 test("Duet screen CLI: owner, colleague, one release, restart, two surfaces and one notice", async (t) => {
   const { f, call, grant, run, request, usage, asDot } = await screenFixture(t);
   const { asker, token } = await colleague(f);
