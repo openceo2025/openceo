@@ -14432,6 +14432,77 @@
         "Targeted offline fake tests: correct image binding, age and budget, optional day, unknown/duplicate release, pinned generation, one coworker notice using the real CompanyService and isolated private relay. Python box-layout regressions cover strict reset placement and malformed amounts.",
         "Installed standalone R10 WindowsOcr(ja) on generated PNGs: plain, reset on a separate line, and reset beside the heading read exactly 1234 of 50000 synthetic US cents. Two similar amount rows were rejected. No real company, screen, Gmail, provider or credentials accessed."
       ]
+    },
+    {
+      "id": "CO-218",
+      "status": "done",
+      "priority": 422,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test tests/duet-gmail.test.mjs"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-218"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0195-duet-drafts.md",
+        "docs/decisions/0196-duet-window.md",
+        "docs/decisions/0201-duet-display-usage.md",
+        "docs/decisions/0203-duet-r10-local-ocr.md",
+        "docs/decisions/0204-duet-gmail-draft-adapter.md"
+      ],
+      "title": "Hand one confirmed R10 request to recipientless Gmail drafts and reconcile the same native reply",
+      "allowed_paths": [
+        "scripts/duet-gmail.mjs",
+        "scripts/lib/duet-gmail.mjs",
+        "scripts/lib/duet-gmail-api.mjs",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/duet-drafts.ts",
+        "packages/integrations/company/src/duet-window.ts",
+        "tests/duet-gmail.test.mjs",
+        "docs/decisions/0204-duet-gmail-draft-adapter.md",
+        "docs/decisions/README.md",
+        "docs/development/duet-through-openceo.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-217"],
+      "outcome": "One local operator invocation uses CO-217, a proven Gmail account and the private relay to create one approved addressless draft or to check that same original and its independently confirmed native reply.",
+      "scope": [
+        "Only fixed Gmail profile / draft create, subject-filtered list and exact draft get operations",
+        "An explicitly account-bound, generation-scoped API reservation and durable original identity",
+        "Offline fake tests, separate issue evidence and a short operator guide"
+      ],
+      "non_goals": [
+        "No real mailbox, OAuth setup, secret persistence, GUI, Claude access, external effects in tests or scheduling",
+        "No sending, updates, deletion, alternate account or substitution of another model"
+      ],
+      "invariants": ["INV-006", "INV-018"],
+      "acceptance_criteria": [
+        "Wrong account, invalid grant, room, job ID, uncertain or exhausted balance stop before body release",
+        "One durable take permits at most one draft creation; timeout/restart only reconciles, never creates a second time",
+        "Exact original and separate draft (no recipients, attachments or SENT) and independently confirmed native answer match; only the same job receives a single reply",
+        "Synthetic transport confirms request scope, exact allowed Google calls, no retries or secret disclosure; failure boundaries are documented"
+      ],
+      "evidence": [
+        "本社で明示登録した専用窓口・同じ一件への有効な許可と、公式 Gmail getProfile に一致する対象アカウントの両方が必要。実物 R10 の合成画像、架空会社、専用 HTTP fake を連結した5試験が成功。",
+        "受取時の最新の独立確認とR10の金額が一致し、24時間枠が確認できた場合だけ新規の宛先なし原本を作成。競合・結果喪失・再起動後も作成は最大1回。原本と本人会話と別の返信下書きを照合し、同じ依頼元へ通知は1件。対象外の口座・混在画像・添付等は拒否。",
+        "ADR 0204 に公式APIの4操作・既存認可・再開方法・独立した本人確認と実地未確認の範囲を記録した。実際のGmail、Duet、会社や予約には接続していない。"
+      ]
     }
   ]
 }

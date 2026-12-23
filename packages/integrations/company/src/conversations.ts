@@ -1,5 +1,7 @@
 import {
   ScreenWindow,
+  apiEvidence,
+  gmailApiAccount,
   displayUsage,
   type DisplayUsage,
   windowScope,
@@ -603,11 +605,11 @@ export class Conversations {
     if (
       typeof action !== "string" ||
       Object.keys(a).sort().join() !==
-        (action === "peek"
+        (action === "peek" || action === "apiPeek"
           ? "account,action,protocol"
           : action === "usage"
             ? "account,action,payload,protocol"
-            : action === "take"
+            : action === "take" || action === "apiTake"
               ? "account,action,id,protocol"
               : "account,action,id,payload,protocol")
     )
@@ -615,6 +617,8 @@ export class Conversations {
     if (
       !s.authorized(b) ||
       a["protocol"] !== "duet-screen-v1" ||
+      (["apiPeek", "apiTake", "apiCreated", "apiReply"].includes(action) &&
+        (b.room !== DEFAULT_ROOM || !gmailApiAccount(b.account))) ||
       a["account"] !== b.account ||
       !(await this.enabled()) ||
       !matches(await this.store.employee(b.employeeId), b) ||
@@ -660,7 +664,8 @@ export class Conversations {
       return { ok: true, state: "display-only" };
     }
     const j = await this.screenJob(s, data.jobs);
-    if (!j) return { ok: action === "peek", state: "empty" };
+    if (!j)
+      return { ok: action === "peek" || action === "apiPeek", state: "empty" };
     const t = await this.store.turn(j.id);
     if (
       !same(j, b) ||
@@ -673,7 +678,7 @@ export class Conversations {
     )
       return deny;
     const id = j.id;
-    if (action === "peek")
+    if (action === "peek" || action === "apiPeek")
       return {
         ok: true,
         id,
@@ -684,14 +689,30 @@ export class Conversations {
               ? "unknown"
               : "pending",
         ...(j.gmail ? subjects(id, j.gmail.nonce) : {}),
+        ...(j.gmail?.gmailApi ? { gmailApi: true } : {}),
       };
     if (a["id"] !== id) return deny;
     if (j.gmail) {
-      if (!j.gmail.visual || !["created", "reply"].includes(String(action)))
+      const api = j.gmail.gmailApi === true;
+      if (
+        !j.gmail.visual ||
+        !(api ? ["apiCreated", "apiReply"] : ["created", "reply"]).includes(
+          action,
+        )
+      )
         return deny;
-      const text = checkScreens(a["payload"], id, j.gmail, action === "reply");
+      const proof = api
+        ? apiEvidence(a["payload"], id, j.gmail, action === "apiReply")
+        : null;
+      const text = proof
+        ? proof.text
+        : checkScreens(a["payload"], id, j.gmail, action === "reply");
       if (!s.authorized(b)) return deny;
-      if (action === "created") {
+      if (action === "created" || action === "apiCreated") {
+        if (proof) {
+          j.gmail.draftId = proof.draftId;
+          j.gmail.messageId = proof.messageId;
+        }
         j.gmail.visual = "created";
         await this.save(data);
         return { ok: true, state: "waiting", id };
@@ -722,9 +743,15 @@ export class Conversations {
       if (refused) s.clear();
       return { ok: true, state: refused ? "refused" : "observed", id };
     }
-    if (action !== "take" || !s.ready(id)) return deny;
+    const api = action === "apiTake";
+    if (
+      (!api && action !== "take") ||
+      (api && !gmailApiAccount(b.account)) ||
+      !s.ready(id)
+    )
+      return deny;
     try {
-      const refused = await this.syncDuet(s, true);
+      const refused = await this.syncDuet(s, true, api);
       if (refused) return { ok: true, state: "refused", id };
       if (
         !s.packet ||
@@ -784,7 +811,7 @@ export class Conversations {
       safeText(t.said)
     );
   }
-  async syncDuet(screen?: ScreenWindow, release = false) {
+  async syncDuet(screen?: ScreenWindow, release = false, api = false) {
     const connection = screen
       ? { binding: screen.binding, port: screen }
       : this.gmail;
@@ -882,6 +909,7 @@ export class Conversations {
         await this.claim({ ...b, id: j.id }, true, (packet) => {
           prepared = envelope(j.id, o.at, formatRequest(packet));
           if (screen) prepared.receipt.visual = "reserved";
+          if (screen && api) prepared.receipt.gmailApi = true;
           return prepared.receipt;
         });
       } finally {

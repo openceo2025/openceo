@@ -314,6 +314,51 @@ export function checkScreens(
     throw Error("reply");
   return text;
 }
+export const gmailApiAccount = (s: string) =>
+  /^gmailv1_[A-Za-z0-9_-]{43}$/u.test(s);
+
+// The same narrow screens contract verifies the original content and independent
+// confirmation. API observations additionally pin the two real Google IDs.
+export function apiEvidence(
+  value: unknown,
+  id: string,
+  r: Receipt,
+  reply: boolean,
+) {
+  const p = row(value);
+  if (!shape(p, reply ? "originalIds replyIds screens" : "originalIds screens"))
+    throw Error("proof");
+  const original = row(p["originalIds"]);
+  const pair = (x: Row) =>
+    shape(x, "draftId messageId") &&
+    [x["draftId"], x["messageId"]].every(
+      (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,256}$/u.test(v),
+    );
+  if (
+    !pair(original) ||
+    (r.draftId !== undefined && r.draftId !== original["draftId"]) ||
+    (r.messageId !== undefined && r.messageId !== original["messageId"])
+  )
+    throw Error("original");
+  if (reply) {
+    const other = row(p["replyIds"]);
+    if (
+      r.visual !== "created" ||
+      !r.draftId ||
+      !r.messageId ||
+      !pair(other) ||
+      other["draftId"] === original["draftId"] ||
+      other["messageId"] === original["messageId"]
+    )
+      throw Error("separate");
+  }
+  const text = checkScreens(p["screens"], id, r, reply);
+  return {
+    text,
+    draftId: String(original["draftId"]),
+    messageId: String(original["messageId"]),
+  };
+}
 export class ScreenWindow {
   private sample: Usage = null;
   private id = "";
@@ -375,15 +420,31 @@ export function duetCommand(args: string[], stdin: string) {
     !account ||
     !/^[a-zA-Z0-9_-]{1,64}$/u.test(account) ||
     !action ||
-    !["peek", "usage", "observe", "take", "created", "reply"].includes(
-      action,
-    ) ||
-    (action === "peek" || action === "usage"
+    ![
+      "peek",
+      "usage",
+      "observe",
+      "take",
+      "created",
+      "reply",
+      "apiPeek",
+      "apiTake",
+      "apiCreated",
+      "apiReply",
+    ].includes(action) ||
+    (action === "peek" || action === "apiPeek" || action === "usage"
       ? id !== undefined
       : !id || !/^[a-f0-9-]{36}$/u.test(id))
   )
     throw Error("command");
-  const data = ["usage", "observe", "created", "reply"].includes(action);
+  const data = [
+    "usage",
+    "observe",
+    "created",
+    "reply",
+    "apiCreated",
+    "apiReply",
+  ].includes(action);
   if (data !== Boolean(stdin.trim()) || stdin.length > 90000)
     throw Error("payload");
   return {

@@ -28,6 +28,7 @@ export interface Evidence extends Draft {
 }
 export interface Receipt {
   visual?: "reserved" | "created";
+  gmailApi?: true;
   nonce: string;
   hash: string;
   at: string;
