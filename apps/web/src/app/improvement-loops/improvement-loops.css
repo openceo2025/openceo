@@ -1,0 +1,56 @@
+/*
+ * The improvement screen (ADR 0202): the dreaming screen's cards, one section
+ * per loop. Tables wrap their words and never scroll the page sideways.
+ */
+.loop-section {
+  max-width: 1080px;
+  margin: 20px auto 0;
+}
+.loop-section > h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.loop-section > p {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #5b6475;
+}
+.loop-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  background: #ffffff;
+  border: 1px solid #d5d9e0;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.loop-table th,
+.loop-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #e6e9ee;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.loop-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: #5b6475;
+}
+.loop-verdict.switch {
+  color: #1d6b2f;
+  font-weight: 600;
+}
+.loop-none {
+  font-size: 12px;
+  color: #5b6475;
+}
+@media (max-width: 640px) {
+  .loop-table {
+    font-size: 12px;
+  }
+  .loop-table th,
+  .loop-table td {
+    padding: 4px 6px;
+  }
+}

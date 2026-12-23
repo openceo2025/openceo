@@ -230,7 +230,12 @@ test("a post Publisher sent is recorded by itself, with its text and destination
     // The employee notes how it was made, and later what it did.
     const noted = (await f.service.useTool(f.token, {
       tool: "note_post_experience",
-      args: { form: "箇条書き", topic: "AI", gist: "短くまとめた" },
+      args: {
+        form: "箇条書き",
+        topic: "AI",
+        gist: "短くまとめた",
+        template: "記事テンプレA v3",
+      },
     })) as { noted: boolean };
     assert.equal(noted.noted, true);
     const measured = (await f.service.useTool(f.token, {
@@ -250,11 +255,20 @@ test("a post Publisher sent is recorded by itself, with its text and destination
       args: {},
     })) as {
       counts: { posts: number; unmeasured: number };
-      posts: { form?: string; result?: { impressions?: number } }[];
+      posts: {
+        form?: string;
+        template?: string;
+        result?: { impressions?: number };
+      }[];
+      templates: { template: string; impressions?: number }[];
     };
     assert.equal(view.counts.posts, 1);
     assert.equal(view.counts.unmeasured, 0);
     assert.equal(view.posts[0]?.form, "箇条書き");
+    // Which template it came from, and how that template did (ADR 0202).
+    assert.equal(view.posts[0]?.template, "記事テンプレA v3");
+    assert.equal(view.templates[0]?.template, "記事テンプレA v3");
+    assert.equal(view.templates[0]?.impressions, 1200);
     assert.equal(view.posts[0]?.result?.impressions, 1200);
   } finally {
     await f.cleanup();

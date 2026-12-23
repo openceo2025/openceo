@@ -6,6 +6,7 @@ import type { TeamDraft, TeamsView } from "./teams.ts";
 import type { LogEntry } from "./conversation.ts";
 import type { LedgerView } from "./ledger.ts";
 import type { DreamingView } from "./posting-memory.ts";
+import type { ImprovementView } from "./improvement-view.ts";
 import type {
   AttentionView,
   AutonomyChange,
@@ -625,6 +626,11 @@ export class CompanyClient {
   /** What each posting employee remembers, and its KPI (ADR 0131). */
   dreaming(): Promise<DreamingView> {
     return this.call("/dreaming");
+  }
+
+  /** The three improvement loops, side by side (ADR 0202). */
+  improvement(): Promise<ImprovementView> {
+    return this.call("/improvement-loops");
   }
 
   /**

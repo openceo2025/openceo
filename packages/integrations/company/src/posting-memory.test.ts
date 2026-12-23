@@ -294,3 +294,113 @@ test("the last pass is the one the reading reports", () => {
   ];
   assert.deepEqual(latestDream(records)?.principles, ["新しい"]);
 });
+
+// ------------------------------------------------- templates (ADR 0202)
+
+function note(
+  seq: number,
+  postId: string,
+  template: string | undefined,
+): PostingRecord {
+  return {
+    kind: "note",
+    id: `note-${String(seq)}`,
+    seq,
+    at: "2026-11-08T01:00:00.000Z",
+    postId,
+    form: "箇条書き",
+    topic: "AI",
+    gist: "",
+    ...(template ? { template } : {}),
+  };
+}
+
+function result(
+  seq: number,
+  postId: string,
+  figures: { impressions?: number; likes?: number; reposts?: number },
+): PostingRecord {
+  return {
+    kind: "result",
+    id: `result-${String(seq)}`,
+    seq,
+    at: "2026-11-08T02:00:00.000Z",
+    postId,
+    observedAt: "2026-11-08T02:00:00.000Z",
+    ...figures,
+    note: "",
+    evidence: "X analytics",
+  };
+}
+
+test("a reading compares the templates the posts were made from", () => {
+  const records: PostingRecord[] = [
+    post(1, "2026-11-08T00:01:00.000Z"),
+    post(2, "2026-11-08T00:02:00.000Z"),
+    post(3, "2026-11-08T00:03:00.000Z"),
+    post(4, "2026-11-08T00:04:00.000Z"),
+    note(5, "post-1", "記事テンプレA v3"),
+    note(6, "post-2", "記事テンプレA v3"),
+    note(7, "post-3", "記事テンプレB v1"),
+    note(8, "post-4", undefined),
+    result(9, "post-1", { impressions: 1000, likes: 10 }),
+    result(10, "post-2", { impressions: 2000, likes: 20, reposts: 4 }),
+  ];
+  const view = postingMemoryView({
+    profile: PROFILE,
+    records,
+    now: NOW,
+    timeZone: ZONE,
+  });
+  assert.deepEqual(view.templates, [
+    {
+      template: "記事テンプレA v3",
+      posts: 2,
+      measured: 2,
+      impressions: 1500,
+      engagement: 17,
+    },
+    { template: "記事テンプレB v1", posts: 1, measured: 0 },
+  ]);
+  assert.equal(
+    view.posts.find((one) => one.id === "post-1")?.template,
+    "記事テンプレA v3",
+  );
+  assert.equal(
+    view.posts.find((one) => one.id === "post-4")?.template,
+    undefined,
+  );
+  const brief = postingMemoryBrief({
+    profile: PROFILE,
+    records,
+    now: NOW,
+    timeZone: ZONE,
+  }).join("\n");
+  assert.match(
+    brief,
+    /テンプレートごと（計測した投稿の平均）: 記事テンプレA v3 2件（インプ1500・反応17）／記事テンプレB v1 1件（未計測）/u,
+  );
+});
+
+test("records without a template read as before, with no template line", () => {
+  const records: PostingRecord[] = [
+    post(1, "2026-11-08T00:01:00.000Z"),
+    note(2, "post-1", undefined),
+  ];
+  const view = postingMemoryView({
+    profile: PROFILE,
+    records,
+    now: NOW,
+    timeZone: ZONE,
+  });
+  assert.deepEqual(view.templates, []);
+  assert.doesNotMatch(
+    postingMemoryBrief({
+      profile: PROFILE,
+      records,
+      now: NOW,
+      timeZone: ZONE,
+    }).join("\n"),
+    /テンプレートごと/u,
+  );
+});

@@ -38,6 +38,10 @@ export const POSTING_MEMORY_LIMITS = {
   account: 60,
   goal: 600,
   form: 60,
+  /** The template's name and version, e.g. 記事テンプレA v3 (ADR 0202). */
+  template: 60,
+  /** How many templates a reading and a brief compare. */
+  templates: 5,
   topic: 80,
   gist: 240,
   note: 300,
@@ -82,6 +86,8 @@ interface PostingNote {
   readonly form: string;
   readonly topic: string;
   readonly gist: string;
+  /** Which template, at which version, the post was made from (ADR 0202). */
+  readonly template?: string;
 }
 
 /** One post that went out, recorded when it did. */
@@ -209,6 +215,7 @@ export interface PostingPostView {
   readonly form?: string;
   readonly topic?: string;
   readonly note?: string;
+  readonly template?: string;
   readonly result?: PostingFigures & {
     readonly observedAt: string;
     readonly note: string;
@@ -242,6 +249,19 @@ export interface DreamingView {
 }
 
 /** What a reading gives back: bounded, newest first. */
+/** How the posts made from one template did, from their newest numbers. */
+export interface PostingTemplateSummary {
+  readonly template: string;
+  readonly posts: number;
+  /** Posts made from it with numbers read. */
+  readonly measured: number;
+  /** Averages over the measured posts that have the figure, rounded. */
+  readonly impressions?: number;
+  /** Likes, reposts and replies together. */
+  readonly engagement?: number;
+  readonly followers?: number;
+}
+
 export interface PostingMemoryView {
   readonly profile: PostingProfile | null;
   readonly principles: PostingDreamSummary | null;
@@ -261,6 +281,11 @@ export interface PostingMemoryView {
   };
   /** Newest first, at most `readPosts`. */
   readonly posts: readonly PostingPostView[];
+  /**
+   * The templates the posts were made from, most used first, with how the
+   * measured ones did (ADR 0202). Empty when no note names a template.
+   */
+  readonly templates: readonly PostingTemplateSummary[];
   /** Older posts not shown; read them again with `before`. */
   readonly more: number;
   readonly limits: typeof POSTING_MEMORY_LIMITS;
@@ -381,7 +406,8 @@ export function noteRecordFrom(
   const form = text(args["form"], POSTING_MEMORY_LIMITS.form);
   const topic = text(args["topic"], POSTING_MEMORY_LIMITS.topic);
   const gist = text(args["gist"], POSTING_MEMORY_LIMITS.gist);
-  if (!form && !topic && !gist) return null;
+  const template = text(args["template"], POSTING_MEMORY_LIMITS.template);
+  if (!form && !topic && !gist && !template) return null;
   return {
     kind: "note",
     id,
@@ -390,6 +416,7 @@ export function noteRecordFrom(
     form,
     topic,
     gist,
+    ...(template ? { template } : {}),
   };
 }
 
@@ -515,7 +542,8 @@ export function isPostingRecord(value: unknown): value is PostingRecord {
         typeof one["postId"] === "string" &&
         typeof one["form"] === "string" &&
         typeof one["topic"] === "string" &&
-        typeof one["gist"] === "string"
+        typeof one["gist"] === "string" &&
+        (one["template"] === undefined || typeof one["template"] === "string")
       );
     case "result":
       return (
@@ -735,6 +763,7 @@ export function postingMemoryView(input: {
       body: post.body,
       url: post.url,
       ...(note ? { form: note.form, topic: note.topic, note: note.gist } : {}),
+      ...(note?.template ? { template: note.template } : {}),
       ...(result
         ? {
             result: {
@@ -782,6 +811,7 @@ export function postingMemoryView(input: {
       unmeasured: posts.filter((one) => !measured.has(one.id)).length,
     },
     posts: views,
+    templates: templateSummaries(posts, notes, results),
     more: Math.max(
       0,
       posts.filter((one) => before === undefined || one.seq < before).length -
@@ -790,6 +820,81 @@ export function postingMemoryView(input: {
     limits: POSTING_MEMORY_LIMITS,
     next,
   };
+}
+
+/**
+ * How the posts made from each template did (ADR 0202): the template each
+ * post's newest note names, and the newest numbers read for it. Most used
+ * first, at most `templates` of them. A post whose note names no template is
+ * not counted, so the old records read as before.
+ */
+/** One template in a brief's line: name, posts, and the averages read. */
+function templateLine(one: PostingTemplateSummary): string {
+  const figures = [
+    one.impressions !== undefined ? `インプ${String(one.impressions)}` : "",
+    one.engagement !== undefined ? `反応${String(one.engagement)}` : "",
+    one.followers !== undefined ? `フォロワー${String(one.followers)}` : "",
+  ].filter(Boolean);
+  return `${one.template} ${String(one.posts)}件${
+    figures.length > 0 ? `（${figures.join("・")}）` : "（未計測）"
+  }`;
+}
+
+function templateSummaries(
+  posts: readonly PostingPost[],
+  notes: readonly PostingNote[],
+  results: readonly PostingResult[],
+): PostingTemplateSummary[] {
+  const kept = new Map<
+    string,
+    { posts: number; measured: number; sums: Record<string, number[]> }
+  >();
+  for (const post of posts) {
+    const note = newestNote(notes, post.id);
+    const template = note?.template;
+    if (!template) continue;
+    const one = kept.get(template) ?? { posts: 0, measured: 0, sums: {} };
+    one.posts += 1;
+    const result = newestResult(results, post.id);
+    if (result) {
+      one.measured += 1;
+      const engagement =
+        result.likes === undefined &&
+        result.reposts === undefined &&
+        result.replies === undefined
+          ? undefined
+          : (result.likes ?? 0) + (result.reposts ?? 0) + (result.replies ?? 0);
+      for (const [key, value] of [
+        ["impressions", result.impressions],
+        ["engagement", engagement],
+        ["followers", result.followers],
+      ] as const) {
+        if (value === undefined) continue;
+        (one.sums[key] ??= []).push(value);
+      }
+    }
+    kept.set(template, one);
+  }
+  const mean = (values: number[] | undefined): number | undefined =>
+    values && values.length > 0
+      ? Math.round(values.reduce((a, b) => a + b, 0) / values.length)
+      : undefined;
+  return [...kept.entries()]
+    .sort((a, b) => b[1].posts - a[1].posts || a[0].localeCompare(b[0]))
+    .slice(0, POSTING_MEMORY_LIMITS.templates)
+    .map(([template, one]) => {
+      const impressions = mean(one.sums["impressions"]);
+      const engagement = mean(one.sums["engagement"]);
+      const followers = mean(one.sums["followers"]);
+      return {
+        template,
+        posts: one.posts,
+        measured: one.measured,
+        ...(impressions !== undefined ? { impressions } : {}),
+        ...(engagement !== undefined ? { engagement } : {}),
+        ...(followers !== undefined ? { followers } : {}),
+      };
+    });
 }
 
 /**
@@ -832,15 +937,21 @@ export function postingMemoryBrief(input: {
       `- まだ原則はありません。記録が${String(POSTING_MEMORY_LIMITS.dreamAfterPosts)}件たまるか1日たつと、read_posting_experience で読み返し、write_posting_principles でまとめます。`,
     );
   }
-  const counts = postingMemoryView({
+  const reading = postingMemoryView({
     profile,
     records,
     now,
     timeZone,
-  }).counts;
+  });
+  const counts = reading.counts;
   lines.push(
     `- 記録: 投稿${String(counts.posts)}件・計測待ち${String(counts.unmeasured)}件・前回の整理から${String(counts.sinceDreamPosts)}件。`,
   );
+  const templates = reading.templates;
+  if (templates.length > 0)
+    lines.push(
+      `- テンプレートごと（計測した投稿の平均）: ${templates.map(templateLine).join("／")}`,
+    );
   if (due.dreamedToday) {
     lines.push(
       "- 今日はもう整理しました。きょうは原則を書き足さず、いまの原則で投稿してください。",
@@ -851,7 +962,7 @@ export function postingMemoryBrief(input: {
     );
   }
   lines.push(
-    "- 投稿したら note_post_experience（型・題材・要点）で記録します。数字が分かったら record_post_result（インプレッション・いいね・RT・返信・フォロワー増）で、見た時刻と根拠を添えて記録します。投稿の記録は Publisher が出したときに自動で残ります。",
+    "- 投稿したら note_post_experience（型・題材・要点、テンプレートを使ったらその名前と版）で記録します。数字が分かったら record_post_result（インプレッション・いいね・RT・返信・フォロワー増）で、見た時刻と根拠を添えて記録します。投稿の記録は Publisher が出したときに自動で残ります。",
   );
   return lines;
 }
