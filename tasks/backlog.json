@@ -14642,6 +14642,70 @@
         "Synthetic one-shot guide covers independent pre-OCR values, exact pending ID, original seat and account, fresh image, positive without auth, unknown/absent daily, verified weekly/daily zero, mismatch, cancellation and refused wrong Gmail principal.",
         "Installed adjacent R10 Japanese Windows OCR read the generated local PNG; a fake private relay recorded display only, no request body, draft, or notification. Fake company checks owner, mode, target seat, duplicate/paused and unsupported inputs. Tk import/parser verified without opening a window; no real company or service used."
       ]
+    },
+    {
+      "id": "CO-221",
+      "status": "done",
+      "priority": 425,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test tests/duet-gmail.test.mjs"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-221"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0196-duet-window.md",
+        "docs/decisions/0204-duet-gmail-draft-adapter.md",
+        "docs/decisions/0207-pin-gmail-create-receipt.md"
+      ],
+      "title": "Pin known Gmail create response IDs before attempting reconciliation",
+      "allowed_paths": [
+        "docs/decisions/0207-pin-gmail-create-receipt.md",
+        "docs/decisions/README.md",
+        "docs/development/duet-through-openceo.md",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/duet-drafts.ts",
+        "packages/integrations/company/src/duet-window.ts",
+        "scripts/lib/duet-gmail.mjs",
+        "scripts/lib/duet-gmail-api.mjs",
+        "tests/duet-gmail.test.mjs",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-220"],
+      "outcome": "A known response pair survives delayed indexing and restart without adopting a different draft or revision.",
+      "scope": [
+        "Distinct authorized states for unknown provider response and persisted provider IDs",
+        "Only the original matching provider IDs and original content can be confirmed; test the original/changed/unknown paths and racing acknowledgements"
+      ],
+      "non_goals": [
+        "No live provider, credentials, company, scheduling, external writes or resending",
+        "No changes to owner UI, Gmail routes, or sender permissions"
+      ],
+      "invariants": ["INV-006", "INV-018"],
+      "acceptance_criteria": [
+        "A successful POST response is persisted before list/get; alternate same-content draft or revision is rejected across restart",
+        "An ambiguous transport response is distinguishable from a known pair, conflicting pins cannot replace each other, and there is never a second create"
+      ],
+      "evidence": [
+        "Before the fix, an equal-content different draft/message pair was adopted after delayed search and restart. The same regression now rejects replacements before reading them, and the original pair alone recovers.",
+        "Ten synthetic tests passed including the installed R10 with generated pixels and fake Gmail. Receipt loss before/after persistence, conflicting/repeated acknowledgements, edited or malformed records and a true no-response are distinct. No second POST, promotion or live access."
+      ]
     }
   ]
 }

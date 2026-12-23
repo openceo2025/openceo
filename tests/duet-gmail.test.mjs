@@ -110,6 +110,7 @@ function fakeGoogle() {
       );
       drafts.push(d);
       if (g.loseCreate) throw Error("ambiguous");
+      if (g.partial) return globalThis.Response.json({ id: d.id });
       return globalThis.Response.json({
         id: d.id,
         message: { id: d.message.id },
@@ -518,14 +519,174 @@ test(
     );
   },
 );
+test("CO-221 known create result is not replaced on restart after indexing delay", async (t) => {
+  const g = fakeGoogle(),
+    f = await company(t, g);
+  g.more = true;
+  assert.equal((await f.start()).ok, false);
+  assert.equal(g.drafts.length, 1);
+  const first = g.drafts[0];
+  g.more = false;
+  await f.restart();
+  g.drafts[0] = {
+    ...first,
+    id: "other-draft",
+    message: { ...first.message, id: "other-revision" },
+  };
+  const before = g.calls.length;
+  assert.equal(
+    (await f.reconcile(null)).ok,
+    false,
+    "different IDs must not be adopted",
+  );
+  assert.ok(!g.calls.slice(before).some((x) => x[1] === "drafts/other-draft"));
+  g.drafts[0] = {
+    ...first,
+    message: { ...first.message, id: "other-revision" },
+  };
+  assert.equal(
+    (await f.reconcile(null)).ok,
+    false,
+    "an equal-content edit is still a different revision",
+  );
+  g.drafts[0] = first;
+  assert.equal((await f.reconcile(null)).state, "waiting-native-confirmation");
+  assert.equal(g.calls.filter((x) => x[0] === "POST").length, 1);
+});
+
+test("CO-221 exact response pair is pinned before list; only matching duplicates are idempotent", async (t) => {
+  const g = fakeGoogle();
+  g.more = true;
+  const f = await company(t, g),
+    pins = [];
+  const lowOpen = f.opts.open;
+  f.opts.open = async () => {
+    const local = await lowOpen();
+    return async (p) => {
+      const r = await local(p);
+      if (p.action === "apiPostReceipt") {
+        assert.equal(
+          g.calls.filter((x) => x[0] === "GET" && x[1] === "drafts").length,
+          0,
+        );
+        pins.push(r.state);
+      }
+      return r;
+    };
+  };
+  await f.start();
+  assert.deepEqual(pins, ["pinned"]);
+  assert.equal((await f.call("apiPeek")).post, "known");
+  assert.equal(Object.hasOwn(await f.call("peek"), "post"), false);
+  await f.restart();
+  const original = {
+    draftId: g.drafts[0].id,
+    messageId: g.drafts[0].message.id,
+  };
+  const [repeat, other, downgrade, partial] = await Promise.all([
+    f.call("apiPostReceipt", f.id, original),
+    f.call("apiPostReceipt", f.id, { ...original, messageId: "changed" }),
+    f.call("apiPostUnknown", f.id, { noResponse: true }),
+    f.call("apiPostReceipt", f.id, { draftId: original.draftId }),
+  ]);
+  assert.deepEqual(
+    [repeat.state, other.ok, downgrade.ok, partial.ok],
+    ["pinned", false, false, false],
+  );
+  assert.equal((await f.call("apiPeek")).state, "unknown");
+  assert.equal(g.calls.filter((x) => x[0] === "POST").length, 1);
+});
+test("CO-221 interruption while recording a returned receipt fails closed and never creates on recovery", async (t) => {
+  for (const persisted of [false, true]) {
+    const g = fakeGoogle(),
+      f = await company(t, g),
+      lowOpen = f.opts.open;
+    f.opts.open = async () => {
+      const local = await lowOpen();
+      return async (p) => {
+        if (p.action === "apiPostReceipt") {
+          if (persisted) await local(p);
+          throw Error("synthetic interruption");
+        }
+        return local(p);
+      };
+    };
+    assert.equal(
+      (await f.start()).state,
+      "post-receipt-unconfirmed-no-reissue",
+    );
+    f.opts.open = lowOpen;
+    await f.restart();
+    assert.equal(
+      (await f.call("apiPeek")).post,
+      persisted ? "known" : "prepared",
+    );
+    assert.equal((await f.start()).state, "reconcile-only");
+    assert.equal(
+      (await f.reconcile(null)).state,
+      persisted
+        ? "waiting-native-confirmation"
+        : "post-receipt-unconfirmed-no-reissue",
+    );
+    if (!persisted) {
+      assert.ok(!g.calls.some((x) => x[0] === "GET" && x[1] === "drafts"));
+      assert.equal(
+        (await f.call("apiPostUnknown", f.id, { noResponse: true })).ok,
+        false,
+      );
+      assert.equal(
+        (
+          await f.call("apiPostReceipt", f.id, {
+            draftId: "draft-1",
+            messageId: "message-1",
+          })
+        ).ok,
+        false,
+      );
+    }
+    assert.equal(g.calls.filter((x) => x[0] === "POST").length, 1);
+  }
+});
+test("CO-221 body changed under otherwise matching IDs never confirms the original", async (t) => {
+  const g = fakeGoogle(),
+    f = await company(t, g);
+  g.more = true;
+  await f.start();
+  g.more = false;
+  const original = g.drafts[0],
+    wrong = entity(subjectOf(original), "different");
+  g.drafts[0] = wrong;
+  await f.restart();
+  assert.equal((await f.reconcile(null)).ok, false);
+  assert.equal((await f.call("apiPeek")).state, "unknown");
+  g.drafts[0] = original;
+  assert.equal((await f.reconcile(null)).state, "waiting-native-confirmation");
+  assert.equal(g.calls.filter((x) => x[0] === "POST").length, 1);
+});
+
+test("CO-221 incomplete returned response is not reclassified as no-response after restart", async (t) => {
+  const g = fakeGoogle(),
+    f = await company(t, g);
+  g.partial = true;
+  await f.start();
+  await f.restart();
+  assert.equal((await f.call("apiPeek")).post, "prepared");
+  assert.equal(
+    (await f.reconcile(null)).state,
+    "post-receipt-unconfirmed-no-reissue",
+  );
+  assert.equal(g.calls.filter((x) => x[0] === "POST").length, 1);
+});
 test("post timeout after Google's creation is never retried; restart searches exact original only", async (t) => {
   const g = fakeGoogle(),
     f = await company(t, g);
   g.loseCreate = true;
   assert.equal((await f.start()).state, "reconcile-only");
+  assert.equal((await f.call("apiPeek")).post, "no-response");
   assert.equal(g.drafts.length, 1);
   assert.equal((await f.start()).state, "reconcile-only");
   await f.restart();
+  assert.equal((await f.call("apiPeek")).post, "no-response");
   const draft = g.drafts.pop();
   assert.equal(
     (await f.reconcile(null)).state,

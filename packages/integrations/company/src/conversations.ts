@@ -1,6 +1,9 @@
 import {
   ScreenWindow,
   apiEvidence,
+  gmailIds,
+  originalMatches,
+  postKind,
   gmailApiAccount,
   displayUsage,
   type DisplayUsage,
@@ -618,7 +621,15 @@ export class Conversations {
     if (
       !s.authorized(b) ||
       a["protocol"] !== "duet-screen-v1" ||
-      (["apiPeek", "apiTake", "apiCreated", "apiReply"].includes(action) &&
+      ([
+        "apiPeek",
+        "apiTake",
+        "apiPostReceipt",
+        "apiPostUnknown",
+        "apiMatchOriginal",
+        "apiCreated",
+        "apiReply",
+      ].includes(action) &&
         (b.room !== DEFAULT_ROOM || !gmailApiAccount(b.account))) ||
       a["account"] !== b.account ||
       !(await this.enabled()) ||
@@ -690,11 +701,66 @@ export class Conversations {
               ? "unknown"
               : "pending",
         ...(j.gmail ? subjects(id, j.gmail.nonce) : {}),
-        ...(j.gmail?.gmailApi ? { gmailApi: true } : {}),
+        ...(j.gmail?.gmailApi
+          ? {
+              gmailApi: true,
+              ...(action === "apiPeek" ? { post: postKind(j.gmail) } : {}),
+            }
+          : {}),
       };
     if (a["id"] !== id) return deny;
     if (j.gmail) {
       const api = j.gmail.gmailApi === true;
+      if (
+        api &&
+        j.gmail.visual &&
+        ["apiPostReceipt", "apiPostUnknown", "apiMatchOriginal"].includes(
+          action,
+        )
+      ) {
+        const r = j.gmail,
+          k = postKind(r),
+          value = a["payload"];
+        if (action === "apiMatchOriginal")
+          return originalMatches(r, value)
+            ? { ok: true, state: "match", id }
+            : deny;
+        if (action === "apiPostUnknown") {
+          const p = fields(value);
+          if (
+            Object.keys(p).length !== 1 ||
+            p["noResponse"] !== true ||
+            r.visual !== "reserved" ||
+            r.gmailPostGeneration !== s.grant.fixed.generation ||
+            r.draftId !== undefined ||
+            r.messageId !== undefined ||
+            !["prepared", "no-response"].includes(k)
+          )
+            return deny;
+          if (k !== "no-response") {
+            r.gmailPost = "no-response";
+            await this.save(data);
+          }
+          return { ok: true, state: "unconfirmed", id };
+        }
+        const pair = gmailIds(value);
+        if (!pair) return deny;
+        if (k === "known")
+          return originalMatches(r, pair)
+            ? { ok: true, state: "pinned", id }
+            : deny;
+        if (
+          k !== "prepared" ||
+          r.visual !== "reserved" ||
+          r.gmailPostGeneration !== s.grant.fixed.generation ||
+          r.draftId !== undefined ||
+          r.messageId !== undefined
+        )
+          return deny;
+        Object.assign(r, pair, { gmailPost: "known" });
+        await this.save(data);
+        return { ok: true, state: "pinned", id };
+      }
       if (
         !j.gmail.visual ||
         !(api ? ["apiCreated", "apiReply"] : ["created", "reply"]).includes(
@@ -910,7 +976,12 @@ export class Conversations {
         await this.claim({ ...b, id: j.id }, true, (packet) => {
           prepared = envelope(j.id, o.at, formatRequest(packet));
           if (screen) prepared.receipt.visual = "reserved";
-          if (screen && api) prepared.receipt.gmailApi = true;
+          if (screen && api) {
+            prepared.receipt.gmailApi = true;
+            prepared.receipt.gmailPost = "prepared";
+            prepared.receipt.gmailPostGeneration =
+              screen.grant.fixed.generation;
+          }
           return prepared.receipt;
         });
       } finally {

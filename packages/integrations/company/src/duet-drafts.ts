@@ -29,6 +29,9 @@ export interface Evidence extends Draft {
 export interface Receipt {
   visual?: "reserved" | "created";
   gmailApi?: true;
+  // A known provider POST receipt is separate from confirming the actual original.
+  gmailPost?: "prepared" | "known" | "no-response";
+  gmailPostGeneration?: number;
   nonce: string;
   hash: string;
   at: string;

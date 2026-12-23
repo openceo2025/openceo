@@ -317,6 +317,41 @@ export function checkScreens(
 export const gmailApiAccount = (s: string) =>
   /^gmailv1_[A-Za-z0-9_-]{43}$/u.test(s);
 
+type GmailIds = { draftId: string; messageId: string };
+export function gmailIds(value: unknown): GmailIds | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const x = row(value);
+  if (
+    !shape(x, "draftId messageId") ||
+    typeof x["draftId"] !== "string" ||
+    typeof x["messageId"] !== "string" ||
+    ![x["draftId"], x["messageId"]].every((v) =>
+      /^[A-Za-z0-9_-]{1,256}$/u.test(v),
+    )
+  )
+    return null;
+  return { draftId: x["draftId"], messageId: x["messageId"] };
+}
+export function postKind(r: Receipt) {
+  // Only already verified pre-migration records with both IDs are recoverable.
+  return (
+    r.gmailPost ??
+    (r.visual === "created" &&
+    gmailIds({ draftId: r.draftId, messageId: r.messageId })
+      ? "legacy-confirmed"
+      : "unrecorded")
+  );
+}
+export function originalMatches(r: Receipt, value: unknown): boolean {
+  const pair = gmailIds(value),
+    k = postKind(r);
+  if (!pair || !["known", "no-response", "legacy-confirmed"].includes(k))
+    return false;
+  if (r.draftId === undefined && r.messageId === undefined)
+    return k === "no-response" && r.visual === "reserved";
+  return r.draftId === pair.draftId && r.messageId === pair.messageId;
+}
+
 // The same narrow screens contract verifies the original content and independent
 // confirmation. API observations additionally pin the two real Google IDs.
 export function apiEvidence(
@@ -329,24 +364,14 @@ export function apiEvidence(
   if (!shape(p, reply ? "originalIds replyIds screens" : "originalIds screens"))
     throw Error("proof");
   const original = row(p["originalIds"]);
-  const pair = (x: Row) =>
-    shape(x, "draftId messageId") &&
-    [x["draftId"], x["messageId"]].every(
-      (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,256}$/u.test(v),
-    );
-  if (
-    !pair(original) ||
-    (r.draftId !== undefined && r.draftId !== original["draftId"]) ||
-    (r.messageId !== undefined && r.messageId !== original["messageId"])
-  )
-    throw Error("original");
+  if (!originalMatches(r, original)) throw Error("original");
   if (reply) {
     const other = row(p["replyIds"]);
     if (
       r.visual !== "created" ||
       !r.draftId ||
       !r.messageId ||
-      !pair(other) ||
+      !gmailIds(other) ||
       other["draftId"] === original["draftId"] ||
       other["messageId"] === original["messageId"]
     )
@@ -429,6 +454,9 @@ export function duetCommand(args: string[], stdin: string) {
       "reply",
       "apiPeek",
       "apiTake",
+      "apiPostReceipt",
+      "apiPostUnknown",
+      "apiMatchOriginal",
       "apiCreated",
       "apiReply",
     ].includes(action) ||
@@ -442,6 +470,9 @@ export function duetCommand(args: string[], stdin: string) {
     "observe",
     "created",
     "reply",
+    "apiPostReceipt",
+    "apiPostUnknown",
+    "apiMatchOriginal",
     "apiCreated",
     "apiReply",
   ].includes(action);

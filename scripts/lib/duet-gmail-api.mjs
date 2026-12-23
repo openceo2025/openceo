@@ -227,6 +227,9 @@ async function json(r) {
     new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
   );
 }
+// Only fetch rejecting without a response qualifies. A partial/malformed HTTP
+// response or a failure to persist a known pair never becomes this exception.
+export class GmailPostWithoutResponse extends Error {}
 export function gmailDrafts(
   token,
   fetcher = globalThis.fetch,
@@ -249,7 +252,7 @@ export function gmailDrafts(
     };
     if (body) headers["Content-Type"] = "application/json";
     // No caller-supplied URL, custom origin, cookie, token refresh, redirect, retry or logging.
-    const r = await fetcher(u.href, {
+    const options = {
       method,
       headers,
       redirect: "error",
@@ -257,7 +260,14 @@ export function gmailDrafts(
       cache: "no-store",
       signal: globalThis.AbortSignal.timeout(Math.ceil(ms)),
       ...(body ? { body: JSON.stringify(body) } : {}),
-    });
+    };
+    let r;
+    try {
+      r = await fetcher(u.href, options);
+    } catch {
+      if (method === "POST") throw new GmailPostWithoutResponse("no-response");
+      throw Error("unavailable");
+    }
     requireIt(!r.redirected);
     return json(r);
   }
@@ -281,7 +291,11 @@ export function gmailDrafts(
       requireIt(apiId(saved.id) && apiId(saved.message?.id));
       return { draftId: saved.id, messageId: saved.message.id };
     },
-    async one(subject, allowed = async () => true) {
+    async one(
+      subject,
+      allowed = async () => true,
+      matchCandidate = async () => true,
+    ) {
       requireIt(verified && draftSubject.test(subject) && (await allowed()));
       const found = await request(
         "drafts",
@@ -310,6 +324,10 @@ export function gmailDrafts(
       );
       const hit = all[0],
         path = "drafts/" + hit.id;
+      // Reject a replacement at list level, before reading its metadata or body.
+      requireIt(
+        await matchCandidate({ draftId: hit.id, messageId: hit.message.id }),
+      );
       const meta = await request(
         path,
         {

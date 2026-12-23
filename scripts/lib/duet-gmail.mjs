@@ -4,7 +4,11 @@ import {
 } from "../../packages/integrations/company/src/duet-window.ts";
 import { duetUrl } from "../../packages/integrations/company/src/duet-drafts.ts";
 import { runEvidence } from "./duet-r10.mjs";
-import { draftSubject, gmailDrafts } from "./duet-gmail-api.mjs";
+import {
+  draftSubject,
+  gmailDrafts,
+  GmailPostWithoutResponse,
+} from "./duet-gmail-api.mjs";
 
 const fail = (state) => ({ ok: false, state });
 const shape = (o, s) =>
@@ -97,6 +101,10 @@ export async function handoff(
       return fail("reconcile-only");
     if (mode === "reconcile" && !bound(initial, id))
       return fail("no-api-reservation");
+    const searchable = (x) =>
+      ["known", "no-response", "legacy-confirmed"].includes(x?.post);
+    if (mode === "reconcile" && !searchable(initial))
+      return fail("post-receipt-unconfirmed-no-reissue");
     if (
       mode === "reconcile" &&
       entry.conversation !== null &&
@@ -112,7 +120,7 @@ export async function handoff(
     phase = "check-gmail-account";
     const mail = makeMail(entry.accessToken);
     if (!(await mail.profile(account))) return fail("wrong-gmail-account");
-    let createdIds = null;
+
     if (mode === "start") {
       phase = "check-usage";
       // The CO-217 bound path imports the real Windows OCR by default. It checks
@@ -143,15 +151,30 @@ export async function handoff(
       if (
         !bound(reserved, id) ||
         reserved.state !== "unknown" ||
+        reserved.post !== "prepared" ||
         packet.draft.subject !== reserved.request ||
         clock() >= packet.validUntil
       )
         return fail("reconcile-only");
-      createdIds = await mail.create(packet.draft, packet.validUntil);
+      let ids;
+      try {
+        ids = await mail.create(packet.draft, packet.validUntil);
+      } catch (e) {
+        if (e instanceof GmailPostWithoutResponse)
+          await call("apiPostUnknown", { noResponse: true });
+        return fail("reconcile-only");
+      }
+      // First operation after the provider returns both real IDs: persist the pair.
+      // It is deliberately not proof of contents, remaining credit, or completion.
+      phase = "post-receipt-unconfirmed-no-reissue";
+      const pin = await call("apiPostReceipt", ids);
+      if (!pin?.ok || pin.id !== id || pin.state !== "pinned")
+        return fail(phase);
     }
     phase = "reconcile-only";
     const state = await call("peek");
     if (!bound(state, id)) return fail("reconcile-only");
+    if (!searchable(state)) return fail("post-receipt-unconfirmed-no-reissue");
     const authorized = async () => {
       const current = await call("peek");
       return (
@@ -160,14 +183,12 @@ export async function handoff(
         current.reply === state.reply
       );
     };
-    const original = await mail.one(state.request, authorized);
+    const match = async (ids) => {
+      const x = await call("apiMatchOriginal", ids);
+      return x?.ok && x.id === id && x.state === "match";
+    };
+    const original = await mail.one(state.request, authorized, match);
     if (!original) return fail("original-not-confirmed-no-reissue");
-    if (
-      createdIds &&
-      (createdIds.draftId !== original.ids.draftId ||
-        createdIds.messageId !== original.ids.messageId)
-    )
-      return fail("original-mismatch-no-reissue");
     // Server checks the exact stored content hash, scope, IDs and registration.
     const created = await call("apiCreated", {
       originalIds: original.ids,
@@ -195,7 +216,7 @@ export async function handoff(
     )
       return fail("native-reply-mismatch");
     // Re-read the original after the reply to catch edits or changes of state.
-    const again = await mail.one(state.request, authorized);
+    const again = await mail.one(state.request, authorized, match);
     if (
       !again ||
       again.ids.draftId !== original.ids.draftId ||
