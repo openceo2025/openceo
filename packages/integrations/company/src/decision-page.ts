@@ -7,8 +7,16 @@
  * OpenCEO writes it from the decision's record: nothing an employee wrote is
  * markup, and the only script is OpenCEO's own, for the buttons. A press
  * answers the decision itself, once; the page shows what was chosen from
- * then on.
+ * then on. Under the buttons the owner may write the answer in their own
+ * words instead (ADR 0209).
  */
+
+import {
+  FREE_ANSWER_STYLE,
+  freeAnswerHtml,
+  freeAnswerScript,
+  settledFreeLine,
+} from "./free-answer.ts";
 
 export interface PageDecision {
   readonly id: string;
@@ -29,6 +37,8 @@ export interface PageDecision {
   readonly waits: boolean;
   readonly status: "open" | "answered" | "defaulted" | "withdrawn";
   readonly answer: number | null;
+  /** What the owner wrote instead of pressing (ADR 0209); null when not. */
+  readonly answerText: string | null;
   /** Why the secretary passed it; "" when no secretary looked. */
   readonly passedWhy: string;
 }
@@ -68,12 +78,16 @@ button[disabled]{opacity:.45;cursor:default}
 .mark{font-size:12px;font-weight:700;color:#8a5a00}
 .done{font-weight:700;padding:12px;border-radius:10px;background:#e3f2e1;color:#14501b}
 .note{font-size:13px;opacity:.75}
+${FREE_ANSWER_STYLE}
 @media (prefers-color-scheme:dark){body{background:#17171d;color:#ecebe6}section{background:#23232c}.tag{background:#3a3a46}.option{border-color:#fff3}.option.best{background:#3a2f12;border-color:#c98a00}.done{background:#1d3a20;color:#bfe8c2}button{background:#ecebe6;color:#17171d}.option.best button{background:#e0a020;color:#17171d}}
 `;
 
 function settledLine(one: PageDecision): string {
   const chosen = one.answer === null ? "" : (one.options[one.answer] ?? "");
-  if (one.status === "answered") return `「${chosen}」で決めました。`;
+  if (one.status === "answered")
+    return one.answerText === null
+      ? `「${chosen}」で決めました。`
+      : settledFreeLine(one.answerText);
   if (one.status === "defaulted")
     return `期限までに答えがなかったので、既定の「${chosen}」で進んでいます。`;
   return "この判断は取り下げられました。答える必要はありません。";
@@ -105,7 +119,7 @@ function block(one: PageDecision): string {
                 : ""
             }</small><button type="button" data-openceo-decision="${escape(one.id)}" data-openceo-option="${String(index)}">${escape(label)}</button></div>`;
           })
-          .join("")
+          .join("") + freeAnswerHtml(one.id)
       : `<p class="done">${escape(settledLine(one))}</p>`;
   return `<section data-decision="${escape(one.id)}">
 <div>${one.outward ? `<span class="tag out">公開・送信・支払いなどに関わる判断</span>` : ""}${one.passedWhy ? `<span class="tag">秘書が通した理由: ${escape(one.passedWhy)}</span>` : ""}</div>
@@ -141,7 +155,7 @@ export function decisionPageHtml(input: {
       const box = button.closest("[data-answers]");
       if (!box || box.dataset.sent) return;
       box.dataset.sent = "1";
-      const all = box.querySelectorAll("button");
+      const all = box.querySelectorAll("button, textarea");
       for (const one of all) one.disabled = true;
       const label = button.textContent || "";
       try {
@@ -165,6 +179,7 @@ export function decisionPageHtml(input: {
       }
     });
   }
+  ${freeAnswerScript(input.answerBase).trimEnd().replace(/\n/gu, "\n  ")}
 })();</script>`;
   return `<!doctype html>
 <html lang="ja">

@@ -22,6 +22,8 @@
  * record does not say.
  */
 
+import { freeAnswerWords } from "./free-answer.ts";
+
 export interface OwnerDecision {
   readonly id: string;
   readonly employeeId: string;
@@ -38,6 +40,12 @@ export interface OwnerDecision {
   readonly at: string;
   readonly status: "open" | "answered" | "defaulted" | "withdrawn";
   readonly answer?: number;
+  /**
+   * The owner's answer in their own words, where they wrote instead of
+   * pressing (ADR 0209). Then there is no `answer`: the words are not one
+   * of the options.
+   */
+  readonly answerText?: string;
   readonly answeredAt?: string;
   /** For a default: told to the employee yet. */
   readonly delivered?: boolean;
@@ -319,19 +327,45 @@ export function askedBefore(
 /**
  * The owner's answer, as the owner's words to the employee. With when it
  * was asked, where that is given: an answer to an old question does not
- * undo what the owner said since (ADR 0171).
+ * undo what the owner said since (ADR 0171). The answer is an option by
+ * index, or what the owner wrote instead (ADR 0209), said as written.
  */
 export function ownerAnswerWords(
   decision: OwnerDecision,
-  option: number,
+  given: number | string,
   askedClock?: string,
 ): string {
-  const answer = `社長の答え（あなたの質問「${decision.question}」に）: ${decision.options[option] ?? ""}`;
-  if (!askedClock) return answer;
+  const answer =
+    typeof given === "string"
+      ? freeAnswerWords(decision.question, given)
+      : `社長の答え（あなたの質問「${decision.question}」に）: ${decision.options[given] ?? ""}`;
   return [
     answer,
-    `（OpenCEO から: この問いは ${askedClock} に出したものです。そのあと社長が会話で別のことを決めていたら、新しいほうの社長の言葉に従ってください。食い違いを社長に聞き直さないでください。受け取っただけの返事は、社長を呼びません。）`,
+    // Written, not pressed: the words stand as they are. They approve what
+    // they ask for and no more, whichever options were on the page.
+    ...(typeof given === "string"
+      ? [
+          `（OpenCEO から: 社長は選択肢を選ばず、自分の言葉で答えました。言葉のとおりに進め、選択肢のどれかに当てはめ直さないでください。外への公開・送信・支払い・取り消せない操作・権限の変更は、この言葉がはっきり頼んでいる範囲だけです。範囲が読み取れないところだけ、社長に聞いてください。）`,
+        ]
+      : []),
+    ...(askedClock
+      ? [
+          `（OpenCEO から: この問いは ${askedClock} に出したものです。そのあと社長が会話で別のことを決めていたら、新しいほうの社長の言葉に従ってください。食い違いを社長に聞き直さないでください。受け取っただけの返事は、社長を呼びません。）`,
+        ]
+      : []),
   ].join("\n");
+}
+
+/**
+ * What a settled decision was settled with, in words: what the owner wrote,
+ * or the option that was pressed or stood as the default.
+ */
+export function settledAnswer(decision: OwnerDecision): string {
+  return (
+    decision.answerText ??
+    decision.options[decision.answer ?? decision.defaultOption] ??
+    ""
+  );
 }
 
 /** The default, as OpenCEO's words: not the owner's, and no approval. */

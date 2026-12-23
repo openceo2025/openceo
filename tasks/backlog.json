@@ -14768,6 +14768,78 @@
         "On synthetic fixtures the original implementation failed to distinguish a verified pre-acceptance timeout. Five new cases plus three prior late-decision/delivery regressions pass on the revised implementation.",
         "Fake time, seat, relay and store exercise both timeout projection paths, acceptance/explicit uncertainty, room/source changes, pause, stale capacity, activity, final record, generation loss and restart. No external execution or live company was used."
       ]
+    },
+    {
+      "id": "CO-223",
+      "status": "done",
+      "priority": 427,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-name-pattern=CO-223 packages/integrations/company/src/free-answer.test.ts packages/integrations/company/src/decisions.test.ts packages/integrations/company/src/service.test.ts"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-223"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0153-a-company-that-keeps-moving.md",
+        "docs/decisions/0171-sorted-reports-and-decisions-with-context.md",
+        "docs/decisions/0175-decisions-that-wait.md",
+        "docs/decisions/0209-answer-a-decision-in-your-own-words.md"
+      ],
+      "title": "The owner can answer a decision in their own words instead of pressing an option",
+      "allowed_paths": [
+        "docs/decisions/0209-answer-a-decision-in-your-own-words.md",
+        "docs/decisions/README.md",
+        "packages/integrations/company/src/free-answer.ts",
+        "packages/integrations/company/src/free-answer.test.ts",
+        "packages/integrations/company/src/decision-page.ts",
+        "packages/integrations/company/src/decisions.ts",
+        "packages/integrations/company/src/decisions.test.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/service.test.ts",
+        "packages/integrations/company/src/brief.ts",
+        "packages/integrations/company/src/colleague-mcp.ts",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-164"],
+      "outcome": "On a decision's page the owner can write an answer of up to 2000 characters under the option buttons. The words reach the employee once, as the owner's own words and as written, with a line saying they approve only what they ask for; the record keeps the words and no option index.",
+      "scope": [
+        "A text field and a send button under the options of each open decision on the decision page; the page's script sends { text } once and shows a refusal's reason",
+        "answerDecision accepts { text } beside { option }; empty or over-long words are refused and leave the decision open; the same words twice are one answer; other words to a settled decision are refused with 409 instead of being dropped",
+        "OwnerDecision.answerText; settledAnswer for every place that reads a settled answer in words",
+        "ask_owner's description and the employee brief say the owner may answer in their own words and that those words are followed as written"
+      ],
+      "non_goals": [
+        "No free-text field on the office card; the card opens the page",
+        "No mapping of the words onto an option, no summarising, no machine reading of what they approve",
+        "No change to deadlines, defaults, the secretary's sorting or the calls"
+      ],
+      "invariants": ["INV-006"],
+      "acceptance_criteria": [
+        "Words written to a decision that leads to publishing arrive once as an owner's turn, as written, with the note on their scope; the decision does not take its default",
+        "Empty and over-long words are refused and the decision stays open; a repeated send and a later press are quiet; different words to a settled decision are refused and say they were not delivered",
+        "The record has answerText and no answer; asking the same question again, the defaulted list and the settled page read the words, never the default option",
+        "An answer by option behaves as before"
+      ],
+      "evidence": [
+        "free-answer.test.ts, decisions.test.ts and the CO-223 case of service.test.ts pass with a fake bridge and a temporary store; no provider, browser or live company is used by the tests.",
+        "The pure parts (parsing, the field, the page script, the words) were drafted by an outside agent from a specification without repository access, reviewed, and adapted here."
+      ]
     }
   ]
 }

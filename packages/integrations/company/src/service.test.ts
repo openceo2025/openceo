@@ -4493,6 +4493,193 @@ test("past its deadline a small decision takes its default and is listed; one th
   }
 });
 
+test("CO-223 the owner answers a decision in their own words: said once as the owner's words, kept on the record, shown on the page (ADR 0209)", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  bridge.events = [
+    { kind: "message_completed", text: "分かりました。" },
+    { kind: "lifecycle", status: "completed" },
+  ];
+  bridge.final = { status: "completed", text: "分かりました。" };
+  const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
+  const store = new CompanyStore(dir);
+  const service = new CompanyService({
+    store,
+    bridge,
+    constitution: null,
+    settleMs: 1,
+    now: () => new Date("2026-10-19T01:10:00.000Z"),
+    timeZone: "Asia/Tokyo",
+  });
+  try {
+    const sora = await service.hire(hireSora);
+    const nao = await service.hire({ ...hireSora, name: "ナオ" });
+    const base = {
+      turnId: "t0",
+      options: ["はい", "いいえ"],
+      defaultOption: 1,
+      at: "2026-10-19T01:00:00.000Z",
+      deadline: "2026-10-19T02:00:00.000Z",
+      status: "open",
+      project: "記事",
+      triage: "passed",
+    };
+    await store.saveCompanyRecord("decisions", {
+      decisions: [
+        {
+          ...base,
+          id: "publish",
+          employeeId: sora.id,
+          question: "記事を公開してよいですか？",
+          outward: true,
+        },
+        {
+          ...base,
+          id: "title",
+          employeeId: nao.id,
+          question: "題は案Aにしますか？",
+          outward: false,
+        },
+        {
+          ...base,
+          id: "pressed",
+          employeeId: nao.id,
+          question: "図を足しますか？",
+          outward: false,
+        },
+      ],
+    });
+    const kept = async (id: string): Promise<Record<string, unknown>> => {
+      const record = (await store.companyRecord("decisions")) as {
+        decisions: Record<string, unknown>[];
+      };
+      return record.decisions.find((one) => one["id"] === id) ?? {};
+    };
+    const said = async (id: string): Promise<string[]> =>
+      (await store.turnsOf(id))
+        .map((one) => one.said)
+        .filter((text) => text.startsWith("社長の答え"));
+
+    // The open page has the field under the buttons, for each open decision.
+    const open = String((await service.reportPage("publish", "")).body);
+    assert.match(open, /data-openceo-decision="publish"/u);
+    assert.match(open, /<textarea data-free-text rows="3" maxlength="2000"/u);
+    assert.match(open, /data-free-answer="publish">この文章で答える/u);
+    assert.match(open, /querySelectorAll\("\[data-free-answer\]"\)/u);
+
+    // Nothing written, or too much: refused, and the decision stays open.
+    await assert.rejects(
+      service.answerDecision("publish", { text: " \n\t " }),
+      /答えを書いてください/u,
+    );
+    await assert.rejects(
+      service.answerDecision("publish", { text: "字".repeat(2001) }),
+      /答えは2000字までです/u,
+    );
+    assert.equal((await kept("publish"))["status"], "open");
+    assert.deepEqual(await said(sora.id), []);
+
+    // Written on a decision that leads to publishing: it reaches the employee
+    // as the owner's own words, as written, with what they do and do not
+    // approve.
+    const written =
+      "公開は来週の月曜にして。\r\n\r\n\r\nそれまでは下書きのまま";
+    await service.answerDecision("publish", { text: written, option: 0 });
+    const answered = await settledTurn(
+      store,
+      sora.id,
+      (one) => one.said.startsWith("社長の答え") && one.status === "completed",
+    );
+    assert.ok(answered && ownersOwnTurn(answered));
+    assert.match(
+      answered.said,
+      /^社長の答え（あなたの質問「記事を公開してよいですか？」に、選択肢ではなく自分の言葉で）: 公開は来週の月曜にして。\n\nそれまでは下書きのまま\n/u,
+    );
+    assert.match(answered.said, /選択肢のどれかに当てはめ直さないでください/u);
+    assert.match(answered.said, /この言葉がはっきり頼んでいる範囲だけです/u);
+    assert.match(answered.said, /この問いは .+ に出したものです/u);
+    const record = await kept("publish");
+    assert.equal(record["status"], "answered");
+    assert.equal(
+      record["answerText"],
+      "公開は来週の月曜にして。\n\nそれまでは下書きのまま",
+    );
+    assert.equal("answer" in record, false, "the words are not an option");
+    assert.equal(record["answeredAt"], "2026-10-19T01:10:00.000Z");
+    assert.deepEqual(
+      (await service.view()).decisions?.map((one) => one.id),
+      ["title", "pressed"],
+    );
+
+    // Sent again, or a button pressed after: one answer, said once.
+    await service.answerDecision("publish", { text: written });
+    await service.answerDecision("publish", { option: 0 });
+    await service.idle();
+    assert.equal((await said(sora.id)).length, 1);
+    // Other words to a settled decision would be lost: refused, saying so.
+    await assert.rejects(
+      service.answerDecision("publish", { text: "やっぱり今日出して" }),
+      (error: unknown) =>
+        error instanceof ServiceRefusal &&
+        error.status === 409 &&
+        /もう「公開は来週の月曜にして。/u.test(error.message) &&
+        /書いた文章は届いていません/u.test(error.message),
+    );
+    assert.equal((await said(sora.id)).length, 1);
+    assert.equal(
+      (await kept("publish"))["answerText"],
+      "公開は来週の月曜にして。\n\nそれまでは下書きのまま",
+    );
+
+    // The settled page shows the words as text, and no field.
+    const settled = String((await service.reportPage("publish", "")).body);
+    assert.match(
+      settled,
+      /<p class="done">自分の言葉で答えました: 公開は来週の月曜にして。/u,
+    );
+    assert.doesNotMatch(settled, /data-free-answer="publish"/u);
+
+    // What the owner wrote is never markup on the page.
+    await service.answerDecision("title", { text: "<b>案B</b>で" });
+    assert.match(
+      String((await service.reportPage("title", "")).body),
+      /自分の言葉で答えました: &lt;b&gt;案B&lt;\/b&gt;で/u,
+    );
+
+    // A pressed answer is as it was.
+    await service.idle();
+    await service.answerDecision("pressed", { option: 0 });
+    await settledTurn(
+      store,
+      nao.id,
+      (one) =>
+        one.said.includes("図を足しますか？") && one.status === "completed",
+    );
+    await service.idle();
+    const heard = await said(nao.id);
+    assert.equal(heard.length, 2);
+    const press = heard.find((text) => text.includes("図を足しますか？")) ?? "";
+    assert.match(
+      press,
+      /^社長の答え（あなたの質問「図を足しますか？」に）: はい\n/u,
+    );
+    assert.doesNotMatch(press, /自分の言葉/u);
+    const pressed = await kept("pressed");
+    assert.equal(pressed["answer"], 0);
+    assert.equal("answerText" in pressed, false);
+    assert.match(
+      String((await service.reportPage("pressed", "")).body),
+      /「はい」で決めました。/u,
+    );
+    const view = await service.view();
+    assert.deepEqual(view.decisions, []);
+    assert.deepEqual(view.defaulted, []);
+  } finally {
+    await service.idle().catch(() => undefined);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 /** A company on the owner's clock in Tokyo, at noon, with a clock to move. */
 async function autonomyCompany(start = "2026-10-19T03:00:00.000Z") {
   const bridge = new LimitBridge();

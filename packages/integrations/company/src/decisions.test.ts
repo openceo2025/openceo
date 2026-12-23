@@ -11,6 +11,7 @@ import {
   ownerAnswerWords,
   returnedWords,
   sameQuestion,
+  settledAnswer,
   withOwner,
   type OwnerDecision,
 } from "./decisions.ts";
@@ -240,6 +241,31 @@ test("the owner's press is the owner's words; the default says it is no approval
   );
   assert.match(fallback, /既定の「待つ」で進めてください/u);
   assert.match(fallback, /社長の答えでも承認でもありません/u);
+});
+
+test("CO-223 what the owner wrote is said as written, and approves no more than it asks (ADR 0209)", () => {
+  const written = "来週の月曜に再開して。\nそれまでは note だけ";
+  const bare = ownerAnswerWords(decision, written);
+  assert.match(
+    bare,
+    /^社長の答え（あなたの質問「X の投稿を再開しますか？」に、選択肢ではなく自分の言葉で）: 来週の月曜に再開して。\nそれまでは note だけ\n/u,
+  );
+  assert.match(bare, /選択肢のどれかに当てはめ直さないでください/u);
+  assert.match(bare, /この言葉がはっきり頼んでいる範囲だけです/u);
+  assert.doesNotMatch(bare, /に出したものです/u);
+  const dated = ownerAnswerWords(decision, written, "11/07 09:00");
+  assert.match(dated, /この問いは 11\/07 09:00 に出したものです/u);
+  // A pressed answer says none of that.
+  assert.doesNotMatch(
+    ownerAnswerWords(decision, 0, "11/07 09:00"),
+    /自分の言葉/u,
+  );
+
+  // What a settled decision was settled with: the words, where there are any.
+  const settled: OwnerDecision = { ...decision, status: "answered" };
+  assert.equal(settledAnswer({ ...settled, answerText: written }), written);
+  assert.equal(settledAnswer({ ...settled, answer: 0 }), "再開する");
+  assert.equal(settledAnswer({ ...decision, status: "defaulted" }), "待つ");
 });
 
 test("what the secretary gives back says it is not the owner's approval", () => {

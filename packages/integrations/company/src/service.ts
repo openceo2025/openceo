@@ -341,11 +341,13 @@ import {
   waitsForOwner,
   isOwnerDecision,
   ownerAnswerWords,
+  settledAnswer,
   returnedWords,
   withOwner,
   type OwnerDecision,
 } from "./decisions.ts";
 import { decisionPageHtml, type PageDecision } from "./decision-page.ts";
+import { parseAnswer } from "./free-answer.ts";
 import {
   BATCH_MOST,
   BETWEEN_MS,
@@ -2273,8 +2275,7 @@ export class CompanyService {
           id: before.id,
           reply: `同じ問いを、もう出しています（${clockIn(new Date(before.at), this.timeZone)}）。出し直さず、答えを待ってください。答えは社長の言葉として届きます。`,
         };
-      const answer =
-        before.options[before.answer ?? before.defaultOption] ?? "";
+      const answer = settledAnswer(before);
       return {
         asked: false,
         id: before.id,
@@ -2377,48 +2378,70 @@ export class CompanyService {
   }
 
   /**
-   * The owner answers a decision with one press (ADR 0153). One press is
-   * enough and no press is an error (ADR 0171): a decision already settled
-   * answers quietly with what is open now, and an answer that cannot be said
-   * to the employee this moment is kept for when they can hear it.
+   * The owner answers a decision with one press (ADR 0153), or in their own
+   * words (ADR 0209). One press is enough and no press is an error
+   * (ADR 0171): a decision already settled answers quietly with what is open
+   * now, and an answer that cannot be said to the employee this moment is
+   * kept for when they can hear it.
+   *
+   * Words are the exception to "quietly": written to a decision that was
+   * settled another way, they would be lost without the owner knowing, so
+   * that is refused and says so. The same words sent twice are one answer.
    */
   async answerDecision(id: string, body: unknown): Promise<DecisionView[]> {
     this.refuseInChildRoom();
-    const option = Number(((body ?? {}) as Record<string, unknown>)["option"]);
     const answered = await this.inDecisions(async () => {
       const all = await this.decisions();
       const decision = all.find((one) => one.id === id);
       if (!decision)
         throw new ServiceRefusal("その判断は見つかりません。", 404);
-      // Pressed twice, or on another screen first: already done.
-      if (decision.status !== "open") return null;
-      if (
-        !Number.isInteger(option) ||
-        option < 0 ||
-        option >= decision.options.length
-      )
-        throw new ServiceRefusal("選んだ答えが見つかりません。");
+      const given = parseAnswer(body, decision.options.length);
+      if (decision.status !== "open") {
+        if (
+          "kind" in given &&
+          given.kind === "words" &&
+          decision.answerText !== given.text
+        )
+          throw new ServiceRefusal(
+            decision.status === "withdrawn"
+              ? "この判断は取り下げられています。書いた文章は届いていません。伝えたいことは、担当の社員に会話で伝えてください。"
+              : `この判断は、もう「${settledAnswer(decision).slice(0, 60)}」で決まっています。書いた文章は届いていません。伝えたいことは、担当の社員に会話で伝えてください。`,
+            409,
+          );
+        // Pressed twice, or on another screen first: already done.
+        return null;
+      }
+      if ("error" in given) throw new ServiceRefusal(given.error);
       await this.saveDecisions(
         all.map((one) =>
           one.id === id
             ? {
                 ...one,
                 status: "answered" as const,
-                answer: option,
+                ...(given.kind === "words"
+                  ? { answerText: given.text }
+                  : { answer: given.option }),
                 answeredAt: this.now().toISOString(),
               }
             : one,
         ),
       );
-      return decision;
+      return {
+        decision,
+        given: given.kind === "words" ? given.text : given.option,
+      };
     });
     if (answered) {
       const words = ownerAnswerWords(
-        answered,
-        option,
-        clockIn(new Date(answered.at), this.timeZone),
+        answered.decision,
+        answered.given,
+        clockIn(new Date(answered.decision.at), this.timeZone),
       );
-      await this.sayAnswer(answered.employeeId, words, `decision:${id}`);
+      await this.sayAnswer(
+        answered.decision.employeeId,
+        words,
+        `decision:${id}`,
+      );
     }
     return await this.decisionViews();
   }
@@ -2523,7 +2546,7 @@ export class CompanyService {
         name: everybody.find((who) => who.id === one.employeeId)?.name ?? "",
         project: one.project ?? "",
         question: one.question,
-        answer: one.options[one.answer ?? one.defaultOption] ?? "",
+        answer: settledAnswer(one),
         at: one.answeredAt ?? one.deadline,
       }))
       .sort((a, b) => b.at.localeCompare(a.at))
@@ -2596,6 +2619,7 @@ export class CompanyService {
           status:
             one.status === "open" && !withOwner(one) ? "withdrawn" : one.status,
           answer: one.answer ?? null,
+          answerText: one.answerText ?? null,
           passedWhy: one.passedWhy ?? "",
         })),
       }),
