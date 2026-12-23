@@ -155,7 +155,7 @@ export type {
  *     employees/<id>/memory.jsonl   what was said, oldest first, never edited
  *     employees/<id>/posting-experience.jsonl  posts, numbers and passes (ADR 0131)
  *     posting-profiles.json          each poster's account and KPI (ADR 0131)
- *     tool-trials.jsonl              models tried against the ones in use (ADR 0181)
+ *     tool-trials.jsonl              models tried against the ones in use (ADR 0202)
  *     employees/<id>/session.json   the provider conversation to resume
  *     employees/<id>/resting.json   why they sleep, and when they may wake
  *     employees/<id>/usage.json     token totals
@@ -180,7 +180,7 @@ export class CompanyStore implements CompanyRecords {
   private colourWrite: Promise<void> = Promise.resolve();
   /** Posting records, one employee's writes at a time (ADR 0131). */
   private readonly postingWrites = new Map<string, Promise<unknown>>();
-  /** Tool trials, one write at a time for the whole company (ADR 0181). */
+  /** Tool trials, one write at a time for the whole company (ADR 0202). */
   private toolTrialWrite: Promise<unknown> = Promise.resolve();
   private postingProfileWrite: Promise<void> = Promise.resolve();
 
@@ -691,7 +691,7 @@ export class CompanyStore implements CompanyRecords {
   }
 
   /**
-   * Every model trial the company recorded, oldest first (ADR 0181). Lines
+   * Every model trial the company recorded, oldest first (ADR 0202). Lines
    * cut short by a crash are skipped.
    */
   async toolTrials(): Promise<ToolTrial[]> {

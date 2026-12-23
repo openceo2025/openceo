@@ -11,7 +11,7 @@ import {
 import { CompanyClient } from "@openceo/integration-company/client";
 
 /**
- * The owner's improvement screen (ADR 0181): the three loops the company runs
+ * The owner's improvement screen (ADR 0202): the three loops the company runs
  * to get better, one section each.
  *
  * 1. 道具: the agent tools' versions at the last start, and the newest trial

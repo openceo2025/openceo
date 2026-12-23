@@ -38,7 +38,7 @@ export const POSTING_MEMORY_LIMITS = {
   account: 60,
   goal: 600,
   form: 60,
-  /** The template's name and version, e.g. 記事テンプレA v3 (ADR 0181). */
+  /** The template's name and version, e.g. 記事テンプレA v3 (ADR 0202). */
   template: 60,
   /** How many templates a reading and a brief compare. */
   templates: 5,
@@ -86,7 +86,7 @@ interface PostingNote {
   readonly form: string;
   readonly topic: string;
   readonly gist: string;
-  /** Which template, at which version, the post was made from (ADR 0181). */
+  /** Which template, at which version, the post was made from (ADR 0202). */
   readonly template?: string;
 }
 
@@ -283,7 +283,7 @@ export interface PostingMemoryView {
   readonly posts: readonly PostingPostView[];
   /**
    * The templates the posts were made from, most used first, with how the
-   * measured ones did (ADR 0181). Empty when no note names a template.
+   * measured ones did (ADR 0202). Empty when no note names a template.
    */
   readonly templates: readonly PostingTemplateSummary[];
   /** Older posts not shown; read them again with `before`. */
@@ -823,7 +823,7 @@ export function postingMemoryView(input: {
 }
 
 /**
- * How the posts made from each template did (ADR 0181): the template each
+ * How the posts made from each template did (ADR 0202): the template each
  * post's newest note names, and the newest numbers read for it. Most used
  * first, at most `templates` of them. A post whose note names no template is
  * not counted, so the old records read as before.

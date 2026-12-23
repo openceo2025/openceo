@@ -8,7 +8,7 @@ import { ErrorBoundary } from "../../components/error-boundary.ts";
 import { ImprovementLoopsPanel } from "../../components/improvement-loops-view.ts";
 
 /**
- * The owner's improvement screen (ADR 0181): the tools, the content and the
+ * The owner's improvement screen (ADR 0202): the tools, the content and the
  * aims, read side by side. Read-only; employees write the records with
  * their tools, and the owner decides every change.
  */

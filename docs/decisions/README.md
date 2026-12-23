@@ -38,7 +38,7 @@ Codex・Claude Code の版ごとの手動の確認ループは [0118](0118-manua
 公開・お金・取り消せない判断は期限を過ぎても答えを待ち、小さい判断だけが既定で進むことと、その一覧、答えるまで2時間おきの知らせ（23時〜7時は鳴らさない）、通知から判断ページが開くことは [0175](0175-decisions-that-wait.md) を参照。
 社員の会話が Claude（月額）・DeepSeek・Codex のどれでも前のセッションを引き継ぐことをテストで守ることと、2026-12-10〜17 のトークンの実測は [0176](0176-conversations-keep-their-session.md) を参照。
 会社の中に部屋を持つこと（`rooms.json`、既定の部屋＝今の部屋、社員・チーム・待ち・判断・会話の部屋の印、部屋をまたぐ頼みは相手の部屋の秘書へ）と、社員もデータも持たない投影としてのロビー（各部屋の窓、新しく迎える総合窓口の秘書、判断の机、利用枠）は [0179](0179-rooms-in-one-company-and-a-lobby.md) を参照。受注の部屋はあとで決める。
-改善の3つの輪（作品づくりのモデルの試しの記録 `tool-trials.jsonl`、投稿のテンプレートの版とテンプレートごとのまとめ、読むだけの改善ループの画面 `/improvement-loops`。CLI の定期確認・動画の宛先・数字の自動取得は仕組みを足さない）は [0181](0181-improvement-loops-trials-templates-and-a-screen.md) を参照。
+改善の3つの輪（作品づくりのモデルの試しの記録 `tool-trials.jsonl`、投稿のテンプレートの版とテンプレートごとのまとめ、読むだけの改善ループの画面 `/improvement-loops`。CLI の定期確認・動画の宛先・数字の自動取得は仕組みを足さない）は [0202](0202-improvement-loops-trials-templates-and-a-screen.md) を参照。
 仕事グラフと学びの候補の道具を消したこと（使われていなかった根拠、残したデータ、定期実行の記録の画面）は [0157](0157-remove-work-graphs-and-learning-candidates.md) を参照。
 
 | ADR                                                             | Status     | Decision                                                                                                   |

@@ -906,7 +906,7 @@ const TOOLS = [
   {
     name: "record_tool_trial",
     description:
-      "Record a trial of a newer model (ADR 0181): what it is for (purpose, e.g. 画像生成), the model in use (current) and the one tried (candidate), the fixed tasks both were given (eval_set), what you found on quality, speed and cost (at least one), where the outputs and figures are (evidence), and what you recommend (verdict: switch, keep or undecided). A record, never a change: switching is the owner's choice, asked with ask_owner.",
+      "Record a trial of a newer model (ADR 0202): what it is for (purpose, e.g. 画像生成), the model in use (current) and the one tried (candidate), the fixed tasks both were given (eval_set), what you found on quality, speed and cost (at least one), where the outputs and figures are (evidence), and what you recommend (verdict: switch, keep or undecided). A record, never a change: switching is the owner's choice, asked with ask_owner.",
     inputSchema: {
       type: "object",
       properties: {
@@ -934,7 +934,7 @@ const TOOLS = [
   {
     name: "read_tool_trials",
     description:
-      "Read the company's model trials (ADR 0181), newest first, at most 12, and the newest trial of each purpose. Give purpose to read one kind only, and before (a seq) to read older ones.",
+      "Read the company's model trials (ADR 0202), newest first, at most 12, and the newest trial of each purpose. Give purpose to read one kind only, and before (a seq) to read older ones.",
     inputSchema: {
       type: "object",
       properties: {

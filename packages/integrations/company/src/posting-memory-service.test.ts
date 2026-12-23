@@ -265,7 +265,7 @@ test("a post Publisher sent is recorded by itself, with its text and destination
     assert.equal(view.counts.posts, 1);
     assert.equal(view.counts.unmeasured, 0);
     assert.equal(view.posts[0]?.form, "箇条書き");
-    // Which template it came from, and how that template did (ADR 0181).
+    // Which template it came from, and how that template did (ADR 0202).
     assert.equal(view.posts[0]?.template, "記事テンプレA v3");
     assert.equal(view.templates[0]?.template, "記事テンプレA v3");
     assert.equal(view.templates[0]?.impressions, 1200);

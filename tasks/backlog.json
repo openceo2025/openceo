@@ -13111,7 +13111,7 @@
       ],
       "blocked_reason": null,
       "docs_to_read": [
-        "docs/decisions/0181-improvement-loops-trials-templates-and-a-screen.md",
+        "docs/decisions/0202-improvement-loops-trials-templates-and-a-screen.md",
         "docs/decisions/0131-posting-experience-and-dreaming.md"
       ],
       "title": "Trials of newer models, kept for the whole company",
@@ -13146,7 +13146,7 @@
       ]
     },
     {
-      "id": "CO-192",
+      "id": "CO-215",
       "status": "done",
       "priority": 419,
       "milestone": "M4",
@@ -13162,12 +13162,12 @@
         {
           "cwd": ".",
           "network": "forbidden",
-          "command": "corepack pnpm run task:verify CO-192"
+          "command": "corepack pnpm run task:verify CO-215"
         }
       ],
       "blocked_reason": null,
       "docs_to_read": [
-        "docs/decisions/0181-improvement-loops-trials-templates-and-a-screen.md",
+        "docs/decisions/0202-improvement-loops-trials-templates-and-a-screen.md",
         "docs/decisions/0131-posting-experience-and-dreaming.md"
       ],
       "title": "Posting notes name the template and its version; readings compare templates",
@@ -13201,7 +13201,7 @@
       ]
     },
     {
-      "id": "CO-193",
+      "id": "CO-216",
       "status": "done",
       "priority": 420,
       "milestone": "M4",
@@ -13217,12 +13217,12 @@
         {
           "cwd": ".",
           "network": "forbidden",
-          "command": "corepack pnpm run task:verify CO-193"
+          "command": "corepack pnpm run task:verify CO-216"
         }
       ],
       "blocked_reason": null,
       "docs_to_read": [
-        "docs/decisions/0181-improvement-loops-trials-templates-and-a-screen.md",
+        "docs/decisions/0202-improvement-loops-trials-templates-and-a-screen.md",
         "docs/decisions/0131-posting-experience-and-dreaming.md"
       ],
       "title": "An improvement screen with the three loops side by side",

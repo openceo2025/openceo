@@ -1,5 +1,5 @@
 /*
- * The improvement screen (ADR 0181): the dreaming screen's cards, one section
+ * The improvement screen (ADR 0202): the dreaming screen's cards, one section
  * per loop. Tables wrap their words and never scroll the page sideways.
  */
 .loop-section {

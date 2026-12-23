@@ -612,7 +612,7 @@ export class CompanyClient {
     return this.call("/dreaming");
   }
 
-  /** The three improvement loops, side by side (ADR 0181). */
+  /** The three improvement loops, side by side (ADR 0202). */
   improvement(): Promise<ImprovementView> {
     return this.call("/improvement-loops");
   }

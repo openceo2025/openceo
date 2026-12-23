@@ -7168,7 +7168,7 @@ export class CompanyService {
   }
 
   /**
-   * The owner's improvement screen (ADR 0181): the tools' versions at the
+   * The owner's improvement screen (ADR 0202): the tools' versions at the
    * last start, the trials of newer models, each poster's templates and what
    * it tries next, and the accounts with their KPIs. Read-only.
    */
@@ -7219,7 +7219,7 @@ export class CompanyService {
 
   /**
    * An employee records a trial of a newer model against the one in use
-   * (ADR 0181). A record for the next trial and the owner: nothing about the
+   * (ADR 0202). A record for the next trial and the owner: nothing about the
    * company's models, settings or keys changes because of it.
    */
   async recordToolTrialFor(
@@ -7247,7 +7247,7 @@ export class CompanyService {
     };
   }
 
-  /** The company's model trials, newest first, for an employee (ADR 0181). */
+  /** The company's model trials, newest first, for an employee (ADR 0202). */
   async readToolTrialsFor(
     token: unknown,
     args: Record<string, unknown>,

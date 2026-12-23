@@ -689,7 +689,7 @@ export interface CompanyRecords {
     id: string,
     record: PostingRecordDraft,
   ): Promise<PostingRecord>;
-  /** Every model trial the company recorded, oldest first (ADR 0181). */
+  /** Every model trial the company recorded, oldest first (ADR 0202). */
   toolTrials(): Promise<ToolTrial[]>;
   /**
    * Adds one trial with the next seq. A trial whose id is already there is

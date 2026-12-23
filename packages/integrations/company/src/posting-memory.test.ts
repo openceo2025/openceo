@@ -295,7 +295,7 @@ test("the last pass is the one the reading reports", () => {
   assert.deepEqual(latestDream(records)?.principles, ["新しい"]);
 });
 
-// ------------------------------------------------- templates (ADR 0181)
+// ------------------------------------------------- templates (ADR 0202)
 
 function note(
   seq: number,
