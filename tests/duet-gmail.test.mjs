@@ -376,6 +376,23 @@ test("no validated window or wrong account does not open the work; stale, wrong 
     (await f.start({ day: { remaining: 0, resetsAt: iso(30000) } })).state,
     "refused",
   );
+  // CO-219: the same owner-only evidence and exact refusal survive the API adapter.
+  const same = (await f.desk("view")).panel;
+  assert.deepEqual(same.screen.usage, {
+    displayOnly: false,
+    at: iso(),
+    used: 1234,
+    limit: 50000,
+    remaining: 48766,
+    resetsAt: iso(86400000),
+    expiresAt: iso(172800000),
+    day: { remaining: 0, resetsAt: iso(30000) },
+  });
+  assert.equal(same.items.find((j) => j.id === f.id)?.state, "refused");
+  assert.match(
+    same.items.find((j) => j.id === f.id)?.error ?? "",
+    /24時間枠.*残り0/u,
+  );
   assert.equal(g.drafts.length, 0);
   await f.desk("duetStop", { confirmed: true });
   const n = g.calls.length;

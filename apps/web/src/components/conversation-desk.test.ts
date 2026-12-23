@@ -106,6 +106,10 @@ test("Duet screen summary uses only operator amounts, ages independently and pre
       used: 123,
       remaining: 277,
       limit: 400,
+      displayOnly: false as const,
+      day: "none" as const,
+      resetsAt: "2031-02-02T00:00:00Z",
+      expiresAt: "2031-02-04T00:00:00Z",
     },
   };
   const created = {
@@ -138,7 +142,7 @@ test("Duet screen summary uses only operator amounts, ages independently and pre
     );
   }
   assert.match(current.heading, /接続担当の前回確認.*1分以内/u);
-  assert.equal(current.balance, "専用枠　残り $2.77　使用 $1.23 / $4.00");
+  assert.equal(current.balance, "週次枠　残り $2.77　使用 $1.23 / $4.00");
   assert.match(
     current.action,
     /依頼下書き作成済み・返信照合待ち.*着手は未確認.*再送せず/u,
@@ -165,6 +169,103 @@ test("Duet screen summary uses only operator amounts, ages independently and pre
     "",
   );
 });
+test("CO-219 owner can distinguish request-specific daily exhaustion, reset and stale status", () => {
+  const now = Date.parse("2032-03-01T00:00:00Z"),
+    after = (ms: number) => new Date(now + ms).toISOString();
+  const screen = {
+    live: true,
+    paused: false,
+    expires: after(100000),
+    usage: {
+      at: after(0),
+      used: 125,
+      remaining: 875,
+      limit: 1000,
+      resetsAt: after(45000),
+      expiresAt: after(90000),
+      day: { remaining: 0, resetsAt: after(5000) },
+      displayOnly: false as const,
+    },
+  };
+  const noItems: never[] = [];
+  const result = windowSummary(screen, noItems, true, now);
+  assert.match(result.heading, /依頼別/u);
+  assert.match(result.balance, /週次.*残り \$8\.75/u);
+  assert.match(result.display, /24時間.*残り \$0\.00/u);
+  assert.match(result.display, /24時間.*リセット/u);
+  assert.match(result.display, /週次リセット/u);
+  assert.match(result.display, /特典期限/u);
+  assert.match(result.action, /24時間枠.*残り0/u);
+  assert.doesNotMatch(result.action, /待機中|着手済み/u);
+  assert.equal(result.delay, 5000);
+  const old = windowSummary(screen, noItems, true, now + 5001);
+  assert.equal(old.current, false);
+  assert.match(old.heading, /更新が必要/u);
+  assert.doesNotMatch(old.action, /今は受付できません/u);
+  const displayOnly = windowSummary(
+    { ...screen, usage: { ...screen.usage, displayOnly: true } },
+    noItems,
+    true,
+    now,
+  );
+  assert.match(displayOnly.action, /表示専用/u);
+  assert.doesNotMatch(displayOnly.action, /この依頼を拒否/u);
+  const weekly = {
+    ...screen,
+    usage: {
+      ...screen.usage,
+      remaining: 0,
+      used: 1000,
+      day: { remaining: 250, resetsAt: after(5000) },
+    },
+  };
+  const w = windowSummary(weekly, noItems, true, now);
+  assert.match(w.action, /週次枠.*残り0/u);
+  assert.doesNotMatch(w.action, /24時間枠.*残り0/u);
+  assert.match(w.display, /24時間.*\$2\.50/u);
+  for (const patch of [
+    { resetsAt: after(0) },
+    { expiresAt: after(-1000) },
+    { at: after(1000) },
+  ]) {
+    assert.equal(
+      windowSummary(
+        { ...screen, usage: { ...screen.usage, ...patch } },
+        noItems,
+        true,
+        now,
+      ).current,
+      false,
+    );
+  }
+  const oldServer = windowSummary(
+    {
+      ...screen,
+      usage: { at: after(0), used: 125, remaining: 875, limit: 1000 },
+    },
+    noItems,
+    true,
+    now,
+  );
+  assert.equal(oldServer.current, false);
+  assert.match(oldServer.heading, /区分未確認.*更新が必要/u);
+  assert.match(
+    oldServer.display,
+    /24時間枠は未確認.*週次リセット 未確認.*特典期限 未確認/u,
+  );
+  const rejected = {
+    state: "refused",
+    visual: null,
+    screenEligible: true,
+    error: "Duet の専用24時間枠は残り0です。",
+  };
+  assert.match(windowLabel(rejected, screen), /24時間枠.*残り0/u);
+  assert.doesNotMatch(
+    windowLabel({ ...rejected, error: "社長が取り消しました。" }, screen),
+    /24時間枠/u,
+  );
+});
+
 test("Duet handoffs stay distinct from manual copying and completed replies", () => {
   const screen = {
     live: true,

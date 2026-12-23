@@ -148,14 +148,50 @@ const states: Record<string, string> = {
   unknown: "送信結果不明・再送禁止",
 };
 type Item = Panel["items"][number];
-type WindowItem = Pick<Item, "state" | "visual" | "screenEligible">;
+type WindowItem = Pick<Item, "state" | "visual" | "screenEligible"> & {
+  error?: string;
+};
+// An older server can omit reset/day data. Missing never means zero or exempt.
+type QuotaWindow = Omit<NonNullable<Panel["screen"]>, "usage"> & {
+  usage: null | {
+    at: string;
+    used: number | null;
+    remaining: number | null;
+    limit: number | null;
+    displayOnly?: boolean;
+    resetsAt?: string;
+    expiresAt?: string;
+    day?:
+      | "unknown"
+      | "none"
+      | "not-shown"
+      | null
+      | { remaining: number | null; resetsAt: string };
+  };
+};
+function refusalLabel(error?: string) {
+  switch (error) {
+    case "Duet の専用24時間枠は残り0です。":
+      return "受付拒否：24時間枠の残り0";
+    case "Duet の専用週次枠は残り0です。":
+      return "受付拒否：週次枠の残り0";
+    case "Duet の特典期限が切れています。":
+      return "受付拒否：特典期限切れ";
+    case "Duet 本人内の専用枠の対象外です。":
+      return "受付拒否：本人専用枠の対象外";
+    default:
+      return "";
+  }
+}
 function inFlight(job: WindowItem) {
   return (
     Boolean(job.visual) &&
     ["claimed", "unknown", "accepted"].includes(job.state)
   );
 }
-export function windowLabel(job: WindowItem, screen: Panel["screen"]) {
+export function windowLabel(job: WindowItem, screen: QuotaWindow | null) {
+  if (screen && job.state === "refused" && refusalLabel(job.error))
+    return refusalLabel(job.error);
   if (inFlight(job))
     return job.visual === "created"
       ? "依頼下書き作成済み・返信照合待ち"
@@ -170,7 +206,7 @@ export function windowLabel(job: WindowItem, screen: Panel["screen"]) {
   return states[job.state] ?? unknown;
 }
 export function screenStatus(
-  screen: Panel["screen"],
+  screen: QuotaWindow | null,
   items: readonly WindowItem[],
   now = Date.now(),
 ) {
@@ -198,61 +234,113 @@ export function screenStatus(
   return "下書き窓口は待機中。接続担当の操作が必要です。";
 }
 export function windowSummary(
-  screen: NonNullable<Panel["screen"]>,
+  screen: QuotaWindow,
   items: readonly WindowItem[],
   online: boolean,
   now = Date.now(),
 ) {
-  const usage = screen.usage;
-  const record = usage && "displayOnly" in usage ? usage : null;
-  const daily = record?.day;
-  const display =
-    daily === "not-shown"
-      ? "24時間枠の表示なし"
-      : daily === "unknown"
-        ? "24時間枠は未確認"
-        : daily === "none"
-          ? "24時間枠は適用なし"
-          : daily
-            ? "24時間枠の残り " +
-              amount(daily.remaining) +
-              " ・解除 " +
-              time(daily.resetsAt)
-            : "";
-  const validUntil = record
-    ? Math.min(
-        Date.parse(record.resetsAt),
-        Date.parse(record.expiresAt),
-        typeof daily === "object" ? Date.parse(daily.resetsAt) : Infinity,
-      )
-    : Infinity;
+  const u = screen.usage,
+    day = u?.day;
+  const at = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
+  const stamp = (s: string | null | undefined) =>
+    Number.isFinite(at(s)) ? time(s!) : unknown;
+  const monetary = (v: number | null | undefined) =>
+    Number.isSafeInteger(v) && v! >= 0;
+  const dailyKnown = typeof day === "object" && day !== null;
+  const observationComplete =
+    u !== null &&
+    typeof u.displayOnly === "boolean" &&
+    monetary(u.used) &&
+    monetary(u.limit) &&
+    monetary(u.remaining) &&
+    u.remaining === u.limit! - u.used! &&
+    (day === "none" ||
+      (dailyKnown && monetary(day.remaining)) ||
+      (u.displayOnly && (day === "unknown" || day === "not-shown")));
+  const validUntil = Math.min(
+    at(screen.expires),
+    at(u?.resetsAt),
+    at(u?.expiresAt),
+    dailyKnown ? at(day.resetsAt) : Infinity,
+  );
   const age = observationHeading(
-    usage?.at,
+    u?.at,
     online &&
       screen.live &&
-      Date.parse(screen.expires) > now &&
+      !screen.paused &&
+      observationComplete &&
       now < validUntil,
     now,
   );
+  const dayText =
+    day === "not-shown"
+      ? "24時間枠の表示なし"
+      : day === "none"
+        ? "24時間枠は適用なし"
+        : dailyKnown
+          ? "24時間枠　残り " +
+            amount(day.remaining) +
+            " ・24時間リセット " +
+            stamp(day.resetsAt)
+          : "24時間枠は未確認";
+  const exhausted = [
+    ...(u?.remaining === 0 ? ["週次枠は残り0"] : []),
+    ...(dailyKnown && day.remaining === 0 ? ["24時間枠は残り0"] : []),
+  ].join("、");
+  let action = screenStatus(screen, items, now);
+  if (u && exhausted) {
+    const note =
+      (u.displayOnly
+        ? "表示専用の確認時点で"
+        : age.current
+          ? "依頼別の確認時点で"
+          : "前回の確認では") +
+      exhausted +
+      "でした。";
+    const suffix = u.displayOnly
+      ? "この表示だけで依頼を拒否・受理することはありません。"
+      : age.current
+        ? "次の受付には依頼別の再確認が必要です。"
+        : "現在の残額は更新して確認してください。";
+    action =
+      note +
+      suffix +
+      (items.some(inFlight) ||
+      !screen.live ||
+      screen.paused ||
+      at(screen.expires) <= now
+        ? " " + action
+        : "");
+  }
   return {
     ...age,
     delay: age.current ? Math.min(age.delay, validUntil - now) : 0,
-    display,
-    heading: usage
+    heading: u
       ? "接続担当の前回確認 " +
-        time(usage.at) +
-        (record ? " ・表示専用" : "") +
+        stamp(u.at) +
+        (u.displayOnly === true
+          ? " ・表示専用"
+          : u.displayOnly === false
+            ? " ・依頼別"
+            : " ・区分未確認") +
         (age.current ? " ・1分以内" : " ・更新が必要")
       : "接続担当の確認はまだありません",
-    balance: usage
-      ? "専用枠　残り " +
-        amount(usage.remaining) +
+    balance: u
+      ? "週次枠　残り " +
+        amount(u.remaining) +
         "　使用 " +
-        amount(usage.used) +
+        amount(u.used) +
         " / " +
-        amount(usage.limit)
+        amount(u.limit)
       : "",
-    action: screenStatus(screen, items, now),
+    display: u
+      ? dayText +
+        " ・週次リセット " +
+        stamp(u.resetsAt) +
+        " ・特典期限 " +
+        stamp(u.expiresAt)
+      : "",
+    action,
   };
 }
 export function futureCandidate(value: string | undefined, now = Date.now()) {
@@ -972,6 +1060,11 @@ export function mountConversationDesk(
           previous.get(id)?.open,
         );
       d.id = id;
+      if (screen && job.state === "refused" && refusalLabel(job.error)) {
+        const marker = el("small", "　依頼ID " + id);
+        marker.style.overflowWrap = "anywhere";
+        d.querySelector("summary")?.append(marker);
+      }
       d.append(el("small", time(job.at) + "　" + id), el("p", job.body));
       if (inFlight(job))
         d.append(

@@ -1806,6 +1806,20 @@ export class Conversations {
                   ? desk.displayUsage
                   : desk.screenLast?.dedicated
                     ? {
+                        displayOnly: false as const,
+                        resetsAt: desk.screenLast.dedicated.resetsAt,
+                        expiresAt: desk.screenLast.dedicated.expiresAt,
+                        day:
+                          desk.screenLast.dedicated.day === "none"
+                            ? ("none" as const)
+                            : desk.screenLast.dedicated.day
+                              ? {
+                                  remaining:
+                                    desk.screenLast.dedicated.day.remaining,
+                                  resetsAt:
+                                    desk.screenLast.dedicated.day.resetsAt,
+                                }
+                              : null,
                         used: desk.screenLast.dedicated.used,
                         remaining: desk.screenLast.dedicated.remaining,
                         limit: desk.screenLast.dedicated.limit,

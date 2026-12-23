@@ -2066,6 +2066,22 @@ test("Duet screen CLI: approval list, pause, fresh observation, missing daily ev
   );
   await f.service.idle();
   assert.match((await f.store.turn("outside-" + id))!.error, /24時間/u);
+  // CO-219: an older positive weekly balance must not hide the refusal on this ID.
+  const projected = (await call("view")).panel!;
+  assert.deepEqual(projected.screen?.usage, {
+    displayOnly: false,
+    at: "2026-01-01T00:01:00Z",
+    used: 1,
+    limit: 10,
+    remaining: 9,
+    resetsAt: usage.resetsAt,
+    expiresAt: usage.expiresAt,
+    day: { remaining: 0, resetsAt: usage.resetsAt },
+  });
+  assert.match(
+    projected.items.find((item) => item.id === id)?.error ?? "",
+    /24時間枠.*残り0/u,
+  );
   f.advance(3 * 86400000);
   assert.equal((await run("peek")).ok, false);
 });
@@ -2112,6 +2128,10 @@ test("Duet standing permission: only fresh public work by the named member survi
   assert.equal((await run("take", next.id)).ok, false);
   const panel = (await manualDesk(f, s).call("view")).panel!;
   assert.deepEqual(panel.screen?.usage, {
+    displayOnly: false,
+    day: "none",
+    resetsAt: usage.resetsAt,
+    expiresAt: usage.expiresAt,
     used: 1,
     remaining: 9,
     limit: 10,
