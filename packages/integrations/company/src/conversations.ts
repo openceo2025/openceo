@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   ScreenWindow,
   apiEvidence,
@@ -107,6 +108,8 @@ export interface Observation extends Target {
 }
 interface Job extends Address {
   route?: string;
+  // Opaque internal marker, never included in status returned by the generic port.
+  relayTimeout?: string;
   gmail?: Receipt;
   state:
     | "draft"
@@ -160,6 +163,9 @@ function validJob(j: Job) {
   return (
     Boolean(j) &&
     (j.route === undefined || /^[a-f0-9]{64}$/u.test(j.route)) &&
+    (j.relayTimeout === undefined ||
+      (typeof j.relayTimeout === "string" &&
+        /^[a-f0-9]{64}$/u.test(j.relayTimeout))) &&
     (j.gmail === undefined ||
       (Boolean(j.route) &&
         j.agency === "claude-duet" &&
@@ -208,12 +214,14 @@ function visibleState(job: Job, now: Date) {
     : job.state;
 }
 function acceptJob(j: Job, now: Date) {
+  delete j.relayTimeout;
   delete j.recorded;
   j.state = "accepted";
   delete j.error;
   j.deadline = new Date(now.getTime() + 86400000).toISOString();
 }
 function refuse(j: Job, error: string) {
+  delete j.relayTimeout;
   j.state = "refused";
   j.error = error;
 }
@@ -334,6 +342,13 @@ export class Conversations {
                   : null,
           }
         : null;
+    const live = this.relay;
+    if (live && same(live.target, o))
+      for (const activity of [...(agents ?? []), ...(pcTasks ?? [])]) {
+        // Never restore a "known unstarted" hint after activity explicitly identified the ID.
+        if (activity.requestId && live.ids.has(activity.requestId))
+          live.ids.set(activity.requestId, null);
+      }
     this.observations.set(a, {
       agency: a,
       employeeId,
@@ -364,6 +379,7 @@ export class Conversations {
         const job = { ...j };
         delete job.answer;
         delete job.route;
+        delete job.relayTimeout;
         delete job.gmail;
         if (this.now().toISOString() >= j.deadline) {
           if (job.state === "waiting")
@@ -1216,6 +1232,7 @@ export class Conversations {
     ) {
       acceptJob(j, this.now());
     } else if (r.state === "unknown" && j.state === "claimed") {
+      delete j.relayTimeout; // Explicit uncertainty is not an observed pre-accept timeout.
       j.state = "unknown";
       j.error = uncertain;
     } else if (
@@ -1229,6 +1246,7 @@ export class Conversations {
       if (problem) refuse(j, problem);
       else {
         j.answer = r.answer;
+        delete j.relayTimeout;
         delete j.error;
         j.state = "answered";
       }
@@ -1305,7 +1323,8 @@ export class Conversations {
     close: () => void;
     continuous: boolean;
     paused: boolean;
-    ids: Set<string>;
+    ids: Map<string, string | null>;
+    incarnation: string;
     // Volatile proof of the one disclosure still awaiting a decision.
     pending?: {
       id: string;
@@ -1364,6 +1383,104 @@ export class Conversations {
           j.state === "unknown" ||
           (j.state === "accepted" && j.deadline <= this.now().toISOString())),
     );
+  }
+  // Not an authorization token: bind the original turn, seat and registration to this live incarnation.
+  private disclosureMark(t: TurnView, desk: OwnerDesk) {
+    const s = this.relay,
+      f = desk.fixed;
+    if (!s) return "";
+    return digest(
+      "dot-disclosure",
+      s.incarnation,
+      s.target,
+      desk.agency,
+      desk.employeeId,
+      desk.destination,
+      desk.room,
+      desk.url,
+      f ? [f.folder, f.fingerprint, f.generation, f.pid] : null,
+      t,
+    );
+  }
+  private markRelayTimeout(j: Job) {
+    const s = this.relay,
+      p = s?.pending,
+      mark = s?.ids.get(j.id);
+    if (
+      j.state === "claimed" &&
+      !j.error &&
+      j.answer === undefined &&
+      !j.recorded &&
+      j.deadline <= this.now().toISOString() &&
+      s &&
+      same(j, s.target) &&
+      p?.id === j.id &&
+      p.deadline === j.deadline &&
+      mark
+    )
+      j.relayTimeout = mark;
+    else if (j.state !== "unknown") delete j.relayTimeout;
+  }
+  private async exactDisclosure(j: Job, t: TurnView, desk: OwnerDesk) {
+    const s = this.relay;
+    return Boolean(
+      s &&
+      !s.paused &&
+      !desk.fixed?.paused &&
+      same(s.target, j) &&
+      same(desk, j) &&
+      s.ids.get(j.id) === this.disclosureMark(t, desk) &&
+      t.id === j.id &&
+      t.status === "completed" &&
+      t.runId === null &&
+      !t.system &&
+      (t.from
+        ? t.source?.origin === "colleague"
+        : t.source?.origin === "owner") &&
+      (!t.from || !(await this.store.onLeave()).includes(t.from)) &&
+      !(await this.invalid(j, t, true)),
+    );
+  }
+  private async recoveryHint(j: Job, desk: OwnerDesk, data: Ledger) {
+    const s = this.relay,
+      p = s?.pending;
+    if (
+      !s ||
+      s.paused ||
+      desk.fixed?.paused ||
+      j.agency !== "chatgpt-dot" ||
+      j.gmail ||
+      !j.relayTimeout ||
+      j.state !== "unknown" ||
+      j.error !== uncertain ||
+      j.answer !== undefined ||
+      j.deadline > this.now().toISOString() ||
+      p?.id !== j.id ||
+      p.deadline !== j.deadline ||
+      s.ids.get(j.id) !== j.relayTimeout ||
+      data.jobs.filter((x) => x.id === j.id).length !== 1 ||
+      data.desks?.filter((x) => x.agency === j.agency).length !== 1
+    )
+      return {};
+    // OpenCEO can rule out its own acceptance, not work done outside its ledger.
+    if (
+      [desk.last, this.observations.get(j.agency)].some((o) =>
+        [...(o?.agents ?? []), ...(o?.pcTasks ?? [])].some(
+          (a) => a.requestId === j.id,
+        ),
+      )
+    )
+      return {};
+    const t = await this.store.turn(j.id);
+    if (
+      !t ||
+      p.from !== t.from ||
+      p.body !== t.said ||
+      !(await this.exactDisclosure(j, t, desk)) ||
+      (await this.store.turn("outside-" + j.id))
+    )
+      return {};
+    return { recovery: "pre-accept-timeout" as const };
   }
   private stopRelay() {
     this.relay?.close();
@@ -1447,6 +1564,7 @@ export class Conversations {
       queried.state !== "unknown" &&
       visibleState(queried, this.now()) === "unknown"
     ) {
+      this.markRelayTimeout(queried);
       queried.state = "unknown";
       queried.error = uncertain;
       await this.save(data);
@@ -1457,6 +1575,9 @@ export class Conversations {
           ok: true,
           state: visibleState(blocker, this.now()),
           id: blocker.id,
+          ...(id === undefined && args["payload"] === undefined
+            ? await this.recoveryHint(blocker, desk, data)
+            : {}),
         };
       if (session.paused) return { ok: false, state: "paused" };
       const first = jobs.find(
@@ -1480,7 +1601,7 @@ export class Conversations {
       if (!original) return { ok: false };
       const packet = await this.claim({ ...target, id: job.id }, true);
       if (!packet) return { ok: false };
-      session.ids.add(packet.id);
+      session.ids.set(packet.id, null);
       const claimed = (await this.read()).jobs.find(
         (j) => same(j, target) && j.id === job.id && j.state === "claimed",
       );
@@ -1490,6 +1611,14 @@ export class Conversations {
         this.check(target, data.jobs, job.id)
       )
         return { ok: false };
+      const priorActivity = [
+        ...(desk.last?.agents ?? []),
+        ...(desk.last?.pcTasks ?? []),
+      ].some((row) => row.requestId === job.id);
+      session.ids.set(
+        job.id,
+        priorActivity ? null : this.disclosureMark(original, desk),
+      );
       session.pending = {
         id: job.id,
         deadline: claimed.deadline,
@@ -1509,7 +1638,14 @@ export class Conversations {
     }
     if (!session.ids.has(job.id)) return { ok: false };
     if (action === "status")
-      return { ok: true, id, state: visibleState(job, this.now()) };
+      return {
+        ok: true,
+        id,
+        state: visibleState(job, this.now()),
+        ...(args["payload"] === undefined
+          ? await this.recoveryHint(job, desk, data)
+          : {}),
+      };
     const receipt = await this.store.turn(job.id);
     const payload = fields(args["payload"]);
     if (
@@ -1560,6 +1696,23 @@ export class Conversations {
     ) {
       const ok = await this.result({ ...address, state: "answered", answer });
       if (ok && session.pending?.id === id) delete session.pending;
+      if (
+        !ok &&
+        (await this.exactDisclosure(job, receipt, desk)) &&
+        !(await this.store.turn("outside-" + job.id))
+      ) {
+        // Do not echo the answer or explain which of the existing content checks failed.
+        return {
+          ok: false,
+          reason: !(
+            answer.trim() &&
+            answer.length <= 16000 &&
+            !sensitive(answer)
+          )
+            ? "answer-content-not-accepted"
+            : "answer-not-recorded",
+        };
+      }
       return { ok };
     }
     return { ok: false };
@@ -1743,7 +1896,8 @@ export class Conversations {
             close: opened.close,
             continuous,
             paused: false,
-            ids: new Set(),
+            ids: new Map(),
+            incarnation: randomUUID(),
             observed: "",
             opened: this.now().getTime(),
           };
@@ -2010,6 +2164,7 @@ export class Conversations {
       j.state === "accepted"
     ) {
       if (!j.error && this.now().toISOString() < j.deadline) return false;
+      this.markRelayTimeout(j);
       j.state = "unknown";
       j.error = uncertain;
     }

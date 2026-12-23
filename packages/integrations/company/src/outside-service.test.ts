@@ -941,8 +941,13 @@ async function fakeDot(t: TestContext, agency: OutsideAgency = "chatgpt-dot") {
   await f.service.setConversations({ on: true });
   const start = () => call("relay", { confirmed: true, folder });
   const path = join(folder, "openceo-dot.local");
-  async function send(action: string, id?: string, payload?: unknown) {
-    return (await exchange(folder, { action, id, payload }, () => {
+  async function send(
+    action: string,
+    id?: string,
+    payload?: unknown,
+    source = folder,
+  ) {
+    return (await exchange(source, { action, id, payload }, () => {
       const [client, server] = duplexPair();
       serveOne(server, handle);
       return client;
@@ -952,6 +957,8 @@ async function fakeDot(t: TestContext, agency: OutsideAgency = "chatgpt-dot") {
       body?: string;
       id?: string;
       active?: number;
+      recovery?: string;
+      reason?: string;
     };
   }
   const observe = (at: string, n = 0) =>
@@ -1442,6 +1449,200 @@ test("fixed Dot relay lets only one competing restart create the next generation
   assert.equal((await readdir(folder)).length, 2);
 });
 
+test("CO-222 read-only private status distinguishes a proven pre-accept timeout, not permission or execution", async (t) => {
+  const { f, call, folder, send, observe } = await fakeDot(t);
+  await call("relay", { confirmed: true, folder, continuous: true });
+  const { asker, token } = await colleague(f);
+  await f.service.askColleague(token, {
+    name: f.worker.name,
+    message: "図を一枚考える",
+  });
+  const id = (await send("peek")).id!;
+  await observe("2026-01-01T00:00:00Z");
+  assert.equal((await send("take", id)).ok, true);
+  assert.equal((await send("status", id)).recovery, undefined);
+  f.advance(61000);
+  for (const point of [
+    await send("status", id),
+    await send("peek"),
+    await send("status", id),
+  ]) {
+    assert.deepEqual(point, {
+      ok: true,
+      id,
+      state: "unknown",
+      recovery: "pre-accept-timeout",
+    });
+  }
+  const decide = (action: string, answer?: string) =>
+    send(action, id, {
+      agency: "chatgpt-dot",
+      id,
+      action,
+      ...(answer ? { answer } : {}),
+    });
+  assert.equal((await decide("accept")).ok, false);
+  assert.equal((await send("take", id)).ok, false);
+  await f.service.deliverNotices();
+  assert.equal((await send("status", id)).recovery, "pre-accept-timeout");
+  const original = (await f.store.turn(id))!;
+  await f.store.saveTurn({ ...original, said: "別の相談" });
+  assert.equal((await send("status", id)).recovery, undefined);
+  await f.store.saveTurn({ ...original, source: { origin: "owner" } });
+  assert.equal((await send("peek")).recovery, undefined);
+  await f.store.saveTurn(original);
+  await f.service.setLeave(asker.id, { onLeave: true });
+  assert.equal((await send("status", id)).recovery, undefined);
+  await f.service.setLeave(asker.id, { onLeave: false });
+  await f.store.updateProfile(asker.id, { room: "other" });
+  assert.equal((await send("status", id)).recovery, undefined);
+  await f.store.updateProfile(asker.id, { room: "main" });
+  await call("pause", { confirmed: true });
+  assert.equal((await send("peek")).recovery, undefined);
+  await call("resume", { confirmed: true });
+  await observe("2026-01-01T00:01:01Z", 5);
+  assert.equal((await decide("accept")).ok, false);
+  f.advance(1000);
+  await observe("2026-01-01T00:01:02Z", 1);
+  assert.equal((await decide("accept")).ok, true);
+  assert.equal((await send("status", id)).recovery, undefined);
+  f.advance();
+  assert.equal((await send("status", id)).state, "unknown");
+  assert.equal((await send("status", id)).recovery, undefined);
+});
+test("CO-222 an explicit unknown or a reported run never turns into pre-accept evidence", async (t) => {
+  for (const why of ["explicit", "activity"]) {
+    const { f, start, send, observe } = await fakeDot(t);
+    await start();
+    const id = (await f.service.talk(f.worker.id, { text: "短い提案" })).turn
+      .id;
+    await observe("2026-01-01T00:00:00Z");
+    await send("take", id);
+    if (why === "explicit") {
+      const p = f.worker;
+      assert.equal(
+        await f.service.conversationPort().result({
+          agency: "chatgpt-dot",
+          employeeId: p.id,
+          room: "main",
+          destination: p.id,
+          id,
+          state: "unknown",
+        }),
+        true,
+      );
+    } else {
+      f.advance(1000);
+      await send("observe", undefined, {
+        agency: "chatgpt-dot",
+        at: "2026-01-01T00:00:01Z",
+        agents: [{ state: "running", theme: "作業", requestId: id }],
+        pcTasks: [],
+      });
+      f.advance(1000);
+      await observe("2026-01-01T00:00:02Z");
+    }
+    f.advance(61000);
+    assert.equal((await send("status", id)).state, "unknown");
+    assert.equal((await send("status", id)).recovery, undefined);
+    assert.equal((await send("peek")).recovery, undefined);
+  }
+});
+test("CO-222 regular offline projection records timeout; no hint survives disconnect or a final turn", async (t) => {
+  const { f, folder, call, send, observe } = await fakeDot(t);
+  await call("relay", { folder, confirmed: true, continuous: true });
+  const id = (await f.service.talk(f.worker.id, { text: "見直しを相談" })).turn
+    .id;
+  await observe("2026-01-01T00:00:00Z");
+  await send("take", id);
+  f.advance(70000);
+  await f.service.conversationPort().status();
+  await f.service.deliverNotices();
+  assert.equal((await send("peek")).recovery, "pre-accept-timeout");
+  const view = await f.service.conversationPort().status();
+  assert.ok(!JSON.stringify(view).includes("relayTimeout"));
+  assert.equal(
+    (await send("status", "00000000-0000-4000-8000-000000000001")).ok,
+    false,
+  );
+  const original = (await f.store.turn(id))!;
+  await f.store.saveTurn({
+    ...original,
+    id: "outside-" + id,
+    outsideRequestId: id,
+    system: true,
+    reply: "対応済み",
+  });
+  assert.equal((await send("peek")).recovery, undefined);
+  await call("disconnect", { confirmed: true });
+  const second = join(folder, "..", "another");
+  await mkdir(second);
+  await call("relay", { confirmed: true, folder: second, continuous: true });
+  assert.equal((await send("status", id, undefined, second)).ok, false);
+});
+test("CO-222 known answer failure uses a fixed label only for the original recorded request", async (t) => {
+  const { f, start, send, observe } = await fakeDot(t);
+  await start();
+  const id = (await f.service.talk(f.worker.id, { text: "相談" })).turn.id;
+  await observe("2026-01-01T00:00:00Z");
+  await send("take", id);
+  f.advance(1000);
+  await observe("2026-01-01T00:00:01Z");
+  assert.equal(
+    (await send("accept", id, { agency: "chatgpt-dot", id, action: "accept" }))
+      .ok,
+    true,
+  );
+  const answer = { agency: "chatgpt-dot", id, action: "answer", answer: "   " };
+  assert.deepEqual(await send("answer", id, answer), {
+    ok: false,
+    reason: "answer-content-not-accepted",
+  });
+  assert.deepEqual(
+    await send("answer", id, { ...answer, agency: "claude-duet" }),
+    { ok: false },
+  );
+  const original = (await f.store.turn(id))!;
+  await f.store.saveTurn({ ...original, said: "別の相談" });
+  assert.deepEqual(await send("answer", id, answer), { ok: false });
+  assert.equal((await send("status", id)).state, "accepted");
+});
+test("CO-222 stopping a fixed connection or attempting a cold restart exposes no recovery", async (t) => {
+  const { f, enable, invoke, call, exited } = await fixedFixture(t);
+  await enable();
+  const id = (await f.service.talk(f.worker.id, { text: "確認を頼む" })).turn
+    .id;
+  await invoke("observe", undefined, {
+    agency: "chatgpt-dot",
+    at: "2026-01-01T00:00:00Z",
+    agents: [],
+    pcTasks: [],
+  });
+  assert.equal((await invoke("take", id)).ok, true);
+  f.advance(70000);
+  assert.deepEqual(await invoke("status", id), {
+    ok: true,
+    id,
+    state: "unknown",
+    recovery: "pre-accept-timeout",
+  });
+  exited(true);
+  const next = f.boot().service;
+  await assert.rejects(next.restoreDot());
+  await call("pause", { confirmed: true });
+  assert.deepEqual(await invoke("status", id), {
+    ok: true,
+    id,
+    state: "unknown",
+  });
+  await next.restoreDot();
+  const opaque = await next.conversationPort().status();
+  assert.equal(opaque.jobs.find((x) => x.id === id)?.state, "unknown");
+  assert.ok(
+    !JSON.stringify(opaque).includes("pre-accept-timeout") &&
+      !JSON.stringify(opaque).includes("relayTimeout"),
+  );
+});
 test("late Dot decision requires the same live disclosure and fresh post-expiry observation, never a second execution", async (t) => {
   const { f, call, folder, observe, send } = await fakeDot(t);
   const { service, worker, store } = f;

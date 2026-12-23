@@ -14706,6 +14706,68 @@
         "Before the fix, an equal-content different draft/message pair was adopted after delayed search and restart. The same regression now rejects replacements before reading them, and the original pair alone recovers.",
         "Ten synthetic tests passed including the installed R10 with generated pixels and fake Gmail. Receipt loss before/after persistence, conflicting/repeated acknowledgements, edited or malformed records and a true no-response are distinct. No second POST, promotion or live access."
       ]
+    },
+    {
+      "id": "CO-222",
+      "status": "done",
+      "priority": 426,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-name-pattern=CO-222 packages/integrations/company/src/outside-service.test.ts"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-222"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0184-dot-relay.md",
+        "docs/decisions/0192-relay-commit-and-delivery.md",
+        "docs/decisions/0208-dot-preaccept-timeout-status.md"
+      ],
+      "title": "Report only provable pre-acceptance timeouts in the private Dot relay",
+      "allowed_paths": [
+        "docs/decisions/0208-dot-preaccept-timeout-status.md",
+        "docs/decisions/README.md",
+        "docs/decisions/0192-relay-commit-and-delivery.md",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-221"],
+      "outcome": "A parent can distinguish an expired unaccepted disclosure from other unknown states without a human reading the ledger or repeating a take.",
+      "scope": [
+        "Read-only advisory field restricted to same live window, company, ID, seat, sender, room, source and original body",
+        "Require durable pre-accept timeout evidence, confirm no final result or accepted work; existing post-deadline observe and all five-slot/authority rules unchanged",
+        "Fixed answer failure reason only when caller/target and receipt remain attributable; do not reveal sensitive checks"
+      ],
+      "non_goals": [
+        "No real company, relay run, other project, schedule, or change in normal acceptance, notifications or dispatch",
+        "No inference about external execution, no automatic recovery, readmission, resending or additional content"
+      ],
+      "invariants": ["INV-006", "INV-018"],
+      "acceptance_criteria": [
+        "peek/status return a categorical signal only for a proved expired first take; ambiguous, previously accepted, restarted, paused/on leave, altered or wrong-target cases never qualify",
+        "Neither queries nor any new signal perform decisions; callers still need a fresh observation followed by the existing one-time handling",
+        "No private payload, counter, identity data, internal receipt or raw rejection echoed"
+      ],
+      "evidence": [
+        "On synthetic fixtures the original implementation failed to distinguish a verified pre-acceptance timeout. Five new cases plus three prior late-decision/delivery regressions pass on the revised implementation.",
+        "Fake time, seat, relay and store exercise both timeout projection paths, acceptance/explicit uncertainty, room/source changes, pause, stale capacity, activity, final record, generation loss and restart. No external execution or live company was used."
+      ]
     }
   ]
 }
