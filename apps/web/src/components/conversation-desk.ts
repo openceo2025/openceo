@@ -183,6 +183,47 @@ function refusalLabel(error?: string) {
       return "";
   }
 }
+const guidePrompt: Record<NonNullable<Panel["duetGuide"]>["state"], string> = {
+  unregistered: "先にこの席のDuet専用窓口を登録してください。",
+  expired: "専用窓口の許可期限切れです。登録内容を確認してください。",
+  paused: "専用窓口は停止中です。使う場合は先に再開してください。",
+  disconnected:
+    "専用窓口が開いていません。専用場所と窓口の復帰を確認してください。",
+  "no-request": "この窓口で確認対象となる新しい依頼はありません。",
+  reconcile: "照合が必要な依頼があります。再取得せず同じIDを確認してください。",
+  setup: "会社起動時のR10本体とWindowsのPython・Tkの準備を確認してください。",
+  running: "このPCに確認画面が既に開いています。",
+  ready:
+    "小さな利用枠PNGと、別に公式画面で読み取った額を用意してください。画像や依頼本文をWebへ送りません。",
+};
+const guideResult: Record<
+  NonNullable<NonNullable<Panel["duetGuide"]>["last"]>,
+  string
+> = {
+  running: "このPCで単発確認を開始しました。Gmailへの送信ではありません。",
+  "held-no-gmail":
+    "確認額を表示用に記録。Gmailの認可を使っていないので依頼は未取得です。",
+  "held-daily": "表示用に記録。24時間枠を確認できず、依頼は保留です。",
+  refused:
+    "専用枠の確認で受付できませんでした。履歴の該当IDで理由を確認してください。",
+  cancelled: "確認を取り消しました。",
+  unavailable:
+    "確認画面を開けなかったか、ローカルでの読み取りを完了できませんでした。",
+  changed:
+    "窓口・依頼・確認時刻が変わりました。再送せず状況を更新してください。",
+  mismatch: "画像と独立確認の金額が一致しないか読み取れませんでした。",
+  incomplete: "公式表示・本人・日付・権限を確認できず、受け取りませんでした。",
+};
+export function guidePresentation(guide?: Panel["duetGuide"]) {
+  return guide
+    ? {
+        disabled: guide.state !== "ready",
+        hint: guidePrompt[guide.state] ?? "窓口と依頼の状態を確認できません。",
+        outcome: guide.last ? guideResult[guide.last] : "",
+      }
+    : null;
+}
+
 function inFlight(job: WindowItem) {
   return (
     Boolean(job.visual) &&
@@ -765,25 +806,8 @@ export function mountConversationDesk(
     "このPCでR10の確認画面を開く",
     () => void run("duetGuide", { confirmed: true }),
   );
-  const guideText = el("small");
-  const guideLabels: Record<string, string> = {
-    ready:
-      "小さな利用枠PNGと、別途公式画面で読み取った額を用意してください。画像や依頼本文をWebへ送りません。",
-    running: "このPCの確認画面で続けてください。下書きの作成・送信はしません。",
-    "held-no-gmail":
-      "確認額を表示用に記録。Gmailの認可を使っていないので依頼は未取得です。",
-    "held-daily": "表示用に記録。24時間枠を確認できず、依頼は保留です。",
-    refused:
-      "この依頼は確認した専用枠で受付できません。履歴の該当IDの理由を確認してください。",
-    cancelled: "確認を取り消しました。",
-    unavailable:
-      "R10本体、WindowsのPython・Tk、会社起動時の設定を確認してください。",
-    changed:
-      "窓口・依頼・確認時刻が変わりました。再送せず状況を更新してください。",
-    mismatch: "画像と独立確認の金額が一致しないか読み取り不能です。",
-    incomplete:
-      "公式表示・本人・日付・権限を確認できず、受け取りませんでした。",
-  };
+  const guideText = el("small"),
+    guideOutcome = el("small");
   if (!dot) actions.append(windowForm);
 
   let key = "";
@@ -923,17 +947,6 @@ export function mountConversationDesk(
             " ・窓口の登録だけでは自動配達されません。",
         ),
       );
-      guideText.textContent =
-        guideLabels[screen.guide ?? "unavailable"] ?? "状況は未確認です。";
-      guideButton.disabled =
-        !screen.live ||
-        screen.paused ||
-        !(Date.parse(screen.expires) > Date.now()) ||
-        screen.guide === "running" ||
-        screen.guide === "unavailable" ||
-        !screen.guide ||
-        !p.items.some((j) => j.state === "draft" && j.screenEligible);
-      status.append(guideButton, guideText);
       details.append(
         el(
           "p",
@@ -945,6 +958,14 @@ export function mountConversationDesk(
       );
       if (p.reason) details.append(el("p", "手渡しについて　" + p.reason));
     } else status.replaceChildren(checked, title, count);
+    const guideView = !dot && guidePresentation(p.duetGuide);
+    if (guideView) {
+      guideText.textContent = guideView.hint;
+      guideOutcome.hidden = !guideView.outcome;
+      guideOutcome.textContent = guideView.outcome;
+      guideButton.disabled = guideView.disabled;
+      status.append(guideButton, guideText, guideOutcome);
+    }
     if (!dot && (!screen || c)) {
       manual.append(
         el(
@@ -1215,7 +1236,8 @@ export function mountConversationDesk(
             action === "reply"
               ? "本人の返信を記録しました。"
               : action === "duetGuide"
-                ? "このPCでの単発確認を開始しました。Gmailへの送信ではありません。"
+                ? guidePresentation(r.panel.duetGuide)?.outcome ||
+                  "確認画面の結果は未確認です。右欄を更新して確かめてください。"
                 : "更新しました。",
           );
         if (action === "observe") form.open = false;
@@ -1289,6 +1311,7 @@ export function mountConversationDesk(
         pending = true;
       } else {
         feedback.read(message);
+        guideButton.disabled = true;
         markOld();
         if (e instanceof Error && e.name === "ConversationOffline") return;
         clearPacket();

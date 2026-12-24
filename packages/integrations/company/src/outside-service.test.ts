@@ -1,5 +1,5 @@
 import { duetCommand } from "./duet-window.ts";
-import type { LocalGuide } from "./duet-guide.ts";
+import type { GuideStatus, LocalGuide } from "./duet-guide.ts";
 import type { Draft } from "./duet-drafts.ts";
 import type { Evidence, DuetDraftPort } from "./duet-drafts.ts";
 import type { VerifyPrivate } from "./dot-private.ts";
@@ -2159,7 +2159,8 @@ test("CO-220 owner PC guide can open only the actual pending job in the register
   const launches: Array<{ folder: string; account: string; id: string }> = [];
   let busy = false;
   const { f, call, grant, request, run, asDot } = await screenFixture(t, {
-    status: () => (busy ? "running" : "ready"),
+    configured: () => true,
+    status: () => (busy ? "running" : null),
     start: (_, target) => {
       launches.push(target);
       busy = true;
@@ -2183,7 +2184,10 @@ test("CO-220 owner PC guide can open only the actual pending job in the register
     await assert.rejects(call("duetGuide", bad));
   await assert.rejects(asDot());
   const opened = await call("duetGuide", { confirmed: true });
-  assert.equal(opened.panel?.screen?.guide, "running");
+  assert.deepEqual(opened.panel?.duetGuide, {
+    state: "running",
+    last: "running",
+  });
   assert.deepEqual(launches, [
     { folder: grant.folder, account: grant.account, id },
   ]);
@@ -2194,6 +2198,112 @@ test("CO-220 owner PC guide can open only the actual pending job in the register
   await call("duetStop", { confirmed: true });
   await assert.rejects(call("duetGuide", { confirmed: true }));
   assert.equal(launches.length, 1);
+});
+test("CO-224 owner sees exact guide prerequisites without losing the last result", async (t) => {
+  const attempts: Array<{ slot: string; id: string }> = [];
+  const history = new Map<string, GuideStatus>();
+  let configured = false;
+  const { f, call, grant, request, usage, run } = await screenFixture(t, {
+    configured: () => configured,
+    status: (slot) => history.get(slot) ?? null,
+    start: (slot, target) => {
+      attempts.push({ slot, id: target.id });
+      history.set(slot, "running");
+      return "running";
+    },
+  });
+  const view = async () => (await call("view")).panel?.duetGuide;
+  const open = () => call("duetGuide", { confirmed: true });
+  assert.deepEqual(await view(), { state: "unregistered", last: null });
+  await assert.rejects(open(), /登録してください/u);
+  await call("duetOpen", grant);
+  assert.deepEqual(await view(), { state: "no-request", last: null });
+  await assert.rejects(open(), /対象.*依頼/u);
+  assert.equal(attempts.length, 0);
+
+  const unsupported = await f.service.talk(f.worker.id, {
+    text: "登録対象外の資料",
+  });
+  assert.equal((await view())?.state, "no-request");
+  const {
+    turn: { id },
+  } = await f.service.talk(f.worker.id, { text: request });
+  assert.notEqual(id, unsupported.turn.id);
+  assert.deepEqual(await view(), { state: "setup", last: null });
+  await assert.rejects(open(), /R10本体.*Python/u);
+  assert.equal(attempts.length, 0);
+  configured = true;
+  assert.deepEqual(await view(), { state: "ready", last: null });
+  assert.deepEqual((await open()).panel?.duetGuide, {
+    state: "running",
+    last: "running",
+  });
+  await assert.rejects(open(), /既に開いて/u);
+  assert.deepEqual(
+    attempts.map((x) => x.id),
+    [id],
+  );
+  const slot = attempts[0]!.slot;
+  history.set(slot, "held-daily");
+  assert.deepEqual(await view(), { state: "ready", last: "held-daily" });
+
+  assert.equal(
+    (await run("observe", id, { ...usage, used: usage.limit })).state,
+    "refused",
+  );
+  history.set(slot, "refused");
+  const finished = (await call("view")).panel;
+  assert.deepEqual(finished?.duetGuide, {
+    state: "no-request",
+    last: "refused",
+  });
+  assert.match(
+    finished?.items.find((row) => row.id === id)?.error ?? "",
+    /週次.*残り0/u,
+  );
+
+  await call("duetStop", { confirmed: true });
+  assert.deepEqual(await view(), { state: "paused", last: "refused" });
+  await assert.rejects(open(), /停止中/u);
+  f.advance(2 * 86400000);
+  assert.deepEqual(await view(), { state: "expired", last: "refused" });
+  await assert.rejects(open(), /許可期限.*切れ/u);
+  assert.equal(attempts.length, 1);
+});
+test("CO-224 unmet restore and a different guide generation never reuse the other result", async (t) => {
+  let ran = false;
+  let previous = "";
+  const { f, call, grant, request, run, usage } = await screenFixture(t, {
+    configured: () => true,
+    status: (slot) => (slot === previous ? "mismatch" : null),
+    start: (slot) => {
+      previous = slot;
+      ran = true;
+      return "running";
+    },
+  });
+  await call("duetOpen", grant);
+  const {
+    turn: { id },
+  } = await f.service.talk(f.worker.id, { text: request });
+  const read = async (owner = call) => (await owner("view")).panel?.duetGuide;
+  const restored = manualDesk(f, f.boot().service).call;
+  assert.deepEqual(await read(restored), { state: "disconnected", last: null });
+  await assert.rejects(restored("duetGuide", { confirmed: true }), /復帰/u);
+  assert.equal(ran, false);
+
+  await call("duetGuide", { confirmed: true });
+  assert.deepEqual(await read(), { state: "ready", last: "mismatch" });
+  await call("duetStop", { confirmed: true });
+  assert.deepEqual(await read(), { state: "paused", last: "mismatch" });
+  await call("duetResume", { confirmed: true });
+  assert.deepEqual(await read(), { state: "ready", last: null });
+  assert.equal((await run("observe", id, usage)).state, "observed");
+  assert.equal((await run("take", id)).state, "reserved");
+  assert.deepEqual(await read(), { state: "reconcile", last: null });
+  await assert.rejects(call("duetGuide", { confirmed: true }), /同じID/u);
+  await call("duetRemove", { confirmed: true });
+  assert.deepEqual(await read(), { state: "unregistered", last: null });
 });
 test("Duet screen CLI: owner, colleague, one release, restart, two surfaces and one notice", async (t) => {
   const { f, call, grant, run, request, usage, asDot } = await screenFixture(t);

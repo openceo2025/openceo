@@ -33,31 +33,76 @@ def dollars(s):
     return s.strip()
 
 
-def image_file(name):
-    p = Path(name)
-    if (os.name!="nt" or not p.is_absolute() or not re.match(r"^[A-Za-z]:\\",name) or
-            ":" in name[2:] or p.suffix.lower()!=".png" or
-            ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(p.anchor))!=3):
-        raise ValueError("file")
-    for x in (p,*p.parents):
-        if x.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+MAX_IMAGE = 768 * 1024
+DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {prefix + digit for prefix in ("COM", "LPT") for digit in "0123456789¹²³"}
+)
+BAD_COMPONENT = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def image_stat(path):
+    # Start at the drive root. Do not follow any reparse point or walk through it.
+    for entry in (*reversed(path.parents), path):
+        info = entry.lstat()
+        attributes = getattr(info, "st_file_attributes", None)
+        if attributes is None or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError("file")
-    st=p.stat()
-    if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or not 24<=st.st_size<=768*1024:
+        if entry != path and not stat.S_ISDIR(info.st_mode):
+            raise ValueError("file")
+    return info
+
+
+def image_file(name):
+    # Tk may use C:/... while Windows normally uses C:\... .
+    # Check raw components before Path can hide dot segments or separators.
+    if os.name != "nt" or not re.fullmatch(r"[A-Za-z]:[/\\]", name[:3]):
         raise ValueError("file")
+    for component in name[3:].split(name[2]):
+        if (
+            not component
+            or component.endswith((".", " "))
+            or BAD_COMPONENT.search(component)
+            or component.partition(".")[0].rstrip(" ").upper() in DEVICE_NAMES
+        ):
+            raise ValueError("file")
+    p = Path(name)
+    if (
+        not p.is_absolute()
+        or p.suffix.lower() != ".png"
+        or ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(p.anchor)) != 3
+    ):
+        raise ValueError("file")
+    st = image_stat(p)
+    if (
+        not stat.S_ISREG(st.st_mode)
+        or not st.st_dev
+        or not st.st_ino
+        or st.st_nlink != 1
+        or not 24 <= st.st_size <= MAX_IMAGE
+    ):
+        raise ValueError("file")
+
     def ident(s):
-        return (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_nlink)
-    if not 0<=time.time()-st.st_mtime<60:
+        return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_nlink)
+
+    if not 0 <= time.time() - st.st_mtime < 60:
         raise ValueError("old")
     with p.open("rb") as stream:
-        if ident(os.fstat(stream.fileno()))!=ident(st):
+        if ident(os.fstat(stream.fileno())) != ident(st):
             raise ValueError("file")
-        image=stream.read(768*1024+1)
-        if ident(os.fstat(stream.fileno()))!=ident(st):
+        image = stream.read(MAX_IMAGE + 1)
+        if ident(os.fstat(stream.fileno())) != ident(st):
             raise ValueError("file")
-    if ident(p.stat())!=ident(st) or len(image)!=st.st_size or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+    if (
+        ident(image_stat(p)) != ident(st)
+        or len(image) != st.st_size
+        or not image.startswith(b"\x89PNG\r\n\x1a\n")
+    ):
         raise ValueError("file")
-    return base64.b64encode(image).decode("ascii"),utc(st.st_mtime)
+    if not 0 <= time.time() - st.st_mtime < 60:
+        raise ValueError("old")
+    return base64.b64encode(image).decode("ascii"), utc(st.st_mtime)
 
 
 def main(labels):

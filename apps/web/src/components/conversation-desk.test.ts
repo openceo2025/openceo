@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   activityRows,
   screenStatus,
+  guidePresentation,
   windowSummary,
   windowLabel,
   deskFeedback,
@@ -78,6 +79,34 @@ test("previous observations are explicit after restart, expiry, clock skew or mi
   );
 });
 
+test("CO-224 R10 button explains each real prerequisite and keeps the previous outcome separate", () => {
+  const cases = [
+    ["unregistered", /登録してください/u],
+    ["expired", /許可期限切れ/u],
+    ["paused", /停止中/u],
+    ["disconnected", /復帰/u],
+    ["no-request", /新しい依頼はありません/u],
+    ["reconcile", /同じID/u],
+    ["running", /既に開いて/u],
+    ["setup", /R10本体.*Python/u],
+  ] as const;
+  for (const [state, expected] of cases) {
+    const guide = guidePresentation({ state, last: "held-daily" });
+    assert.ok(guide?.disabled);
+    assert.match(guide.hint, expected);
+    assert.equal(guide.hint.includes("Python"), state === "setup");
+    assert.match(guide.outcome, /24時間.*保留/u);
+  }
+  const ready = guidePresentation({ state: "ready", last: "held-no-gmail" });
+  assert.equal(ready?.disabled, false);
+  assert.match(ready?.outcome ?? "", /認可.*未取得/u);
+  const refused = guidePresentation({ state: "no-request", last: "refused" });
+  assert.match(refused?.outcome ?? "", /該当ID.*理由/u);
+  const failed = guidePresentation({ state: "ready", last: "unavailable" });
+  assert.match(failed?.outcome ?? "", /完了できませんでした/u);
+  assert.doesNotMatch(failed?.hint ?? "", /Python/u);
+  assert.equal(guidePresentation(undefined), null);
+});
 test("screen relay distinguishes disconnected and expired registration", () => {
   assert.match(screenStatus(null, []), /未接続/u);
   assert.match(

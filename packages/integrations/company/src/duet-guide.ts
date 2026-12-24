@@ -2,10 +2,9 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
 
+// A result of an actual attempt, not the current prerequisites for starting one.
 export type GuideStatus =
-  | "ready"
   | "running"
-  | "busy"
   | "held-no-gmail"
   | "held-daily"
   | "refused"
@@ -18,8 +17,9 @@ export type LocalGuide = {
   start: (
     slot: string,
     target: { folder: string; account: string; id: string },
-  ) => GuideStatus;
-  status: (slot: string) => GuideStatus;
+  ) => "running" | "busy" | "unavailable";
+  configured: () => boolean;
+  status: (slot: string) => GuideStatus | null;
 };
 const final = new Set<GuideStatus>([
   "held-no-gmail",
@@ -43,7 +43,7 @@ export function localDuetGuide(
 ): LocalGuide {
   let active = false,
     lastSlot = "",
-    last: GuideStatus = "ready";
+    last: GuideStatus | null = null;
   const python = env["OPENCEO_PYTHON"]?.trim() ?? "",
     r10 =
       env["OPENCEO_R10_DIR"]?.trim() ||
@@ -59,8 +59,9 @@ export function localDuetGuide(
     existsSync(script) &&
     existsSync(win32.join(r10, "src", "r10", "ocr", "windows_ocr.py"));
   return {
+    configured,
     status(slot) {
-      return slot === lastSlot ? last : configured() ? "ready" : "unavailable";
+      return slot === lastSlot ? last : null;
     },
     start(slot, target) {
       if (active) return "busy";
@@ -102,7 +103,10 @@ export function localDuetGuide(
             output = "";
           } else if (!overflow) output += chunk;
         });
+        let finished = false;
         const done = (s: GuideStatus) => {
+          if (finished) return;
+          finished = true;
           active = false;
           last = s;
         };
