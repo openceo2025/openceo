@@ -3,7 +3,7 @@ import { join, dirname, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyWindows } from "../packages/integrations/company/src/dot-private.ts";
 import { openDuetSession } from "../packages/integrations/company/src/dot-relay.ts";
-import { guided, utf8 } from "./lib/duet-guide.mjs";
+import { guideInvocation, guided, utf8 } from "./lib/duet-guide.mjs";
 import { maxInput } from "./lib/duet-r10.mjs";
 function form(labels) {
   const p = process.env.OPENCEO_PYTHON,
@@ -63,21 +63,18 @@ try {
   const extra = process.argv.slice(2),
     authorized = extra.length === 1 && extra[0] === "--authorized-gmail";
   if (extra.length && !authorized) throw Error();
-  const x = JSON.parse(await utf8(process.stdin, 8500));
-  if (
-    !x ||
-    Object.keys(x).sort().join(",") !==
-      (authorized ? "accessToken,account,folder,id" : "account,folder,id") ||
-    (authorized &&
-      (typeof x.accessToken !== "string" ||
-        x.accessToken.length < 8 ||
-        x.accessToken.length > 4096))
-  )
-    throw Error();
+  const x = guideInvocation(
+    JSON.parse(await utf8(process.stdin, 8500)),
+    authorized,
+  );
   const state = await guided(x, {
     open: async () => {
       await verifyWindows(x.folder, 0);
-      return openDuetSession(x.folder);
+      return openDuetSession(
+        x.folder,
+        undefined,
+        x.mode === "display" ? x.binding : undefined,
+      );
     },
     form,
     authorizedToken: authorized ? x.accessToken : null,

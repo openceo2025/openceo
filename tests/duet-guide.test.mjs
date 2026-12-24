@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { guided } from "../scripts/lib/duet-guide.mjs";
+import { guideInvocation, guided } from "../scripts/lib/duet-guide.mjs";
 import { accountCode } from "../scripts/lib/duet-gmail-api.mjs";
 import { offlineOcr } from "../scripts/lib/duet-r10.mjs";
 const n = Date.parse("2031-06-01T00:00:00Z"),
@@ -32,6 +32,7 @@ function setup({
   ocr = () => ({ used: 1234, limit: 50000 }),
   change = false,
   real = false,
+  displayState = "display-only",
 } = {}) {
   const calls = [];
   let iter = 0;
@@ -45,7 +46,8 @@ function setup({
         id: change && iter > 1 ? randomUUID() : id,
       };
     }
-    if (r.action === "usage") return { ok: true, state: "display-only" };
+    if (r.action === "usage")
+      return { ok: displayState === "display-only", state: displayState };
     if (
       r.action === "observe" &&
       (r.payload?.day?.remaining === 0 || r.payload?.used === r.payload?.limit)
@@ -55,6 +57,11 @@ function setup({
   };
   return {
     calls,
+    display: (extra = {}) =>
+      guided(
+        { account, mode: "display" },
+        { open, form, clock: now, ...(real ? {} : { ocr }), ...extra },
+      ),
     run: (extra = {}) =>
       guided(
         { account, id },
@@ -137,6 +144,113 @@ test("separately authorized invocation still cannot take with a different Gmail 
   assert.equal(r, "incomplete");
   assert.ok(f.calls.every((x) => ["peek", "apiPeek"].includes(x.action)));
 });
+
+test("CO-225 process input cannot combine the display binding with an ID or Gmail authorization", () => {
+  const display = {
+    folder: "fixture",
+    account,
+    mode: "display",
+    binding: "a".repeat(64),
+  };
+  assert.deepEqual(guideInvocation(display, false), display);
+  for (const x of [
+    { ...display, id },
+    { ...display, accessToken: "synthetic-input" },
+    { ...display, binding: id },
+    { ...display, mode: "other" },
+  ])
+    assert.throws(() => guideInvocation(x, false));
+  assert.throws(() => guideInvocation(display, true));
+  assert.deepEqual(guideInvocation({ folder: "fixture", account, id }, false), {
+    folder: "fixture",
+    account,
+    id,
+  });
+});
+
+test("CO-225 standalone R10 records even zero without a request, Gmail or a coding check", async () => {
+  const f = setup({
+    form: async (labels) => {
+      assert.deepEqual(labels, {
+        gmail: false,
+        authorized: false,
+        displayOnly: true,
+      });
+      return {
+        ...input(),
+        principal: "",
+        used: "500",
+        day: { remaining: "0", resetsAt: at(30000) },
+      };
+    },
+    ocr: () => ({ used: 50000, limit: 50000 }),
+  });
+  assert.equal(await f.display(), "display-only");
+  assert.deepEqual(
+    f.calls.map((row) => row.action),
+    ["usage"],
+  );
+  const [update] = f.calls;
+  assert.equal(update.id, undefined);
+  assert.equal(update.payload.used, update.payload.limit);
+  assert.equal(update.payload.day.remaining, 0);
+  for (const field of [
+    "id",
+    "duet",
+    "nativeCodingOnly",
+    "principal",
+    "imageSha256",
+    "png",
+  ])
+    assert.equal(Object.hasOwn(update.payload, field), false);
+});
+
+test("CO-225 standalone read holds on a new busy state, old evidence or unverified identity", async () => {
+  const independent = () => ({ ...input(), principal: "", day: "not-shown" });
+  const blocked = setup({
+    form: async () => independent(),
+    displayState: "busy",
+  });
+  assert.equal(await blocked.display(), "display-busy");
+  assert.deepEqual(
+    blocked.calls.map((x) => x.action),
+    ["usage"],
+  );
+  assert.equal(blocked.calls[0].payload.day, "not-shown");
+  for (const patch of [
+    { identity: false },
+    { independent: false },
+    { capturedAt: at(-60000) },
+    { principal },
+    { source: "https://example.invalid" },
+    { expiresAt: at(-1000) },
+  ]) {
+    const f = setup({ form: async () => ({ ...independent(), ...patch }) });
+    assert.equal(await f.display(), "incomplete");
+    assert.deepEqual(f.calls, []);
+  }
+  const invalid = setup({
+    form: async () => independent(),
+    ocr: () => ({ used: 0, limit: 50000 }),
+  });
+  assert.equal(await invalid.display(), "mismatch");
+  assert.deepEqual(invalid.calls, []);
+  const noProvider = setup({
+    form: async () => {
+      throw Error("must not open");
+    },
+  });
+  assert.equal(
+    await noProvider.display({
+      authorizedToken: "synthetic-input",
+      makeMail: () => {
+        throw Error("must not connect");
+      },
+    }),
+    "incomplete",
+  );
+  assert.deepEqual(noProvider.calls, []);
+});
 test(
   "installed R10 offline form image reaches only display record, never Gmail",
   { skip: process.env.OPENCEO_TEST_R10_SYNTHETIC !== "1" },
@@ -150,6 +264,15 @@ test(
     assert.equal(await f.run(), "held-no-gmail");
     assert.ok(
       f.calls.every((x) => x.action === "peek" || x.action === "usage"),
+    );
+    const standalone = setup({
+      real: true,
+      form: async () => ({ ...input(), principal: "", png: fixture.png }),
+    });
+    assert.equal(await standalone.display(), "display-only");
+    assert.deepEqual(
+      standalone.calls.map((row) => row.action),
+      ["usage"],
     );
   },
 );

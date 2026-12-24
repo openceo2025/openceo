@@ -107,6 +107,30 @@ test("CO-224 R10 button explains each real prerequisite and keeps the previous o
   assert.doesNotMatch(failed?.hint ?? "", /Python/u);
   assert.equal(guidePresentation(undefined), null);
 });
+test("CO-225 can show a ready display action alongside an unavailable per-request action", () => {
+  const display = guidePresentation(
+    { state: "ready", last: "display-only" },
+    true,
+  );
+  assert.equal(display?.disabled, false);
+  assert.match(display?.hint ?? "", /依頼は不要/u);
+  assert.match(display?.outcome ?? "", /表示用.*依頼は変更していません/u);
+  assert.equal(
+    guidePresentation({ state: "no-request", last: null })?.disabled,
+    true,
+  );
+  const waiting = guidePresentation(
+    { state: "busy-work", last: "display-busy" },
+    true,
+  );
+  assert.equal(waiting?.disabled, true);
+  assert.match(waiting?.hint ?? "", /確認・受け渡し・照合/u);
+  assert.match(waiting?.outcome ?? "", /更新していません/u);
+  assert.equal(
+    guidePresentation({ state: "disconnected", last: null }, true)?.disabled,
+    true,
+  );
+});
 test("screen relay distinguishes disconnected and expired registration", () => {
   assert.match(screenStatus(null, []), /未接続/u);
   assert.match(

@@ -14908,6 +14908,82 @@
         "Before the fix, the real image_file rejected Tcl's normalized path, and two fake owner-entry regressions had no readiness data. After the fix, five Windows tests pass with fresh synthetic PNGs, Tcl, a local hard link and simulated volume/reparse metadata.",
         "Seven targeted owner-panel/relay regressions and five guide tests (including the installed Windows R10 OCR on a synthetic image with a fake relay) pass. No browser, real office, account data, Gmail or Claude service was used."
       ]
+    },
+    {
+      "id": "CO-225",
+      "status": "done",
+      "priority": 429,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "high",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "python.exe -I -B tests/duet-guide-form.py"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-concurrency=1 --test-name-pattern=CO-225 packages/integrations/company/src/outside-service.test.ts apps/web/src/components/conversation-desk.test.ts tests/duet-guide.test.mjs"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-225"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0201-duet-display-usage.md",
+        "docs/decisions/0203-duet-r10-local-ocr.md",
+        "docs/decisions/0206-local-duet-quota-guide.md"
+      ],
+      "title": "Check Duet's displayed quota from the owner PC without a request",
+      "allowed_paths": [
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/dot-relay.ts",
+        "packages/integrations/company/src/duet-guide.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "apps/web/src/components/conversation-desk.ts",
+        "apps/web/src/components/conversation-desk.test.ts",
+        "scripts/duet-guide.mjs",
+        "scripts/lib/duet-guide.mjs",
+        "scripts/lib/duet-guide-form.py",
+        "tests/duet-guide.test.mjs",
+        "tests/duet-guide-form.py",
+        "docs/decisions/0210-duet-r10-display-without-request.md",
+        "docs/decisions/0206-local-duet-quota-guide.md",
+        "docs/decisions/README.md",
+        "docs/development/duet-through-openceo.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-224", "CO-217", "CO-213"],
+      "outcome": "The adult main-room owner's PC can run a one-shot local R10 usage check for the registered live Duet seat without creating a job.",
+      "scope": [
+        "A clearly separate action uses only the existing display-only usage path, matching current window identity, freshness and independently checked evidence",
+        "Share the launch guard and the same delivery/active-observation blocker; keep job handling untouched even if the displayed quota is zero"
+      ],
+      "non_goals": [
+        "No real provider, browser or company data in verification",
+        "No new external API, Gmail access, credentials, mail, automation, dependency, release, or changes to request-specific handling"
+      ],
+      "invariants": ["INV-006", "INV-018"],
+      "acceptance_criteria": [
+        "An idle, authorized, same-generation owner PC can display a verified value without an ID or coding attestation; no request, admission, refusal or notice occurs",
+        "Both start and write fail closed for blocked transfers or current observations; changed, expired, stopped, unregistered, unrecovered and concurrent launches cannot update another registration",
+        "Tests use synthetic data and show legacy request-specific operations are unchanged"
+      ],
+      "evidence": [
+        "Before the change, three focused regressions reproduced the unavailable no-request operation. Afterward six Python tests, 14 guide and R10 tests (including real Windows OCR with synthetic PNGs only), and ten owner-panel/relay regressions passed.",
+        "Synthetic tests cover no request and zero, an untouched draft, busy transfers and current observations at start and write, moved/absent employees, paused/expired and wrong seats, mixed input rejection and an outdated private binding. No real account, browser, office or external service was used."
+      ]
     }
   ]
 }

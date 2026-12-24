@@ -191,6 +191,8 @@ const guidePrompt: Record<NonNullable<Panel["duetGuide"]>["state"], string> = {
     "専用窓口が開いていません。専用場所と窓口の復帰を確認してください。",
   "no-request": "この窓口で確認対象となる新しい依頼はありません。",
   reconcile: "照合が必要な依頼があります。再取得せず同じIDを確認してください。",
+  "busy-work":
+    "依頼別の確認・受け渡し・照合が終わってから、残額の表示を更新してください。",
   setup: "会社起動時のR10本体とWindowsのPython・Tkの準備を確認してください。",
   running: "このPCに確認画面が既に開いています。",
   ready:
@@ -201,6 +203,9 @@ const guideResult: Record<
   string
 > = {
   running: "このPCで単発確認を開始しました。Gmailへの送信ではありません。",
+  "display-only": "専用枠の額を表示用に記録しました。依頼は変更していません。",
+  "display-busy":
+    "表示額は更新していません。依頼別の確認・受け渡し・照合の終了後に更新してください。",
   "held-no-gmail":
     "確認額を表示用に記録。Gmailの認可を使っていないので依頼は未取得です。",
   "held-daily": "表示用に記録。24時間枠を確認できず、依頼は保留です。",
@@ -214,12 +219,25 @@ const guideResult: Record<
   mismatch: "画像と独立確認の金額が一致しないか読み取れませんでした。",
   incomplete: "公式表示・本人・日付・権限を確認できず、受け取りませんでした。",
 };
-export function guidePresentation(guide?: Panel["duetGuide"]) {
+export function guidePresentation(guide?: Panel["duetGuide"], display = false) {
   return guide
     ? {
         disabled: guide.state !== "ready",
-        hint: guidePrompt[guide.state] ?? "窓口と依頼の状態を確認できません。",
-        outcome: guide.last ? guideResult[guide.last] : "",
+        hint:
+          display && guide.state === "ready"
+            ? "依頼は不要です。公式の専用枠を別に確認し、同じ欄の新しい小さなPNGを選びます。"
+            : (guidePrompt[guide.state] ??
+              "窓口と依頼の状態を確認できません。"),
+        outcome:
+          display && guide.last === "running"
+            ? "このPCで表示専用の確認を開始しました。依頼は受け取りません。"
+            : display && guide.last === "changed"
+              ? "窓口か確認時刻が変わったため、額を更新しませんでした。"
+              : display && guide.last === "incomplete"
+                ? "登録先・公式表示・時刻を確認できず、額を更新しませんでした。"
+                : guide.last
+                  ? guideResult[guide.last]
+                  : "",
       }
     : null;
 }
@@ -802,12 +820,13 @@ export function mountConversationDesk(
     () => void run("duetRemove", { confirmed: true }),
   );
   windowForm.append(enrollment, freeze, restart, forget);
-  const guideButton = button(
-    "このPCでR10の確認画面を開く",
-    () => void run("duetGuide", { confirmed: true }),
-  );
-  const guideText = el("small"),
-    guideOutcome = el("small");
+  const makeGuide = (label: string, action: string) => ({
+    button: button(label, () => void run(action, { confirmed: true })),
+    hint: el("small"),
+    outcome: el("small"),
+  });
+  const displayGuide = makeGuide("R10で残額の表示だけ更新", "duetDisplayGuide"),
+    requestGuide = makeGuide("このPCでR10の確認画面を開く", "duetGuide");
   if (!dot) actions.append(windowForm);
 
   let key = "";
@@ -958,14 +977,18 @@ export function mountConversationDesk(
       );
       if (p.reason) details.append(el("p", "手渡しについて　" + p.reason));
     } else status.replaceChildren(checked, title, count);
-    const guideView = !dot && guidePresentation(p.duetGuide);
-    if (guideView) {
-      guideText.textContent = guideView.hint;
-      guideOutcome.hidden = !guideView.outcome;
-      guideOutcome.textContent = guideView.outcome;
-      guideButton.disabled = guideView.disabled;
-      status.append(guideButton, guideText, guideOutcome);
-    }
+    if (!dot)
+      for (const [controls, description] of [
+        [displayGuide, guidePresentation(p.duetDisplayGuide, true)],
+        [requestGuide, guidePresentation(p.duetGuide)],
+      ] as const) {
+        if (!description) continue;
+        controls.hint.textContent = description.hint;
+        controls.outcome.hidden = !description.outcome;
+        controls.outcome.textContent = description.outcome;
+        controls.button.disabled = description.disabled;
+        status.append(controls.button, controls.hint, controls.outcome);
+      }
     if (!dot && (!screen || c)) {
       manual.append(
         el(
@@ -1221,7 +1244,7 @@ export function mountConversationDesk(
       else tell("更新中です。終わってから操作してください。");
       return;
     }
-    if (action !== "view") clearPacket();
+    if (action !== "view" && action !== "duetDisplayGuide") clearPacket();
     const revision = epoch;
     busy = true;
     refresh.disabled = true;
@@ -1235,8 +1258,11 @@ export function mountConversationDesk(
           tell(
             action === "reply"
               ? "本人の返信を記録しました。"
-              : action === "duetGuide"
-                ? guidePresentation(r.panel.duetGuide)?.outcome ||
+              : action === "duetGuide" || action === "duetDisplayGuide"
+                ? (action === "duetDisplayGuide"
+                    ? guidePresentation(r.panel.duetDisplayGuide, true)
+                    : guidePresentation(r.panel.duetGuide)
+                  )?.outcome ||
                   "確認画面の結果は未確認です。右欄を更新して確かめてください。"
                 : "更新しました。",
           );
@@ -1311,7 +1337,7 @@ export function mountConversationDesk(
         pending = true;
       } else {
         feedback.read(message);
-        guideButton.disabled = true;
+        displayGuide.button.disabled = requestGuide.button.disabled = true;
         markOld();
         if (e instanceof Error && e.name === "ConversationOffline") return;
         clearPacket();

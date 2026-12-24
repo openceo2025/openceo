@@ -115,5 +115,21 @@ class ImageFileTest(unittest.TestCase):
             guide.image_file(name)
 
 
+
+class GuideScopeTest(unittest.TestCase):
+    def test_standalone_needs_official_independent_check_but_not_coding_or_gmail(self):
+        display = {"gmail": False, "authorized": False, "displayOnly": True}
+        title, acknowledgement, scope = guide.form_copy(display)
+        self.assertIn("表示だけ", title)
+        self.assertIn("登録したDuet本人", acknowledgement)
+        self.assertIn("OCRとは別", acknowledgement)
+        self.assertNotIn("コーディング", acknowledgement)
+        self.assertIn("受理・拒否せず", scope)
+        for field in ["gmail", "authorized"]:
+            with self.assertRaises(ValueError):
+                guide.form_copy({**display, field: True})
+        _, request, _ = guide.form_copy({**display, "displayOnly": False})
+        self.assertIn("対象内コーディング", request)
+
 if __name__ == "__main__":
     unittest.main()

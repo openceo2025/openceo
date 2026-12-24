@@ -10,6 +10,9 @@ import { handoff } from "./duet-gmail.mjs";
 import { pngBytes, runEvidence } from "./duet-r10.mjs";
 const uuid =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u;
+const isUuid = (s) => typeof s === "string" && uuid.test(s);
+const validAccount = (s) =>
+  typeof s === "string" && /^[a-zA-Z0-9_-]{1,64}$/u.test(s);
 const date = (s) =>
   typeof s === "string" &&
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(s) &&
@@ -48,7 +51,7 @@ function packet(input, account, id, now) {
   )
     throw Error();
   if (
-    account.startsWith("gmailv1_")
+    id !== null && account.startsWith("gmailv1_")
       ? accountCode(input.principal) !== account
       : input.principal !== ""
   )
@@ -66,9 +69,9 @@ function packet(input, account, id, now) {
       id,
       account,
       source: input.source,
-      duet: duetUrl,
+      duet: id === null ? null : duetUrl,
       accountMatched: true,
-      nativeCodingOnly: true,
+      nativeCodingOnly: id === null ? null : true,
       capturedAt: input.capturedAt,
       checkedAt: input.checkedAt,
       used: cents(input.used),
@@ -81,46 +84,86 @@ function packet(input, account, id, now) {
     },
   };
 }
+export function guideInvocation(input, authorized) {
+  const display = input?.mode === "display";
+  if (
+    !keys(
+      input,
+      display
+        ? "mode folder account binding"
+        : authorized
+          ? "folder account id accessToken"
+          : "folder account id",
+    ) ||
+    !validAccount(input.account) ||
+    typeof input.folder !== "string" ||
+    (display
+      ? authorized ||
+        typeof input.binding !== "string" ||
+        !/^[a-f0-9]{64}$/u.test(input.binding)
+      : !isUuid(input.id) ||
+        (authorized &&
+          (typeof input.accessToken !== "string" ||
+            input.accessToken.length < 8 ||
+            input.accessToken.length > 4096)))
+  )
+    throw Error();
+  return input;
+}
 export async function guided(
-  { account, id },
+  { account, id, mode },
   { open, form, ocr, clock = Date.now, authorizedToken = null, makeMail },
 ) {
+  const display = mode === "display";
   if (
-    !uuid.test(id) ||
-    typeof account !== "string" ||
-    !/^[a-zA-Z0-9_-]{1,64}$/u.test(account)
+    !validAccount(account) ||
+    (display
+      ? id !== undefined || authorizedToken !== null
+      : mode !== undefined || !isUuid(id))
   )
     return "incomplete";
+
+  // The display operation pins its private generation before opening the form
+  // and never looks up a request, even if one is created while the form is open.
+  let session;
   try {
-    const session = await open(),
-      peek = () => session(duetCommand([account, "peek"], ""));
-    const before = await peek();
-    if (!before?.ok || before.state !== "pending" || before.id !== id)
-      return "changed";
+    session = await open();
+  } catch {
+    return display ? "changed" : "unavailable";
+  }
+  try {
+    const pending = async () => {
+      const r = await session(duetCommand([account, "peek"], ""));
+      return r?.ok && r.state === "pending" && r.id === id;
+    };
+    if (!display && !(await pending())) return "changed";
     const input = await form({
-      gmail: account.startsWith("gmailv1_"),
+      gmail: !display && account.startsWith("gmailv1_"),
       authorized: authorizedToken !== null,
+      displayOnly: display,
     });
     if (input === null) return "cancelled";
     let evidence;
     try {
-      evidence = packet(input, account, id, clock());
+      evidence = packet(input, account, display ? null : id, clock());
     } catch {
       return "incomplete";
     }
-    const again = await peek();
-    if (!again?.ok || again.state !== "pending" || again.id !== id)
-      return "changed";
+    if (!display && !(await pending())) return "changed";
     const deps = { open: async () => session, clock, ocr };
-    const out =
-      authorizedToken === null
+    const out = display
+      ? await runEvidence({ mode: "display", account }, evidence, deps)
+      : authorizedToken === null
         ? await runEvidence({ mode: "check", account, id }, evidence, deps)
         : await handoff(
             { mode: "start", account, id },
             { accessToken: authorizedToken, evidence },
             { ...deps, ...(makeMail ? { makeMail } : {}) },
           );
-    if (
+    if (display) {
+      if (out.ok && out.state === "display-only") return "display-only";
+      if (out.state === "busy") return "display-busy";
+    } else if (
       [
         "held-no-gmail",
         "held-daily",

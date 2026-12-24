@@ -26,14 +26,22 @@ import {
   type DuetDraftPort,
   type Receipt,
 } from "./duet-drafts.ts";
-import type { GuideStatus, LocalGuide } from "./duet-guide.ts";
+import type {
+  GuideMode,
+  GuideStatus,
+  GuideTarget,
+  LocalGuide,
+} from "./duet-guide.ts";
 import type { FixedRelay } from "./dot-private.ts";
 export type OpenRelay = (
   folder: string,
   handle: Dispatch,
   scope: string,
   grant?: true | FixedRelay,
-) => Promise<{ close: () => void; fixed?: FixedRelay }>;
+) => Promise<{
+  close: (() => void) & { bindingPin?: string };
+  fixed?: FixedRelay;
+}>;
 import type { Dispatch } from "./dot-relay.ts";
 import type { HiredEmployee } from "@openceo/domain";
 import type { CompanyRecords } from "./records.ts";
@@ -54,6 +62,8 @@ const guideStop = {
   "no-request": "この窓口で確認対象となる新しい依頼はありません。",
   reconcile:
     "既に照合が必要な依頼があります。再取得せず同じIDを確認してください。",
+  "busy-work":
+    "依頼別の確認・受け渡し・照合が終わるまで、残額の表示だけの更新を保留します。",
   setup: "会社のWindows起動設定でR10本体とPython・Tkの準備を確認してください。",
   running: "このPCに確認画面が既に開いています。",
 } as const;
@@ -62,7 +72,7 @@ type GuideOffer =
   | {
       state: "ready";
       last: GuideStatus | null;
-      id: string;
+      input: GuideTarget;
       slot: string;
       screen: ScreenWindow;
     };
@@ -496,7 +506,8 @@ export class Conversations {
   }
   private screen?: ScreenWindow | undefined;
   // A fresh slot per successful opening, kept on stop for the result of that same registration.
-  private guideWindow?: { key: string; slot: string } | undefined;
+  private guideWindow?:
+    { key: string; slot: string; binding: string | undefined } | undefined;
   private closeScreen() {
     this.screen?.close();
     this.screen = undefined;
@@ -626,6 +637,7 @@ export class Conversations {
         this.guideWindow = {
           key: guideKey(b, registration),
           slot: randomUUID(),
+          binding: bound.close.bindingPin,
         };
     } catch (e) {
       bound.close();
@@ -661,6 +673,7 @@ export class Conversations {
   private async duetGuideOffer(
     desk: OwnerDesk,
     jobs: Job[],
+    mode: GuideMode,
     guide?: LocalGuide,
   ): Promise<GuideOffer> {
     const grant = desk.screen;
@@ -678,7 +691,7 @@ export class Conversations {
       window = this.guideWindow,
       screen = this.screen;
     const slot = window?.key === key ? window.slot : null;
-    const last = slot ? (guide?.status(slot) ?? null) : null;
+    const last = slot ? (guide?.status(slot, mode) ?? null) : null;
     if (!(Date.parse(grant.expires) > this.now().getTime()))
       return { state: "expired", last };
     if (grant.fixed.paused) return { state: "paused", last };
@@ -690,12 +703,37 @@ export class Conversations {
       key !== guideKey(screen.binding, screen.grant)
     )
       return { state: "disconnected", last };
-    const job = await this.screenJob(screen, jobs);
-    if (!job) return { state: "no-request", last };
-    if (job.state !== "draft" || job.gmail) return { state: "reconcile", last };
-    if (last === "running") return { state: "running", last };
+    const address = { folder: grant.fixed.folder, account: grant.account };
+    let input: GuideTarget;
+    if (mode === "display") {
+      if (!window?.binding) return { state: "disconnected", last };
+      if (this.duetDisplayBusy(screen, jobs, this.now().getTime()))
+        return { state: "busy-work", last };
+      input = { ...address, mode, binding: window.binding };
+    } else {
+      const job = await this.screenJob(screen, jobs);
+      if (!job) return { state: "no-request", last };
+      if (job.state !== "draft" || job.gmail)
+        return { state: "reconcile", last };
+      input = { ...address, id: job.id };
+    }
+    if (last === "running" || guide?.busy()) return { state: "running", last };
     if (!guide?.configured()) return { state: "setup", last };
-    return { state: "ready", last, id: job.id, slot, screen };
+    return { state: "ready", last, input, slot, screen };
+  }
+  // ADR 0201: display is a projection even at zero. Use this same blocker at launch
+  // and when writing, without reading a body, refreshing a claim or sending a notice.
+  private duetDisplayBusy(s: ScreenWindow, jobs: readonly Job[], now: number) {
+    const observed = s.usage();
+    return jobs.some(
+      (job) =>
+        job.agency === s.binding.agency &&
+        (["claimed", "accepted", "unknown", "waiting"].includes(job.state) ||
+          (job.state === "draft" &&
+            s.ready(job.id) &&
+            observed &&
+            now - Date.parse(observed.at) < 60000)),
+    );
   }
   private async receiveDuet(s: ScreenWindow, input: unknown) {
     const a = fields(input),
@@ -745,6 +783,14 @@ export class Conversations {
     // Do not call screenJob, observe, syncDuet or any delivery operation here.
     if (action === "usage") {
       const desk = data.desks?.find((d) => same(d, b));
+      // Check the current seat again just before recording. The display can
+      // arrive minutes after the owner started the form.
+      if (
+        this.screen !== s ||
+        !matches(await this.store.employee(b.employeeId), b) ||
+        (await this.store.onLeave()).includes(b.employeeId)
+      )
+        return deny;
       const now = this.now().getTime(),
         sample = displayUsage(a["payload"], now);
       if (
@@ -756,17 +802,8 @@ export class Conversations {
         )
       )
         return deny;
-      const observed = s.usage();
-      const busy = data.jobs.some(
-        (job) =>
-          job.agency === b.agency &&
-          (["claimed", "accepted", "unknown", "waiting"].includes(job.state) ||
-            (job.state === "draft" &&
-              s.ready(job.id) &&
-              observed &&
-              now - Date.parse(observed.at) < 60000)),
-      );
-      if (busy) return { ok: false, state: "busy" };
+      if (this.duetDisplayBusy(s, data.jobs, now))
+        return { ok: false, state: "busy" };
       desk.displayUsage = sample;
       await this.save(data);
       return { ok: true, state: "display-only" };
@@ -1831,7 +1868,7 @@ export class Conversations {
       };
     }
     const action = args["action"];
-    if (action === "duetGuide") {
+    if (action === "duetGuide" || action === "duetDisplayGuide") {
       if (
         Object.keys(args).sort().join() !==
           "action,agency,confirmed,employeeId,room" ||
@@ -1842,33 +1879,38 @@ export class Conversations {
         throw new ServiceRefusal(
           "本社の社長PCで、この席の操作を確認してください。",
         );
-      const offered = await this.duetGuideOffer(desk, data.jobs, guide);
+      const offered = await this.duetGuideOffer(
+        desk,
+        data.jobs,
+        action === "duetDisplayGuide" ? "display" : "request",
+        guide,
+      );
       if (offered.state !== "ready")
         throw new ServiceRefusal(guideStop[offered.state]);
       if (!guide) throw new ServiceRefusal(guideStop.setup);
-      const s = offered.screen,
-        g = s.grant;
-      // Reuse the actual private peek checks immediately before a single local launch.
-      const current = await this.receiveDuet(s, {
-        protocol: "duet-screen-v1",
-        action: "peek",
-        account: g.account,
-      });
-      if (
-        !current.ok ||
-        current.state !== "pending" ||
-        !("id" in current) ||
-        current.id !== offered.id ||
-        !s.authorized(s.binding)
-      )
+      const s = offered.screen;
+      if ("id" in offered.input) {
+        // Only the existing per-request form looks up a pending request.
+        const current = await this.receiveDuet(s, {
+          protocol: "duet-screen-v1",
+          action: "peek",
+          account: s.grant.account,
+        });
+        if (
+          !current.ok ||
+          current.state !== "pending" ||
+          !("id" in current) ||
+          current.id !== offered.input.id
+        )
+          throw new ServiceRefusal(
+            "窓口か依頼の状況が変わりました。更新して確認してください。再発行しません。",
+          );
+      }
+      if (this.screen !== s || !s.authorized(s.binding))
         throw new ServiceRefusal(
-          "窓口か依頼の状況が変わりました。更新して確認してください。再発行しません。",
+          "専用窓口の状態が変わりました。右欄を更新してください。",
         );
-      const state = guide.start(offered.slot, {
-        folder: g.fixed.folder,
-        account: g.account,
-        id: offered.id,
-      });
+      const state = guide.start(offered.slot, offered.input);
       if (state === "busy")
         throw new ServiceRefusal(
           "このPCで別の確認画面がまだ開いています。閉じてからもう一度確認してください。",
@@ -2145,14 +2187,20 @@ export class Conversations {
     const blocker = session ? this.blockedBy(jobs) : undefined;
     const last = desk.last;
     const count = running(last?.agents)?.length ?? null;
-    const offered =
-      target.agency === "claude-duet" && target.room === DEFAULT_ROOM
-        ? await this.duetGuideOffer(desk, updated.jobs, guide)
-        : null;
+    const r10 = target.agency === "claude-duet" && target.room === DEFAULT_ROOM;
+    const perRequestGuide = r10
+      ? await this.duetGuideOffer(desk, updated.jobs, "request", guide)
+      : null;
+    const displayGuide = r10
+      ? await this.duetGuideOffer(desk, updated.jobs, "display", guide)
+      : null;
     return {
       panel: {
-        duetGuide: offered
-          ? { state: offered.state, last: offered.last }
+        duetGuide: perRequestGuide
+          ? { state: perRequestGuide.state, last: perRequestGuide.last }
+          : null,
+        duetDisplayGuide: displayGuide
+          ? { state: displayGuide.state, last: displayGuide.last }
           : null,
         screen: desk.screen
           ? {

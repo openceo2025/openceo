@@ -10,7 +10,7 @@ R10 で提供済みの Duet 専用枠画像だけを読む単発 CLI は [0203](
 
 Gmail作成応答IDを先に固定して再起動時に別原本を拒む手順は [0207](0207-pin-gmail-create-receipt.md) を参照。
 
-専用枠の週・24時間と同じ依頼の拒否理由を席で確かめる手順は [0205](0205-duet-week-and-day-in-the-desk.md)、Windowsの席からR10で照合する手順は [0206](0206-local-duet-quota-guide.md) を参照。
+専用枠の週・24時間と同じ依頼の拒否理由を席で確かめる手順は [0205](0205-duet-week-and-day-in-the-desk.md)、Windowsの席からR10で照合する手順は [0206](0206-local-duet-quota-guide.md)、依頼なしで表示だけを更新する手順は [0210](0210-duet-r10-display-without-request.md) を参照。
 
 ## Status
 

@@ -4,7 +4,7 @@ import type { Draft } from "./duet-drafts.ts";
 import type { Evidence, DuetDraftPort } from "./duet-drafts.ts";
 import type { VerifyPrivate } from "./dot-private.ts";
 import { duplexPair } from "node:stream";
-import { exchange, serveOne } from "./dot-relay.ts";
+import { exchange, openDuetSession, serveOne } from "./dot-relay.ts";
 import type { Listen, Dispatch } from "./dot-relay.ts";
 import assert from "node:assert/strict";
 import {
@@ -2153,6 +2153,7 @@ async function screenFixture(t: TestContext, guide?: LocalGuide) {
       safe = false;
     },
     asDot: () => exchange(folder, { action: "peek" }, connect),
+    openPinned: (pin: string) => openDuetSession(folder, connect, pin),
   };
 }
 test("CO-220 owner PC guide can open only the actual pending job in the registered main Duet seat", async (t) => {
@@ -2160,8 +2161,10 @@ test("CO-220 owner PC guide can open only the actual pending job in the register
   let busy = false;
   const { f, call, grant, request, run, asDot } = await screenFixture(t, {
     configured: () => true,
+    busy: () => busy,
     status: () => (busy ? "running" : null),
     start: (_, target) => {
+      assert.ok("id" in target);
       launches.push(target);
       busy = true;
       return "running";
@@ -2205,8 +2208,10 @@ test("CO-224 owner sees exact guide prerequisites without losing the last result
   let configured = false;
   const { f, call, grant, request, usage, run } = await screenFixture(t, {
     configured: () => configured,
+    busy: () => false,
     status: (slot) => history.get(slot) ?? null,
     start: (slot, target) => {
+      assert.ok("id" in target);
       attempts.push({ slot, id: target.id });
       history.set(slot, "running");
       return "running";
@@ -2275,6 +2280,7 @@ test("CO-224 unmet restore and a different guide generation never reuse the othe
   let previous = "";
   const { f, call, grant, request, run, usage } = await screenFixture(t, {
     configured: () => true,
+    busy: () => false,
     status: (slot) => (slot === previous ? "mismatch" : null),
     start: (slot) => {
       previous = slot;
@@ -2304,6 +2310,176 @@ test("CO-224 unmet restore and a different guide generation never reuse the othe
   await assert.rejects(call("duetGuide", { confirmed: true }), /同じID/u);
   await call("duetRemove", { confirmed: true });
   assert.deepEqual(await read(), { state: "unregistered", last: null });
+});
+test("CO-225 the idle owner's registered seat starts a display-only attempt without an ID", async (t) => {
+  const chosen: Parameters<LocalGuide["start"]>[1][] = [];
+  let result: GuideStatus | null = null;
+  let configured = true;
+  const { f, call, grant, openPinned, usage } = await screenFixture(t, {
+    configured: () => configured,
+    busy: () => result === "running",
+    status: (_, mode) => (mode === "display" ? result : null),
+    start: (_, target) => {
+      chosen.push(target);
+      result = "running";
+      return "running";
+    },
+  });
+  const read = () => call("view").then((x) => x.panel);
+  const ask = () => call("duetDisplayGuide", { confirmed: true });
+  assert.equal((await read())?.duetDisplayGuide?.state, "unregistered");
+  await assert.rejects(ask(), /登録してください/u);
+  await call("duetOpen", grant);
+  configured = false;
+  assert.equal((await read())?.duetDisplayGuide?.state, "setup");
+  await assert.rejects(ask(), /R10本体/u);
+  configured = true;
+  for (const invalid of [
+    { confirmed: false },
+    { confirmed: true, id: crypto.randomUUID() },
+    { confirmed: true, folder: "fixture" },
+    { confirmed: true, binding: "fixture" },
+    { confirmed: true, room: "fixture-room" },
+    { confirmed: true, agency: "chatgpt-dot" },
+  ]) {
+    await assert.rejects(call("duetDisplayGuide", invalid));
+  }
+  const waiting = await read();
+  assert.equal(waiting?.duetDisplayGuide?.state, "ready");
+  assert.equal(waiting?.duetGuide?.state, "no-request");
+  await assert.rejects(
+    call("duetGuide", { confirmed: true }),
+    /対象となる新しい依頼/u,
+  );
+  const started = (await ask()).panel;
+  assert.deepEqual(started?.duetDisplayGuide, {
+    state: "running",
+    last: "running",
+  });
+  assert.equal(chosen.length, 1);
+  const input = chosen[0]!;
+  assert.equal("id" in input, false);
+  assert.ok("binding" in input);
+  assert.equal(input.folder, grant.folder);
+  assert.equal(input.account, grant.account);
+  assert.doesNotMatch(JSON.stringify(started), new RegExp(input.binding));
+  await assert.rejects(ask(), /既に開いて/u);
+
+  const runUsage = await openPinned(input.binding);
+  const sample = {
+    source: usage.source,
+    at: usage.at,
+    used: usage.limit,
+    limit: usage.limit,
+    resetsAt: usage.resetsAt,
+    expiresAt: usage.expiresAt,
+    expanded: true,
+    day: { remaining: 0, resetsAt: usage.resetsAt },
+  };
+  assert.deepEqual(
+    await runUsage(
+      duetCommand([input.account, "usage"], JSON.stringify(sample)),
+    ),
+    { ok: true, state: "display-only" },
+  );
+  result = "display-only";
+  const displayed = await read();
+  assert.deepEqual(displayed?.duetDisplayGuide, {
+    state: "ready",
+    last: "display-only",
+  });
+  assert.equal(displayed?.screen?.usage?.displayOnly, true);
+  assert.equal(displayed?.screen?.usage?.remaining, 0);
+  assert.deepEqual((await f.service.conversationPort().status()).jobs, []);
+  assert.equal(f.bridge.started.length, 0);
+});
+
+test("CO-225 preserves observation and transfer blockers and never writes through an old private binding", async (t) => {
+  const launches: Parameters<LocalGuide["start"]>[1][] = [];
+  let active = false;
+  const { f, call, grant, request, openPinned, run, usage } =
+    await screenFixture(t, {
+      configured: () => true,
+      busy: () => active,
+      status: () => null,
+      start: (_, target) => {
+        launches.push(target);
+        active = true;
+        return "running";
+      },
+    });
+  const ask = () => call("duetDisplayGuide", { confirmed: true });
+  const view = async () => (await call("view")).panel;
+  await call("duetOpen", grant);
+  await assert.rejects(
+    manualDesk(f, f.boot().service).call("duetDisplayGuide", {
+      confirmed: true,
+    }),
+    /復帰/u,
+  );
+  const {
+    turn: { id },
+  } = await f.service.talk(f.worker.id, { text: request });
+  await ask();
+  const initial = launches[0]!;
+  assert.ok("binding" in initial);
+  const same = await openPinned(initial.binding);
+  const report = (at: string) =>
+    duetCommand(
+      [initial.account, "usage"],
+      JSON.stringify({
+        source: usage.source,
+        at,
+        used: usage.limit,
+        limit: usage.limit,
+        resetsAt: usage.resetsAt,
+        expiresAt: usage.expiresAt,
+        expanded: true,
+        day: "not-shown",
+      }),
+    );
+  await assert.rejects(call("duetGuide", { confirmed: true }), /既に開いて/u);
+  active = false;
+  // The same open form must not record for an employee who has moved or is on leave.
+  await f.store.updateProfile(f.worker.id, { room: "other" });
+  assert.deepEqual(await same(report(usage.at)), { ok: false, state: "hold" });
+  await f.store.updateProfile(f.worker.id, { room: "main" });
+  // Also exercise the final validation with a persisted change even if the
+  // listener has not yet been closed by the owner operation.
+  await f.store.setLeave(f.worker.id, true);
+  assert.deepEqual(await same(report(usage.at)), { ok: false, state: "hold" });
+  await f.store.setLeave(f.worker.id, false);
+  assert.equal((await view())?.screen?.usage, null);
+  // Failed job-state checks must not turn zero into a refusal or clear the live observation.
+  assert.equal((await run("observe", id, usage)).state, "observed");
+  assert.equal((await view())?.duetDisplayGuide?.state, "busy-work");
+  await assert.rejects(ask(), /依頼別の確認.*照合/u);
+  f.advance(1000);
+  const before = (await f.service.conversationPort().status()).jobs;
+  assert.deepEqual(await same(report("2026-01-01T00:00:01Z")), {
+    ok: false,
+    state: "busy",
+  });
+  assert.deepEqual((await f.service.conversationPort().status()).jobs, before);
+  assert.equal((await run("take", id)).state, "reserved");
+  assert.equal((await view())?.duetDisplayGuide?.state, "busy-work");
+  await assert.rejects(ask(), /照合/u);
+  assert.deepEqual(await same(report("2026-01-01T00:00:01Z")), {
+    ok: false,
+    state: "busy",
+  });
+
+  await call("duetStop", { confirmed: true });
+  assert.equal((await view())?.duetDisplayGuide?.state, "paused");
+  await assert.rejects(ask(), /停止中/u);
+  await call("duetResume", { confirmed: true });
+  await assert.rejects(openPinned(initial.binding));
+  await assert.rejects(same(report("2026-01-01T00:00:01Z")));
+  assert.equal((await view())?.screen?.usage?.displayOnly, false);
+  f.advance(2 * 86400000);
+  assert.equal((await view())?.duetDisplayGuide?.state, "expired");
+  await assert.rejects(ask(), /許可期限/u);
+  assert.equal(launches.length, 1);
 });
 test("Duet screen CLI: owner, colleague, one release, restart, two surfaces and one notice", async (t) => {
   const { f, call, grant, run, request, usage, asDot } = await screenFixture(t);

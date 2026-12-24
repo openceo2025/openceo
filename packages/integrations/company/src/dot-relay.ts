@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   lstat,
   readFile,
@@ -65,6 +65,12 @@ async function binding(folder: string, kind: "dot" | "duet") {
   );
   return { id: id!, key: key!, fingerprint: identity + "-" + String(info.ino) };
 }
+type RelayBinding = Awaited<ReturnType<typeof binding>>;
+const pinOf = (b: RelayBinding) =>
+  createHash("sha256")
+    .update(JSON.stringify([b.id, b.key, b.fingerprint]))
+    .digest("hex");
+
 export async function bindDot(
   folder: string,
   handle: Dispatch,
@@ -107,10 +113,15 @@ export async function bindDot(
     check(current.id === id && current.key === key);
     fingerprint = current.fingerprint;
     ready = true;
-    return () => {
+    const stop = () => {
       ready = false;
       close();
     };
+    // Local launcher can compare the already-open Duet binding before running a
+    // child. This opaque pin is not the pipe key and grants no permission.
+    return kind === "duet"
+      ? Object.assign(stop, { bindingPin: pinOf(current) })
+      : stop;
   } catch (e) {
     close();
     throw e;
@@ -167,18 +178,15 @@ const pipe: Listen = async (id, handle) => {
 export async function openDuetSession(
   folder: string,
   connect: (id: string) => Duplex = (id) => createConnection(address(id)),
+  expectedBinding?: string,
 ) {
-  const initial = await binding(folder, "duet");
-  return (body: unknown) =>
-    exchange(
-      folder,
-      body,
-      (id) => {
-        check(id === initial.id);
-        return connect(id);
-      },
-      "duet",
-    );
+  const initial = pinOf(await binding(folder, "duet"));
+  if (expectedBinding !== undefined) check(expectedBinding === initial);
+  return async (body: unknown) => {
+    const current = await binding(folder, "duet");
+    check(pinOf(current) === initial);
+    return sendBound(current, body, connect);
+  };
 }
 
 export async function exchange(
@@ -187,7 +195,14 @@ export async function exchange(
   connect: (id: string) => Duplex = (id) => createConnection(address(id)),
   kind: "dot" | "duet" = "dot",
 ) {
-  const { id, key } = await binding(folder, kind);
+  return sendBound(await binding(folder, kind), body, connect);
+}
+
+async function sendBound(
+  { id, key }: RelayBinding,
+  body: unknown,
+  connect: (id: string) => Duplex,
+) {
   const socket = connect(id);
   const reply = receive(socket, 200000);
   socket.write(JSON.stringify({ key, body }) + "\n");

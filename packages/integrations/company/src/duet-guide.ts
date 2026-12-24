@@ -5,6 +5,8 @@ import { win32 } from "node:path";
 // A result of an actual attempt, not the current prerequisites for starting one.
 export type GuideStatus =
   | "running"
+  | "display-only"
+  | "display-busy"
   | "held-no-gmail"
   | "held-daily"
   | "refused"
@@ -13,18 +15,24 @@ export type GuideStatus =
   | "changed"
   | "mismatch"
   | "incomplete";
+export type GuideMode = "request" | "display";
+export type GuideTarget = { folder: string; account: string } & (
+  { id: string } | { mode: "display"; binding: string }
+);
 export type LocalGuide = {
   start: (
     slot: string,
-    target: { folder: string; account: string; id: string },
+    target: GuideTarget,
   ) => "running" | "busy" | "unavailable";
   configured: () => boolean;
-  status: (slot: string) => GuideStatus | null;
+  busy: () => boolean;
+  status: (slot: string, mode: GuideMode) => GuideStatus | null;
+};
+const modeFinal: Record<GuideMode, ReadonlySet<GuideStatus>> = {
+  display: new Set(["display-only", "display-busy"]),
+  request: new Set(["held-no-gmail", "held-daily", "refused"]),
 };
 const final = new Set<GuideStatus>([
-  "held-no-gmail",
-  "held-daily",
-  "refused",
   "cancelled",
   "unavailable",
   "changed",
@@ -42,8 +50,8 @@ export function localDuetGuide(
   env: NodeJS.ProcessEnv = process.env,
 ): LocalGuide {
   let active = false,
-    lastSlot = "",
-    last: GuideStatus | null = null;
+    lastSlot = "";
+  const latest = new Map<GuideMode, GuideStatus>();
   const python = env["OPENCEO_PYTHON"]?.trim() ?? "",
     r10 =
       env["OPENCEO_R10_DIR"]?.trim() ||
@@ -60,15 +68,18 @@ export function localDuetGuide(
     existsSync(win32.join(r10, "src", "r10", "ocr", "windows_ocr.py"));
   return {
     configured,
-    status(slot) {
-      return slot === lastSlot ? last : null;
+    busy: () => active,
+    status(slot, mode) {
+      return slot === lastSlot ? (latest.get(mode) ?? null) : null;
     },
     start(slot, target) {
       if (active) return "busy";
       if (!configured()) return "unavailable";
+      const mode: GuideMode = "mode" in target ? "display" : "request";
       active = true;
+      if (lastSlot !== slot) latest.clear();
       lastSlot = slot;
-      last = "running";
+      latest.set(mode, "running");
       try {
         const clean: NodeJS.ProcessEnv = {
           OPENCEO_PYTHON: python,
@@ -108,20 +119,24 @@ export function localDuetGuide(
           if (finished) return;
           finished = true;
           active = false;
-          last = s;
+          latest.set(mode, s);
         };
         child.once("error", () => done("unavailable"));
         child.once("close", () => {
           const code = output.trim() as GuideStatus;
-          done(!overflow && final.has(code) ? code : "unavailable");
+          done(
+            !overflow && (final.has(code) || modeFinal[mode].has(code))
+              ? code
+              : "unavailable",
+          );
         });
         child.stdin.on("error", () => {});
         child.stdin.end(JSON.stringify(target));
         return "running";
       } catch {
         active = false;
-        last = "unavailable";
-        return last;
+        latest.set(mode, "unavailable");
+        return "unavailable";
       }
     },
   };
