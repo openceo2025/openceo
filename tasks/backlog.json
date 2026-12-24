@@ -15178,6 +15178,73 @@
         "Five focused regressions failed on the previous display. All 195 component and office checks passed on the revised display, including the real mounting entry points with synthetic records and a DOM stub.",
         "Refused and cancelled notices, actual work and receipt failures, unknown delivery, both R10 actions, cancellation, completion, a temporary loss of status and failure preserve their distinct meanings. The polling interval, delivery, permissions and recorded state are unchanged. No live browser, office, service or personal data was used."
       ]
+    },
+    {
+      "id": "CO-235",
+      "status": "done",
+      "priority": 436,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-name-pattern=\"ADR 0213\" packages/integrations/company/src/outside-service.test.ts"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-235"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0181-native-conversations.md",
+        "docs/decisions/0213-implementation-falls-back-to-our-employees.md"
+      ],
+      "title": "Implementation goes to a free dot or Duet first, and to our own employees when neither can take it",
+      "allowed_paths": [
+        "docs/decisions/0181-native-conversations.md",
+        "docs/decisions/0213-implementation-falls-back-to-our-employees.md",
+        "docs/decisions/README.md",
+        "packages/integrations/company/src/autonomy.ts",
+        "packages/integrations/company/src/brief.ts",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "packages/integrations/company/src/service.ts",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-192"],
+      "outcome": "With native conversations on, an internal assign_work of implementation is refused only while a dot or Duet in the room could take it, or while an earlier request to them is being built or still within 30 minutes; otherwise it is taken, earlier untaken requests are withdrawn, and the reply says why. Bringing their code in and checking it, and implementation the owner named someone for, are always allowed.",
+      "scope": [
+        "Conversations.readiness, requests and withdraw; integrationRequest",
+        "CompanyService.implementationGate on assign_work, with or without a handoff card",
+        "The leader hears of an implementation handoff card, with the rule",
+        "The shared instruction, the brief and the autonomy wake words"
+      ],
+      "non_goals": [
+        "No change to approvals for publishing, sending, paying or deleting, or to any employee's permissions",
+        "No new delivery, retry or polling to dot or Duet",
+        "No stopping of work already handed to the outside service"
+      ],
+      "invariants": ["INV-006"],
+      "acceptance_criteria": [
+        "A free dot or Duet in the room is asked first: internal implementation is refused, research and planning are not",
+        "Full, in use, out of credit, past the offer, not connected, refused, expired or untaken for 30 minutes leaves implementation to us without asking the owner",
+        "Bringing in and checking code dot or Duet wrote is always ours",
+        "An employee the owner named for implementation may always implement",
+        "A request being built is waited for; an untaken one is withdrawn before taking on, and a later answer to it is not used"
+      ],
+      "evidence": [
+        "The ADR 0213 cases of outside-service.test.ts pass with fake connectors, fixed clocks and temporary stores; the earlier refusal test now connects dot first. No provider, live company or outside service is used."
+      ]
     }
   ]
 }

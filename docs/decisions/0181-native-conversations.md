@@ -1,6 +1,6 @@
 # 0181. 外の社員本人の会話に依頼する
 
-Accepted · CO-192
+Accepted · CO-192。実装の決まり（内部への assign_work と利用枠切れの引き継ぎを断ること）は [0213](0213-implementation-falls-back-to-our-employees.md) で変えた。
 
 ## 決定
 

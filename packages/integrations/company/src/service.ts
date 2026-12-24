@@ -3,6 +3,7 @@ import type { Binding, DuetDraftPort } from "./duet-drafts.ts";
 import {
   delegation,
   implementationRequest,
+  integrationRequest,
   type Conversations,
 } from "./conversations.ts";
 import { OutsideDesk } from "./outside-desk.ts";
@@ -6792,8 +6793,6 @@ export class CompanyService {
     leaderId: string,
   ): Promise<string | null> {
     const card = (await this.handoffs()).find((one) => one.id === id);
-    if (card && (await this.delegates()) && implementationRequest(card.said))
-      return null;
     if (!card || card.takenBy) return null;
     const waiting = (await this.store.schedules()).some(
       (one) => one.resume?.turnId === card.turnId,
@@ -6805,7 +6804,7 @@ export class CompanyService {
       ? ((await this.store.projects()).find((one) => one.id === card.projectId)
           ?.name ?? "")
       : "";
-    return handoffNotice({
+    const notice = handoffNotice({
       handoff: card,
       name: stopped.name,
       provider: this.providerLabel(stopped),
@@ -6813,6 +6812,156 @@ export class CompanyService {
       back: await this.backText(card.turnId),
       candidates: await this.candidatesFor(leaderId, stopped),
     });
+    // Implementation goes to dot or Duet first, and to us when neither can
+    // take it (ADR 0213): assign_work with the card checks which.
+    return (await this.delegates()) && implementationRequest(card.said)
+      ? `${notice}\n実装の仕事です。同じ部屋の dot か Duet が空いていれば先に本人に頼みます。両方とも使えないときは、このまま assign_work で社内の人に引き継げます（OpenCEO が確かめます）。`
+      : notice;
+  }
+
+  /**
+   * Whether an employee of ours may take on implementation (ADR 0213), and
+   * the outside requests to take back first. Implementation goes to dot or
+   * Duet while either can take it; to us when neither can (full, in use,
+   * out of credit, not connected, refused, expired, or not taken within 30
+   * minutes); and always when it is bringing their code in and checking it,
+   * or when the owner named who implements. Taking work on never builds it
+   * twice: a request still untaken is taken back, one taken is waited for.
+   */
+  private async implementationGate(
+    caller: HiredEmployee,
+    assignee: HiredEmployee,
+    asked: string,
+    card?: Handoff,
+  ): Promise<
+    | { readonly refused: string }
+    | { readonly note: string; readonly withdraw: readonly string[] }
+  > {
+    const free = { note: "", withdraw: [] };
+    if (isOutside(assignee.tool) || !(await this.delegates())) return free;
+    if (
+      !implementationRequest(asked) &&
+      !(card && implementationRequest(card.said))
+    )
+      return free;
+    const room = (await this.stationOf(caller)).id;
+    const implementers: HiredEmployee[] = [];
+    for (const one of await this.store.employees())
+      if (
+        isOutside(one.tool) &&
+        (one.agency === "chatgpt-dot" || one.agency === "claude-duet") &&
+        (await this.stationOf(one)).id === room
+      )
+        implementers.push(one);
+    // 3. Bringing their code into the project and checking it.
+    if (
+      integrationRequest(
+        asked,
+        implementers.map((one) => one.name),
+      )
+    )
+      return free;
+    // 4. The owner named who implements: the one they talk to, or by name.
+    const asking = await this.ownerAsking(caller.id);
+    const words = asking?.said.normalize("NFKC") ?? "";
+    if (
+      implementationRequest(words) ||
+      /(?:実装|コーディング|コードを)/u.test(words)
+    ) {
+      const outside =
+        /(?:ドット|デュエット|\bdot\b|\bduet\b)/iu.test(words) ||
+        implementers.some((one) => words.includes(one.name));
+      if (
+        words.includes(assignee.name) ||
+        (assignee.id === caller.id && !outside)
+      )
+        return free;
+    }
+    // 1, 2 and 5: what dot and Duet can take, and what was asked of them.
+    const now = this.now().getTime();
+    const leave = await this.store.onLeave();
+    const askers = new Set([caller.id, assignee.id]);
+    const mine: {
+      id: string;
+      employeeId: string;
+      state: string;
+      error: string;
+      at: number;
+    }[] = [];
+    for (const one of await this.outside.conversations.requests()) {
+      if (!implementers.some((who) => who.id === one.employeeId)) continue;
+      const turn = await this.store.turn(one.id);
+      if (!turn?.from || !askers.has(turn.from)) continue;
+      mine.push({ ...one, at: Date.parse(turn.startedAt) });
+    }
+    const waits: string[] = [];
+    const usable: string[] = [];
+    const why: string[] = [];
+    const withdraw: string[] = [];
+    for (const one of implementers) {
+      const theirs = mine
+        .filter((r) => r.employeeId === one.id)
+        .sort((a, b) => a.at - b.at);
+      const pending = theirs.filter(
+        (r) => r.state !== "answered" && r.state !== "refused",
+      );
+      const seat = leave.includes(one.id)
+        ? "休職中です。"
+        : await this.outside.conversations.readiness(
+            one,
+            pending.map((r) => r.id),
+          );
+      let reason = "";
+      for (const r of pending) {
+        const minutes = Math.max(0, Math.floor((now - r.at) / 60000));
+        if (r.state === "accepted") {
+          waits.push(
+            `${one.name} が${String(minutes)}分前の依頼を受け取って作っています。二重に作らないため、答えを待ってください。届いた答えを組み込んで確かめるのは、社内でできます。`,
+          );
+          continue;
+        }
+        if (
+          minutes < 30 &&
+          (r.state === "claimed" ||
+            r.state === "unknown" ||
+            ((r.state === "draft" || r.state === "waiting") && !seat))
+        ) {
+          waits.push(
+            `${one.name} への${String(minutes)}分前の依頼が、まだ受け取られていません。30分たっても受け取られなければ、社内で実装できます。それまで重ねて頼まず、待ってください。`,
+          );
+          continue;
+        }
+        withdraw.push(r.id);
+        reason ||=
+          r.state === "expired"
+            ? "依頼の期限が切れた"
+            : minutes >= 30
+              ? "頼んで30分たっても受け取られない"
+              : seat.replace(/。$/u, "");
+      }
+      const latest = theirs.at(-1);
+      if (
+        !reason &&
+        !pending.length &&
+        latest?.state === "refused" &&
+        now - latest.at < 86400000
+      )
+        reason = `断られた（${latest.error.replace(/。$/u, "") || "理由なし"}）`;
+      if (!reason && seat) reason = seat.replace(/。$/u, "");
+      if (reason) why.push(`${one.name}: ${reason}`);
+      else usable.push(one.name);
+    }
+    if (waits.length) return { refused: waits.join("\n") };
+    if (usable.length)
+      return {
+        refused: `実装は、空いている ${usable.join("・")} に先に頼んでください（list_colleagues で確かめ、talk_to_colleague か assign_work）。dot と Duet の両方とも使えないときだけ、社内の社員が実装します。`,
+      };
+    return {
+      note: implementers.length
+        ? `（OpenCEO: dot と Duet が使えないので、社内で実装します。${why.join("、")}。${withdraw.length ? "まだ受け取られていない先の依頼は取り下げ、あとから答えが来ても使いません。" : ""}）`
+        : "（OpenCEO: 同じ部屋に dot も Duet もいないので、社内で実装します）",
+      withdraw,
+    };
   }
 
   /** The words for whoever takes a card on: what was asked, where it stands. */
@@ -11810,6 +11959,19 @@ export class CompanyService {
    * owner's approvals like any other; this returns once it has started.
    */
   async assignWork(token: unknown, body: unknown): Promise<ColleagueAnswer> {
+    const said = { note: "" };
+    const answer = await this.assignWorkOnce(token, body, said);
+    // Why one of ours implements, when dot and Duet could not (ADR 0213).
+    return answer.answered && said.note
+      ? { ...answer, reply: `${said.note}${answer.reply}` }
+      : answer;
+  }
+
+  private async assignWorkOnce(
+    token: unknown,
+    body: unknown,
+    said: { note: string },
+  ): Promise<ColleagueAnswer> {
     const caller = await this.requireEmployee(await this.requireCaller(token));
     const fields = (body ?? {}) as Record<string, unknown>;
     const name =
@@ -11880,13 +12042,26 @@ export class CompanyService {
       { text: fields["request"] },
       MAX_EMPLOYEE_REQUEST,
     ).text;
+    // Implementation: dot or Duet first, and us when neither can (ADR 0213).
+    const gate = await this.implementationGate(caller, colleague, asked, card);
+    if ("refused" in gate)
+      return { answered: false, reply: "", reason: gate.refused };
     if (
-      !isOutside(colleague.tool) &&
-      (implementationRequest(asked) ||
-        (card && implementationRequest(card.said))) &&
-      (await this.delegates())
+      gate.withdraw.length &&
+      !(await this.outside.serial(() =>
+        this.outside.conversations.withdraw(
+          gate.withdraw,
+          "社内の社員が引き取ったので取り下げました。",
+        ),
+      ))
     )
-      return { answered: false, reply: "", reason: delegation };
+      return {
+        answered: false,
+        reply: "",
+        reason:
+          "dot か Duet が、たったいま先の依頼を受け取りました。二重に作らないため、答えを待ってください。",
+      };
+    said.note = gate.note;
     const request = card ? await this.handoffRequest(card, asked) : asked;
     // Asked by the owner in the conversation this comes from: the owner's
     // words are the work's approval, within their scope (ADR 0098). Work

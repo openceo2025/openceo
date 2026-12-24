@@ -51,7 +51,7 @@ import { sensitive } from "./outside.ts";
 import { ServiceRefusal } from "./refusal.ts";
 
 export const delegation =
-  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。以下の実装禁止は他の標準指示より優先します。コーディング等の実装は自分でせず、list_colleagues で同じ部屋の ChatGPT dot か Claude Duet 本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使って依頼してください。Duet の下書き用には実データや固有名詞を除き、入力・期待する結果・必要なテストを短い一文にします。例は「公開用実装：整数を加算する関数を実装」や「公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください」または「公開用動作確認：43+17」の形にします。窓口の許可範囲外と返されたら、パスや実データを含めずに自分で仕様を切り出してください。確認待ちなら重ねて依頼しません。秘密、承認、別室の情報は渡しません。両方とも不可なら理由を報告し、勝手に代行したり別の実装担当へ回したりしません。\n";
+  "会社の共通指示（以前の作業指示より優先）: 自分で考え、計画し、レビューしてください。資料作成・調査・企画など通常業務は従来の権限で自分や同僚に assign_work できます。実装（コーディング）の決まりは次の5つで、他の標準指示より優先します（ADR 0213）。1. 同じ部屋の ChatGPT dot か Claude Duet が空いていれば、先に本人に頼みます。list_colleagues で本人を確認し、正確な名前で talk_to_colleague（name, message）または権限があれば assign_work（name, project, request）を使います。Duet の下書き用には実データや固有名詞を除き、入力・期待する結果・必要なテストを短い一文にします。例は「公開用実装：整数を加算する関数を実装」や「公開用実装：TypeScriptで、空の配列なら0を返し、その他は数値の合計を返す関数をテスト付きで実装してください」または「公開用動作確認：43+17」の形にします。窓口の許可範囲外と返されたら、パスや実データを含めずに自分で仕様を切り出してください。確認待ちなら重ねて依頼しません。2. 両方とも使えないとき（満杯・使用中・残高切れ・未接続・断られた・期限切れ・頼んで30分たっても受け取られない）は、社長に聞き直さず、通常の社員が実装します。assign_work で自分か同僚に回すと、OpenCEO が両方とも使えないことを確かめて受け付けます。空いていれば断られるので、先に本人に頼んでください。3. dot や Duet が書いたコードをプロジェクトに組み込み、動作を確かめるのは、いつでも通常の社員がしてかまいません。4. 社長が名指しで実装を頼んだ社員は、いつでも実装してかまいません。5. 頼んだ仕事を通常の社員が引き取るときは、先の依頼を取り下げるか終わったと確かめ、二重に作りません。まだ受け取られていない依頼は OpenCEO が取り下げ、受け取られて作業中の依頼があれば引き取りを断ります。秘密、承認、別室の情報は渡しません。公開・送信・支払い・削除の承認と、社員ごとの権限は変わりません。\n";
 
 const guideStop = {
   unregistered: "先にこの席のDuet専用窓口を登録してください。",
@@ -449,6 +449,71 @@ export class Conversations {
       },
       (await this.read()).jobs,
     );
+  }
+  /**
+   * Whether a new request to this outside employee could go now, or why
+   * not, with the requests in `except` left out (ADR 0213): an employee's
+   * own waiting request does not make the seat look taken to them.
+   */
+  async readiness(p: HiredEmployee, except: readonly string[] = []) {
+    if (!agency(p.agency)) return "派遣元が違います。";
+    const data = await this.read();
+    const jobs = data.jobs.filter((j) => !except.includes(j.id));
+    const target = {
+      agency: p.agency,
+      employeeId: p.id,
+      room: p.room ?? DEFAULT_ROOM,
+      destination: this.manual
+        ? p.id
+        : (this.observations.get(p.agency)?.destination ?? ""),
+    };
+    if (!this.manual) return this.check(target, jobs);
+    const desk = data.desks?.find((d) => same(d, target));
+    if (!desk) return "本人の会話の席が登録されていません（未接続）。";
+    return this.seatProblem({ ...data, jobs }, target);
+  }
+  /** The requests to outside employees as they stand now (ADR 0213). */
+  async requests() {
+    const now = this.now().toISOString();
+    return (await this.read()).jobs.map((j) => ({
+      id: j.id,
+      employeeId: j.employeeId,
+      state:
+        j.deadline <= now && (j.state === "draft" || j.state === "waiting")
+          ? ("expired" as const)
+          : j.deadline <= now &&
+              (j.state === "claimed" || j.state === "accepted")
+            ? ("unknown" as const)
+            : j.state,
+      error: j.error ?? "",
+    }));
+  }
+  /**
+   * Takes back requests an employee of ours takes on (ADR 0213), all or
+   * none: none when any of them is answered, or taken and still in time.
+   * An answer that comes later for one taken back is not used.
+   */
+  async withdraw(ids: readonly string[], reason: string) {
+    if (!ids.length) return true;
+    const data = await this.read();
+    const now = this.now().toISOString();
+    const jobs = ids.map((id) => data.jobs.find((j) => j.id === id));
+    if (
+      jobs.some(
+        (j) =>
+          !j ||
+          j.state === "answered" ||
+          (j.state === "accepted" && j.deadline > now),
+      )
+    )
+      return false;
+    for (const j of jobs)
+      if (j && j.state !== "refused") {
+        refuse(j, reason);
+        delete j.recorded;
+      }
+    await this.save(data);
+    return true;
   }
   private check(target: Target, jobs: Job[], except?: string) {
     const o = this.observations.get(target.agency),
@@ -1377,6 +1442,31 @@ export class Conversations {
   // A separate adapter for the local owner. It never accepts a destination
   // token, source, timestamp, instruction or arbitrary result state from HTTP.
   private async draftProblem(data: Ledger, target: Target, t: TurnView) {
+    const problem = this.seatProblem(data, target);
+    if (problem) return problem;
+    const now = this.now().getTime();
+    for (const j of this.current(data, target, now)) {
+      const previous = await this.store.turn(j.id);
+      if (
+        j.employeeId === target.employeeId &&
+        previous?.from === t.from &&
+        previous?.said === t.said
+      )
+        return "同じ依頼が確認・回答待ちです。";
+    }
+    return "";
+  }
+  private current(data: Ledger, target: Target, now: number) {
+    return data.jobs.filter(
+      (j) =>
+        j.agency === target.agency &&
+        j.state !== "answered" &&
+        j.state !== "refused" &&
+        (j.state !== "draft" || Date.parse(j.deadline) > now),
+    );
+  }
+  // What keeps an owner desk from a new request, whatever it says.
+  private seatProblem(data: Ledger, target: Target) {
     if (data.desks?.some((d) => d.agency === target.agency && !same(d, target)))
       return "この席には本人の会話がありません。";
     const owner = data.desks?.find((x) => same(x, target));
@@ -1394,13 +1484,7 @@ export class Conversations {
       const reason = dedicatedRefusal(o, now);
       if (reason) return reason;
     }
-    const current = data.jobs.filter(
-      (j) =>
-        j.agency === target.agency &&
-        j.state !== "answered" &&
-        j.state !== "refused" &&
-        (j.state !== "draft" || Date.parse(j.deadline) > now),
-    );
+    const current = this.current(data, target, now);
     if (this.reservations(o, current) >= 5 && target.agency === "chatgpt-dot")
       return "dot は予約を含め最大5体です。";
     if (
@@ -1410,15 +1494,6 @@ export class Conversations {
       return "Duet の専用枠を使用中です。";
     if (current.length >= 10)
       return "確認待ちの上限です。社長の確認を待ってください。";
-    for (const j of current) {
-      const previous = await this.store.turn(j.id);
-      if (
-        j.employeeId === target.employeeId &&
-        previous?.from === t.from &&
-        previous?.said === t.said
-      )
-        return "同じ依頼が確認・回答待ちです。";
-    }
     return "";
   }
   private reservations(o: Observation | undefined, jobs: Job[]) {
@@ -2315,6 +2390,29 @@ export function implementationRequest(text: string) {
     );
   return /(?:実装(?:して|する|を頼|をお願|願|せよ|してください|依頼|作業|$)|コーディング(?:して|する|を|$)|(?:ソース)?コード(?:を|の)?(?:書|直|変更|修正|追加|生成|作成)|(?:不具合|バグ)(?:を|の)?(?:直|修正)|(?:機能|プログラム)(?:を|の)?(?:作成|追加|開発)|\b(?:implement|write code|fix (?:a |the )?bug|coding)\b)/iu.test(
     words.trim(),
+  );
+}
+// Bringing what an outside employee wrote into the project, and checking
+// that it works, is ours to do at any time (ADR 0213). Like the detector
+// above, it reads words and can be wrong either way.
+export function integrationRequest(
+  text: string,
+  names: readonly string[] = [],
+) {
+  const words = text.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const theirs = names
+    .map((name) => name.normalize("NFKC").trim())
+    .filter(Boolean)
+    .some((name) => words.includes(name));
+  return (
+    (theirs ||
+      /(?:ドット|デュエット|\bdot\b|\bduet\b|外の社員|本人)/iu.test(words)) &&
+    /(?:書いた|作った|返した|渡した|届いた|回答|答え|成果|コード|差分|パッチ)/u.test(
+      words,
+    ) &&
+    /(?:組み込|取り込|統合|反映|マージ|動作(?:を)?(?:確|検)|動くか|確かめ|検証|テストを(?:通|走|実行))/u.test(
+      words,
+    )
   );
 }
 interface OwnerDesk extends Target {

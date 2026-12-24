@@ -775,9 +775,11 @@ test("normal research, planning and documents remain assignable after switching 
   });
   const assign = (name: string, request: string) =>
     service.assignWork(token, { name, project: project.id, request });
+  // dot is free, so it is asked first (ADR 0213).
+  await service.conversationPort().observe(observation(f));
   assert.match(
     (await assign(worker.name, "コードを書いて実装して")).reason,
-    /本人/u,
+    /空いている そと に先に頼んで/u,
   );
   assert.equal(bridge.started.length, 0);
   const work = await assign(
@@ -2983,3 +2985,336 @@ test("Duet display record survives restart but cannot be written on a stopped or
     false,
   );
 });
+
+// ADR 0213: implementation goes to a free dot or Duet first, and to one of
+// ours when neither can take it.
+async function implementTeam(f: Fixture) {
+  const { service, store } = f;
+  await service.setConversations({ on: true });
+  const { asker, token } = await colleague(f);
+  const hireOurs = (name: string, look: string) =>
+    service.hire({ name, look, agency: "anthropic-plan", tool: "claude-code" });
+  const kai = await hireOurs("カイ", "look-c");
+  const haru = await hireOurs("ハル", "look-d");
+  await service.saveTeams({
+    basedOn: "",
+    teams: [
+      {
+        name: "開発",
+        members: [asker.id, kai.id, haru.id],
+        leaders: [asker.id],
+      },
+    ],
+  });
+  const folder = join(f.mailbox, "..", "project");
+  await mkdir(folder);
+  const project = await store.addProject({
+    name: "sample",
+    folder,
+    atlasCard: "sample",
+  });
+  let elapsed = 0;
+  const port = service.conversationPort();
+  return {
+    asker,
+    kai,
+    haru,
+    token,
+    project,
+    port,
+    /** An observation taken now. */
+    fresh(values: Record<string, unknown> = {}) {
+      return {
+        ...observation(
+          f,
+          new Date(Date.parse("2026-01-01T00:00:00Z") + elapsed).toISOString(),
+        ),
+        ...values,
+      };
+    },
+    later(ms: number) {
+      elapsed += ms;
+      f.advance(ms);
+    },
+    assign(name: string, request: string, extra: Record<string, unknown> = {}) {
+      return service.assignWork(token, {
+        name,
+        project: project.id,
+        request,
+        ...extra,
+      });
+    },
+    ask(message: string) {
+      return service.askColleague(token, { name: f.worker.name, message });
+    },
+    /** The owner, talking to Sora now. */
+    async owner(said: string) {
+      elapsed += 1;
+      f.advance(1);
+      await store.saveTurn({
+        id: `owner-${String(elapsed)}`,
+        employeeId: asker.id,
+        said,
+        startedAt: new Date(
+          Date.parse("2026-01-01T00:00:00Z") + elapsed,
+        ).toISOString(),
+        finishedAt: null,
+        status: "running",
+        reply: "",
+        error: "",
+        runId: null,
+      });
+    },
+  };
+}
+
+outsideTest("ADR 0213 rule 1: a free dot or Duet is asked first", async (f) => {
+  const team = await implementTeam(f);
+  await team.port.observe(team.fresh());
+  const got = await team.assign("カイ", "コードを書いて実装して");
+  assert.equal(got.answered, false);
+  assert.match(got.reason, /空いている そと に先に頼んで/u);
+  assert.equal(f.bridge.started.length, 0);
+  // Planning and research about code stay ours.
+  const plan = await team.assign(
+    "カイ",
+    "実装方法を調査し、企画資料を作成して",
+  );
+  assert.ok(plan.answered, plan.reason);
+  assert.doesNotMatch(plan.reply, /社内で実装/u);
+});
+
+test("ADR 0213 rule 2: dot not connected or full leaves it to us, without asking the owner", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  const unconnected = await team.assign("カイ", "コードを書いて実装して");
+  assert.ok(unconnected.answered, unconnected.reason);
+  assert.match(
+    unconnected.reply,
+    /^（OpenCEO: dot と Duet が使えないので、社内で実装します。そと: 本人の会話が未接続/u,
+  );
+  await f.service.idle();
+  const agent = {
+    state: "running" as const,
+    model: null,
+    theme: null,
+    requestId: null,
+  };
+  await team.port.observe(
+    team.fresh({ agents: Array.from({ length: 5 }, () => agent) }),
+  );
+  const full = await team.assign("ハル", "別の関数を実装して");
+  assert.ok(full.answered, full.reason);
+  assert.match(full.reply, /そと: dot は予約を含め全体で最大5体です/u);
+  assert.equal((await team.port.status()).jobs.length, 0, "nothing was sent");
+});
+
+test("ADR 0213 rule 2: Duet in use, out of credit or past its offer leaves it to us", async (t) => {
+  const f = await fixture("claude-duet");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  const o = team.fresh();
+  for (const [dedicated, why] of [
+    [{ ...o.dedicated, remaining: 0 }, /残が0/u],
+    [{ ...o.dedicated, expiresAt: o.at }, /期限が切れて/u],
+  ] as const) {
+    await team.port.observe({ ...o, dedicated });
+    const got = await team.assign("カイ", "コードを書いて実装して");
+    assert.ok(got.answered, got.reason);
+    assert.match(got.reply, why);
+    await f.service.idle();
+  }
+  // In use by somebody else's request: the owner's own.
+  await team.port.observe(o);
+  assert.equal(
+    (await f.service.talk(f.worker.id, { text: "相談" })).turn.status,
+    "completed",
+  );
+  const busy = await team.assign("ハル", "別の関数を実装して");
+  assert.ok(busy.answered, busy.reason);
+  assert.match(busy.reply, /使用中/u);
+});
+
+test("ADR 0213 rules 2 and 5: refused, expired or untaken for 30 minutes; taking on never builds twice", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  await team.port.observe(team.fresh());
+  const target = team.fresh();
+
+  // Refused by dot.
+  await team.ask("加算の関数を実装して");
+  const first = await team.port.claim(target);
+  assert.ok(first);
+  await team.port.result({ ...first, state: "refused" });
+  const refused = await team.assign("カイ", "加算の関数を実装して");
+  assert.ok(refused.answered, refused.reason);
+  assert.match(refused.reply, /そと: 断られた/u);
+  await f.service.idle();
+
+  // Handed over, not taken: wait under 30 minutes, take it back after.
+  await team.port.observe(team.fresh());
+  await team.ask("減算の関数を実装して");
+  const second = await team.port.claim(team.fresh());
+  assert.ok(second);
+  team.later(10 * 60000);
+  await team.port.observe(team.fresh());
+  const early = await team.assign("カイ", "減算の関数を実装して");
+  assert.equal(early.answered, false);
+  assert.match(early.reason, /10分前の依頼が、まだ受け取られていません/u);
+  team.later(21 * 60000);
+  await team.port.observe(team.fresh());
+  const late = await team.assign("カイ", "減算の関数を実装して");
+  assert.ok(late.answered, late.reason);
+  assert.match(late.reply, /頼んで30分たっても受け取られない/u);
+  assert.match(late.reply, /取り下げ/u);
+  const withdrawn = (await team.port.status()).jobs.find(
+    (j) => j.id === second.id,
+  );
+  assert.equal(withdrawn?.state, "refused");
+  assert.match(withdrawn?.error ?? "", /社内の社員が引き取った/u);
+  // An answer that comes later is not used.
+  assert.equal(await team.port.result({ ...second, state: "accepted" }), false);
+  assert.equal(
+    await team.port.result({ ...second, state: "answered", answer: "遅い" }),
+    false,
+  );
+  await f.service.idle();
+
+  // Never handed over, past its deadline.
+  await team.port.observe(team.fresh());
+  await team.ask("乗算の関数を実装して");
+  team.later(2 * 60000);
+  await team.port.observe(team.fresh());
+  const expired = await team.assign("ハル", "乗算の関数を実装して");
+  assert.ok(expired.answered, expired.reason);
+  assert.match(expired.reply, /期限/u);
+  await f.service.idle();
+
+  // Taken and being built: we wait, and bring in what comes back.
+  await team.port.observe(team.fresh());
+  await team.ask("除算の関数を実装して");
+  const third = await team.port.claim(team.fresh());
+  assert.ok(third);
+  await team.port.result({ ...third, state: "accepted" });
+  const building = await team.assign("カイ", "除算の関数を実装して");
+  assert.equal(building.answered, false);
+  assert.match(building.reason, /受け取って作っています.*答えを待って/u);
+  assert.equal(
+    await team.port.result({
+      ...third,
+      state: "answered",
+      answer: "できました",
+    }),
+    true,
+  );
+  await team.port.observe(team.fresh());
+  assert.match(
+    (await team.assign("カイ", "次の関数を実装して")).reason,
+    /空いている そと/u,
+    "dot answered, so it is asked first again",
+  );
+});
+
+test("ADR 0213 rule 3: bringing their code in and checking it is always ours", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  await team.port.observe(team.fresh());
+  for (const request of [
+    "そとが書いたコードをプロジェクトに組み込んで、動作を確かめて",
+    "ドットの回答のコードを取り込んで、テストを通して実装を仕上げて",
+  ]) {
+    const got = await team.assign("カイ", request);
+    assert.ok(got.answered, got.reason);
+    assert.doesNotMatch(got.reply, /社内で実装/u);
+    await f.service.idle();
+  }
+  assert.match(
+    (await team.assign("カイ", "新しい関数を実装して")).reason,
+    /空いている/u,
+  );
+});
+
+outsideTest(
+  "ADR 0213 rule 4: whom the owner named implements, even with dot or Duet free",
+  async (f) => {
+    const team = await implementTeam(f);
+    await team.port.observe(team.fresh());
+    await team.owner("カイにこの機能を実装させて");
+    const named = await team.assign("カイ", "この機能を実装して");
+    assert.ok(named.answered, named.reason);
+    await f.service.idle();
+    await team.owner("この関数を実装して");
+    const self = await team.assign("ソラ", "この関数を実装して");
+    assert.ok(self.answered, self.reason);
+    await team.owner("ドットかデュエットにこの関数の実装を頼んで");
+    assert.match(
+      (await team.assign("ソラ", "この関数を実装して")).reason,
+      /空いている/u,
+    );
+    await team.owner("資料を読んでおいて");
+    assert.match(
+      (await team.assign("ハル", "この関数を実装して")).reason,
+      /空いている/u,
+      "the owner named nobody to implement",
+    );
+  },
+);
+
+test("ADR 0213: a stopped colleague's implementation card is handed on by the same rule", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  await f.store.saveCompanyRecord("handoffs", {
+    handoffs: [
+      {
+        id: "card-1",
+        employeeId: team.kai.id,
+        turnId: "stopped-turn",
+        at: "2026-01-01T00:00:00.000Z",
+        reason: "limit",
+        said: "加算の関数を実装して",
+        projectId: team.project.id,
+        commits: [],
+        left: [],
+        last: "",
+      },
+    ],
+  });
+  await team.port.observe(team.fresh());
+  const free = await team.assign("ハル", "続きをお願いします", {
+    handoff: "card-1",
+  });
+  assert.equal(free.answered, false);
+  assert.match(free.reason, /空いている そと/u);
+  // dot is not seen any more: the card goes to one of ours, once.
+  team.later(2 * 60000);
+  const taken = await team.assign("ハル", "続きをお願いします", {
+    handoff: "card-1",
+  });
+  assert.ok(taken.answered, taken.reason);
+  assert.match(taken.reply, /そと: 観測が古いか不明です/u);
+  const cards = (await f.store.companyRecord("handoffs")) as {
+    handoffs: { takenBy?: string }[];
+  };
+  assert.equal(cards.handoffs[0]?.takenBy, team.haru.id);
+});
+
+for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
+  test(`ADR 0213: ${agency} on the owner's desk counts only once its seat is registered`, async (t) => {
+    const f = await fixture(agency, true);
+    t.after(f.close);
+    const team = await implementTeam(f);
+    const none = await team.assign("カイ", "コードを書いて実装して");
+    assert.ok(none.answered, none.reason);
+    assert.match(none.reply, /席が登録されていません（未接続）/u);
+    await f.service.idle();
+    await manualDesk(f).observe();
+    assert.match(
+      (await team.assign("ハル", "別の関数を実装して")).reason,
+      /空いている そと/u,
+    );
+  });
+}
