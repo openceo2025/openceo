@@ -15051,6 +15051,72 @@
         "limit.test.ts and the CO-226 cases of service.test.ts pass with a fake bridge, a fixed clock and a temporary store; no provider or live company is used by the tests.",
         "The pure functions were drafted by an outside agent from a specification without repository access, reviewed, and retyped here for the repository's compiler options."
       ]
+    },
+    {
+      "id": "CO-227",
+      "status": "done",
+      "priority": 431,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-name-pattern=CO-227 packages/integrations/company/src/service.test.ts packages/integrations/company/src/outside-service.test.ts"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-227"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0109-schedules-posting-permission-and-the-panel.md",
+        "docs/decisions/0110-the-owners-notes-of-11-02-to-11-05.md",
+        "docs/decisions/0212-a-one-off-that-could-not-start-is-tried-again.md"
+      ],
+      "title": "A one-off schedule that could not be started is kept and tried again",
+      "allowed_paths": [
+        "docs/decisions/0212-a-one-off-that-could-not-start-is-tried-again.md",
+        "docs/decisions/README.md",
+        "packages/integrations/company/src/records.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/service.test.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-226"],
+      "outcome": "A one-off schedule, a stopped turn's resume among them, that fails before its turn is kept stays under the same id and is tried again after 2 to 30 minutes, eight times in all; what is let go leaves one line with the reason in the company's conversation instead of vanishing.",
+      "scope": [
+        "Schedule.starts, the count of failed starts",
+        "TurnAsk.onKept, called just before accept keeps the turn: nothing is tried again after it",
+        "sayScheduled returns what came of it, and sayDueSchedules moves, drops or passes on the schedule in its one edit"
+      ],
+      "non_goals": [
+        "No retry of a repeat, of a one-off to an outside employee, or of a turn that was kept and then failed",
+        "No change to what waits while its employee is on leave, resting or out of credit",
+        "No change to when the due schedules are written back"
+      ],
+      "invariants": ["INV-018"],
+      "acceptance_criteria": [
+        "With the bridge away at first, the one-off starts once when it is back and leaves one turn",
+        "The waits are 2, 4, 8, 16, 30, 30 and 30 minutes, and the eighth failure drops it with one line",
+        "A failure at or after keeping the turn is never tried again, even when its line cannot be written",
+        "Taking back, pausing or moving the schedule, while it waits or while a start is failing, stands",
+        "A repeat goes on to its next time, and a one-off to an outside employee is dropped, each with one line"
+      ],
+      "evidence": [
+        "The CO-227 cases of service.test.ts and outside-service.test.ts pass with fake bridges, fixed clocks and temporary stores; no provider or live company is used by the tests.",
+        "The one resume known to have vanished left no reason, so that this is what happened to it is likely and not confirmed."
+      ]
     }
   ]
 }

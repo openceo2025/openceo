@@ -731,6 +731,18 @@ const WORK_STEP_KINDS: ReadonlySet<string> = new Set([
 const WORK_CAP_TRIES = 5;
 /** Minutes until it is tried when nobody knows when the plan comes back. */
 const RESUME_RETRY_MINUTES = 15;
+/** How many times a one-off schedule is tried before it is let go (ADR 0212). */
+const START_TRIES = 8;
+/** The longest wait between those tries; they begin at two minutes. */
+const START_WAIT_MINUTES = 30;
+
+/**
+ * What came of saying a schedule (ADR 0212): said, or kept for somebody busy;
+ * or not started, and whether trying again could start it twice.
+ */
+type SaidSchedule =
+  | { readonly start: "started" }
+  | { readonly start: "again" | "never"; readonly reason: string };
 
 export class CompanyService {
   private readonly publicationReviews: PublicationReviews | undefined;
@@ -4750,6 +4762,7 @@ export class CompanyService {
           : {}),
       });
     }
+    ask.onKept?.();
     await this.store.saveTurn(base);
     return heard;
   }
@@ -10738,7 +10751,8 @@ export class CompanyService {
    * can be; somebody gone has theirs dropped. A repeat moves on to its next
    * time (ADR 0109): times missed while OpenCEO was off are done once, if
    * the newest is no older than `catchUpMs`, and otherwise passed over with
-   * a line in the company's conversation.
+   * a line in the company's conversation. A one-off that could not be started
+   * is kept and tried again a little later (ADR 0212).
    */
   async runDueSchedules(): Promise<number> {
     if (this.schedulesRunning) return 0;
@@ -10762,6 +10776,8 @@ export class CompanyService {
     const after = new Map<string, Schedule | null>();
     // Late ones put off to their cheaper hours, said once then (ADR 0164).
     const putOff: Schedule[] = [];
+    // One-offs that could not be started, to be tried again (ADR 0212).
+    const again = new Map<string, { at: string; starts: number }>();
     let said = 0;
     for (const one of due) {
       const profile = await this.store.employee(one.employeeId);
@@ -10833,12 +10849,44 @@ export class CompanyService {
           continue;
         }
       }
-      await this.sayScheduled(profile, one);
+      const outcome = await this.sayScheduled(profile, one);
       said += 1;
+      if (outcome.start === "started") continue;
+      const starts = (one.starts ?? 0) + 1;
+      if (!one.repeat && outcome.start === "again" && starts < START_TRIES) {
+        const wait = Math.min(START_WAIT_MINUTES, 2 ** starts);
+        again.set(one.id, {
+          at: new Date(this.now().getTime() + wait * 60_000).toISOString(),
+          starts,
+        });
+        continue;
+      }
+      // A line that cannot be written must not keep what has been said due.
+      await this.store
+        .appendLog({
+          from: OPENCEO_SPEAKER,
+          to: profile.id,
+          text: this.notStartedText(profile, one, next, outcome),
+        })
+        .catch(async (error: unknown) => {
+          await this.store.diagnose(error).catch(() => undefined);
+        });
     }
     // Read again: what was set, stopped or taken back meanwhile stays so.
     await this.editSchedules((all) => [
       ...all.flatMap((one) => {
+        const retry = again.get(one.id);
+        if (retry) {
+          // Only its time and count move on, and not a time set meanwhile.
+          const was = due.find((before) => before.id === one.id)?.at;
+          return [
+            {
+              ...one,
+              starts: retry.starts,
+              at: one.at === was ? retry.at : one.at,
+            },
+          ];
+        }
         if (!after.has(one.id)) return [one];
         const next = after.get(one.id);
         return next && !one.pausedBy ? [next] : next ? [one] : [];
@@ -10870,11 +10918,33 @@ export class CompanyService {
     return { latest, next };
   }
 
+  /** What the company's conversation says of a schedule not started (ADR 0212). */
+  private notStartedText(
+    profile: HiredEmployee,
+    schedule: Schedule,
+    next: Schedule | null,
+    outcome: { readonly start: "again" | "never"; readonly reason: string },
+  ): string {
+    const zone = schedule.timeZone ?? this.timeZone;
+    const clock = (one: Schedule) => clockIn(new Date(one.at), zone);
+    const why = `理由: ${outcome.reason.replace(/。$/u, "")}`;
+    const then = next ? `。次は ${clock(next)}` : "";
+    // Not the words themselves: they may be what could not be passed on.
+    if (isOutside(profile.tool))
+      return `（${clock(schedule)} の予約を、${profile.name}に渡せませんでした。二重に届くおそれがあるので、やり直しません。${why}${then}）`;
+    const named = `「${schedule.text.slice(0, 60)}」`;
+    if (schedule.repeat)
+      return `（繰り返しの予定を始められませんでした: ${repeatText(schedule.repeat)}${named}。${why}${then}）`;
+    return outcome.start === "again"
+      ? `（予約していたことを${String(START_TRIES)}回試しても始められなかったので、やめました: ${named}。${why}。続けるときは、${profile.name}に話しかけてください）`
+      : `（予約していたことを始める途中で失敗しました。二重に始めないように、やり直しません: ${named}。${why}。始まっていなければ、${profile.name}に話しかけてください）`;
+  }
+
   /** Says one schedule: as a conversation, or as work in its project. */
   private async sayScheduled(
     profile: HiredEmployee,
     schedule: Schedule,
-  ): Promise<void> {
+  ): Promise<SaidSchedule> {
     const resume = resumeOf(schedule.resume);
     const resumed = resume ? await this.store.turn(resume.turnId) : null;
     const source: TurnSource = resumed
@@ -10918,22 +10988,42 @@ export class CompanyService {
         resume,
         source,
       );
-      return;
+      return { start: "started" };
     }
-    await this.startTurn(profile, {
-      explicitRequest: schedule.by === OWNER,
-      said: words,
-      source,
-      ...(work ? { work } : {}),
-      ...(granted ? { granted } : {}),
-      ...(resume
-        ? {
-            resume,
-            company: true,
-            ...(resume.reportTo ? { reportTo: resume.reportTo } : {}),
-          }
-        : {}),
-    }).catch(() => undefined);
+    const outside = isOutside(profile.tool);
+    let kept = false;
+    try {
+      // Before a turn is made of it: a one-off is tried again when Mind Atlas
+      // is not up yet, instead of ending as a turn that failed (ADR 0212).
+      if (!schedule.repeat && !outside) {
+        const reach = await this.reach(profile, true);
+        if (!reach.ok) throw new ServiceRefusal(reach.reason, 409);
+      }
+      await this.startTurn(profile, {
+        explicitRequest: schedule.by === OWNER,
+        said: words,
+        source,
+        onKept: () => {
+          kept = true;
+        },
+        ...(work ? { work } : {}),
+        ...(granted ? { granted } : {}),
+        ...(resume
+          ? {
+              resume,
+              company: true,
+              ...(resume.reportTo ? { reportTo: resume.reportTo } : {}),
+            }
+          : {}),
+      });
+      return { start: "started" };
+    } catch (error) {
+      await this.store.diagnose(error).catch(() => undefined);
+      return {
+        start: kept || outside ? "never" : "again",
+        reason: describe(error),
+      };
+    }
   }
 
   /** Whether somebody is in the middle of a run. */
@@ -13708,6 +13798,11 @@ interface TurnAsk {
   readonly resume?: Resume;
   /** OpenCEO asks the secretary to sort for the owner (ADR 0171). */
   readonly sorting?: boolean;
+  /**
+   * Called just before the turn is kept: a failure after it may have left a
+   * turn, so the same words are not said again (ADR 0212).
+   */
+  readonly onKept?: () => void;
 }
 
 /** How many of the work since a conversation it is told of (ADR 0112). */

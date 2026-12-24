@@ -30,7 +30,7 @@ import { CompanyService, ServiceRefusal, ownersOwnTurn } from "./service.ts";
 import { budgetsFrom } from "./ledger.ts";
 import type { ProviderMetric } from "./usage.ts";
 import { CompanyStore, writeJson } from "./store.ts";
-import type { Schedule } from "./records.ts";
+import { isSchedule, type Schedule } from "./records.ts";
 import type { WorktreePort } from "./handoff.ts";
 import type { TurnView } from "./types.ts";
 import { attentionCalls } from "./attention.ts";
@@ -7906,6 +7906,312 @@ test("an employee schedules words for later; they are said then, as the owner's"
     bridge.release();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+/** Somebody with one schedule due at once, and what the log says of it. */
+async function dueCompany(extra: Partial<Schedule> = {}) {
+  const start = "2026-10-18T00:00:00.000Z";
+  let clock = Date.parse(start);
+  const app = await heldCompany({}, () => new Date(clock));
+  const nao = await app.service.hire({ ...hireSora, name: "ナオ" });
+  await app.store.saveSchedules([
+    {
+      id: "due",
+      employeeId: nao.id,
+      at: start,
+      text: "ケイの作業が終わったか見る",
+      by: nao.id,
+      createdAt: start,
+      ...extra,
+    },
+  ]);
+  return {
+    ...app,
+    nao,
+    minutes: (count: number) => {
+      clock += count * 60_000;
+    },
+    due: async () => (await app.store.schedules())[0],
+    turns: async () => (await app.store.turnsOf(nao.id)).length,
+    /** The lines OpenCEO wrote about a schedule it could not start. */
+    lines: async () =>
+      (await app.store.companyLog())
+        .map((one) => one.text)
+        .filter((text) =>
+          /始められ(?:ません|なかった)|始める途中で失敗/u.test(text),
+        ),
+    cleanup: async () => {
+      app.bridge.release();
+      await app.service.idle();
+      await rm(app.dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("CO-227 a one-off that cannot start yet is kept, and starts once when it can", async () => {
+  const app = await dueCompany();
+  try {
+    app.bridge.unreachable = true;
+    assert.equal(await app.service.runDueSchedules(), 1);
+    // No turn that failed: the same schedule, two minutes on.
+    assert.equal(await app.turns(), 0);
+    const kept = await app.due();
+    assert.equal(kept?.id, "due");
+    assert.equal(kept?.at, "2026-10-18T00:02:00.000Z");
+    assert.equal(kept?.starts, 1);
+    assert.deepEqual(await app.lines(), []);
+
+    app.bridge.unreachable = false;
+    app.minutes(1);
+    assert.equal(await app.service.runDueSchedules(), 0, "not before its time");
+    app.minutes(1);
+    assert.equal(await app.service.runDueSchedules(), 1);
+    assert.equal(app.bridge.started.length, 1);
+    assert.equal(await app.turns(), 1);
+    assert.equal(await app.due(), undefined);
+    app.bridge.release();
+    await app.service.idle();
+    app.minutes(60);
+    assert.equal(await app.service.runDueSchedules(), 0);
+    assert.equal(app.bridge.started.length, 1);
+    assert.deepEqual(await app.lines(), []);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-227 a stopped turn's resume that cannot start keeps what it carries on", async () => {
+  const resume = { turnId: "00000000-0000-4000-8000-000000000001", tries: 1 };
+  const app = await dueCompany({ by: "openceo", resume });
+  try {
+    app.bridge.unreachable = true;
+    assert.equal(await app.service.runDueSchedules(), 1);
+    assert.deepEqual((await app.due())?.resume, resume);
+    app.bridge.unreachable = false;
+    app.minutes(2);
+    assert.equal(await app.service.runDueSchedules(), 1);
+    const turn = await app.store.latestTurn(app.nao.id);
+    assert.equal(turn?.resumeOf, resume.turnId);
+    assert.equal(turn?.resumes, 1);
+    assert.equal(await app.due(), undefined);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-227 the waits double up to 30 minutes, and the eighth failure lets it go with one line", async () => {
+  const app = await dueCompany();
+  const diagnosed: unknown[] = [];
+  app.store.diagnose = async (error) => void diagnosed.push(error);
+  try {
+    app.bridge.unreachable = true;
+    for (const [index, wait] of [2, 4, 8, 16, 30, 30, 30].entries()) {
+      const before = Date.parse((await app.due())?.at ?? "");
+      assert.equal(await app.service.runDueSchedules(), 1);
+      const kept = await app.due();
+      assert.equal(kept?.starts, index + 1);
+      assert.equal(Date.parse(kept?.at ?? "") - before, wait * 60_000);
+      assert.deepEqual(await app.lines(), []);
+      app.minutes(wait);
+    }
+    assert.equal(await app.service.runDueSchedules(), 1);
+    assert.equal(await app.due(), undefined);
+    const lines = await app.lines();
+    assert.equal(lines.length, 1);
+    assert.match(
+      lines[0] ?? "",
+      /8回試しても.*ケイの作業が終わったか見る.*理由: connect ECONNREFUSED/su,
+    );
+    app.minutes(60);
+    assert.equal(await app.service.runDueSchedules(), 0);
+    assert.equal(await app.turns(), 0);
+    // Each failure is in the diagnostics.
+    assert.equal(diagnosed.length, 8);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-227 a failure before the turn is kept is tried again; one after it never is", async (t) => {
+  const app = await dueCompany();
+  try {
+    const memory = t.mock.method(app.store, "remember", () =>
+      Promise.reject(new Error("記憶に書けません")),
+    );
+    assert.equal(await app.service.runDueSchedules(), 1);
+    assert.equal((await app.due())?.starts, 1);
+    assert.deepEqual(await app.lines(), []);
+    memory.mock.restore();
+
+    // The turn was kept, or half kept: saying it again could say it twice.
+    const save = app.store.saveTurn.bind(app.store);
+    const turns = t.mock.method(
+      app.store,
+      "saveTurn",
+      async (one: TurnView) => {
+        await save(one);
+        throw new Error("保存の途中で失敗");
+      },
+    );
+    app.minutes(2);
+    assert.equal(await app.service.runDueSchedules(), 1);
+    turns.mock.restore();
+    assert.equal(await app.due(), undefined);
+    assert.equal(await app.turns(), 1);
+    const lines = await app.lines();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0] ?? "", /やり直しません.*保存の途中で失敗/su);
+    app.minutes(60);
+    assert.equal(await app.service.runDueSchedules(), 0);
+    assert.equal(app.bridge.started.length, 0);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-227 a start that failed after the turn was kept is not said again even when its line cannot be written", async (t) => {
+  const app = await dueCompany();
+  try {
+    const save = app.store.saveTurn.bind(app.store);
+    const turns = t.mock.method(
+      app.store,
+      "saveTurn",
+      async (one: TurnView) => {
+        // From here on the log cannot be written either.
+        t.mock.method(app.store, "appendLog", () =>
+          Promise.reject(new Error("空きがありません")),
+        );
+        await save(one);
+        throw new Error("保存の途中で失敗");
+      },
+    );
+    assert.equal(await app.service.runDueSchedules(), 1);
+    assert.equal(turns.mock.callCount(), 1);
+    t.mock.restoreAll();
+    assert.equal(await app.due(), undefined);
+    app.minutes(60);
+    assert.equal(await app.service.runDueSchedules(), 0);
+    assert.equal(await app.turns(), 1);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-227 taken back or stopped while it waits, a schedule does not start", async () => {
+  for (const what of ["cancel", "pause"] as const) {
+    const app = await dueCompany();
+    try {
+      app.bridge.unreachable = true;
+      assert.equal(await app.service.runDueSchedules(), 1);
+      if (what === "cancel") await app.service.cancelSchedule({ id: "due" });
+      else await app.service.pauseSchedule({ id: "due" });
+      app.bridge.unreachable = false;
+      app.minutes(60);
+      assert.equal(await app.service.runDueSchedules(), 0);
+      assert.equal(app.bridge.started.length, 0);
+      const left = await app.due();
+      if (what === "cancel") assert.equal(left, undefined);
+      else {
+        assert.equal(left?.pausedBy, "owner");
+        // Started again by the owner, it is said.
+        await app.service.pauseSchedule({ id: "due", paused: false });
+        assert.equal(await app.service.runDueSchedules(), 1);
+        assert.equal(app.bridge.started.length, 1);
+      }
+    } finally {
+      await app.cleanup();
+    }
+  }
+});
+
+test("CO-227 what changes while a start is failing is not written over", async () => {
+  for (const what of ["cancel", "pause", "move"] as const) {
+    const app = await dueCompany();
+    try {
+      const later = "2026-10-18T09:00:00.000Z";
+      let changed = false;
+      app.bridge.capabilities = async () => {
+        if (!changed) {
+          changed = true;
+          if (what === "cancel")
+            await app.service.cancelSchedule({ id: "due" });
+          else if (what === "pause")
+            await app.service.pauseSchedule({ id: "due" });
+          else
+            await app.store.saveSchedules(
+              (await app.store.schedules()).map((one) => ({
+                ...one,
+                at: later,
+              })),
+            );
+        }
+        throw new Error("connect ECONNREFUSED");
+      };
+      assert.equal(await app.service.runDueSchedules(), 1);
+      const left = await app.due();
+      if (what === "cancel") assert.equal(left, undefined);
+      if (what === "pause") assert.equal(left?.pausedBy, "owner");
+      if (what === "move") {
+        assert.equal(left?.at, later);
+        assert.equal(left?.starts, 1);
+      }
+    } finally {
+      await app.cleanup();
+    }
+  }
+});
+
+test("CO-227 a repeat that could not start goes on to its next time, with one line", async () => {
+  const app = await dueCompany({
+    repeat: { every: "day", time: "09:00" },
+    timeZone: "Asia/Tokyo",
+  });
+  try {
+    app.store.remember = () => Promise.reject(new Error("記憶に書けません"));
+    assert.equal(await app.service.runDueSchedules(), 1);
+    const next = await app.due();
+    assert.equal(next?.at, "2026-10-19T00:00:00.000Z");
+    assert.equal(next?.starts, undefined);
+    const lines = await app.lines();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0] ?? "", /記憶に書けません。次は .*09:00/su);
+    app.minutes(60);
+    assert.equal(await app.service.runDueSchedules(), 0);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-227 somebody busy has a due one-off kept in the queue, as before", async () => {
+  const app = await dueCompany();
+  try {
+    await app.service.talk(app.nao.id, { text: "いまの仕事" });
+    app.bridge.unreachable = true;
+    assert.equal(await app.service.runDueSchedules(), 1);
+    assert.equal(await app.due(), undefined);
+    assert.equal((await app.store.queue()).length, 1);
+    assert.deepEqual(await app.lines(), []);
+    // Not said when the talk ends: that run would be held open.
+    await app.store.saveQueue([]);
+    app.bridge.unreachable = false;
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-227 the count of failed starts is read back, and anything else there is not a schedule", () => {
+  const one = {
+    id: "due",
+    employeeId: "nao",
+    at: "",
+    text: "",
+    by: "",
+    createdAt: "",
+  };
+  assert.equal(isSchedule(one), true);
+  assert.equal(isSchedule({ ...one, starts: 7 }), true);
+  for (const starts of [-1, 1.5, "1", null])
+    assert.equal(isSchedule({ ...one, starts }), false);
 });
 
 test("the owner takes a schedule back", async () => {

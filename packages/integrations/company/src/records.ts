@@ -295,6 +295,8 @@ export interface Schedule {
    * (ADR 0164); absent for the way before.
    */
   readonly ifLate?: IfLate;
+  /** How many times a one-off could not be started so far (ADR 0212). */
+  readonly starts?: number;
 }
 
 export function isSchedule(value: unknown): value is Schedule {
@@ -310,7 +312,9 @@ export function isSchedule(value: unknown): value is Schedule {
     ) &&
     (one["granted"] === undefined || grantOf(one["granted"]) !== undefined) &&
     (one["resume"] === undefined || resumeOf(one["resume"]) !== undefined) &&
-    (one["ifLate"] === undefined || isIfLate(one["ifLate"]))
+    (one["ifLate"] === undefined || isIfLate(one["ifLate"])) &&
+    (one["starts"] === undefined ||
+      (Number.isInteger(one["starts"]) && Number(one["starts"]) >= 0))
   );
 }
 

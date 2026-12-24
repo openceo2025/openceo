@@ -412,6 +412,37 @@ outsideTest(
   },
 );
 
+outsideTest(
+  "CO-227 a one-off that could not be passed outside is not tried again",
+  async (f) => {
+    const { service, store, mailbox, worker } = f;
+    const at = "2026-01-01T00:00:00.000Z";
+    // Not the owner's own request, so it may not go outside.
+    await store.saveSchedules([
+      {
+        id: "due",
+        employeeId: worker.id,
+        at,
+        text: "渡せない言葉",
+        by: worker.id,
+        createdAt: at,
+      },
+    ]);
+    assert.equal(await service.runDueSchedules(), 1);
+    assert.deepEqual(await store.schedules(), []);
+    assert.deepEqual(await readdir(join(mailbox, "inbox")), []);
+    const lines = (await store.companyLog()).filter((one) =>
+      /やり直しません/u.test(one.text),
+    );
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]?.text ?? "", /理由: 外の社員には個別に依頼/u);
+    assert.doesNotMatch(lines[0]?.text ?? "", /渡せない言葉/u);
+    f.advance();
+    assert.equal(await service.runDueSchedules(), 0);
+    assert.deepEqual(await store.turnsOf(worker.id), []);
+  },
+);
+
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 function observation(f: Fixture, at = "2026-01-01T00:00:00Z") {
   return {
