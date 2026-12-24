@@ -75,6 +75,7 @@ import {
   lastRoomRow,
   roomExtraOf,
 } from "./limits.ts";
+import { parseLimitReset, restAfterLimit as restUntil } from "./limit.ts";
 import {
   attentionCalls,
   drivesThePc,
@@ -5435,8 +5436,11 @@ export class CompanyService {
     if (!note) return null;
     if (note.window === LIMIT_HIT_WINDOW) {
       // No figure will ever confirm it: one more try once the rest is over,
-      // and a failure puts them back (ADR 0161).
-      if (note.until > nowIso) return { until: note.until };
+      // and a failure puts them back (ADR 0161). The limit may be one
+      // model's, so another model ends the rest at once (ADR 0211).
+      const sameModel =
+        note.model === undefined || note.model === profile.model;
+      if (sameModel && note.until > nowIso) return { until: note.until };
       await this.store.clearRestingNote(profile.id);
       return null;
     }
@@ -5498,18 +5502,30 @@ export class CompanyService {
    * show): to bed for a while, so the words queued for them do not each start
    * a turn that fails at once (seen 2026-12-08: four in 22 seconds). The
    * windows' own report, when it comes, takes over; otherwise one more try
-   * once the rest is over (ADR 0161).
+   * once the rest is over (ADR 0161). When the notice says when the limit
+   * resets, the rest lasts until then rather than a while (ADR 0211).
    */
-  private async restAfterLimit(profile: HiredEmployee): Promise<void> {
+  private async restAfterLimit(
+    profile: HiredEmployee,
+    notice: string,
+  ): Promise<void> {
     if (profile.agency !== "anthropic-plan" && profile.agency !== "openai-plan")
       return;
     if ((await this.restingOf(profile)) !== null) return;
     const now = this.now();
+    const rest = restUntil({
+      resetAt: parseLimitReset(notice, now),
+      now,
+      fallbackMs: REST_RECHECK_MS,
+      marginMs: 0,
+    });
     await this.store.saveRestingNote(profile.id, {
       window: LIMIT_HIT_WINDOW,
-      until: new Date(now.getTime() + REST_RECHECK_MS).toISOString(),
+      until: rest.until,
       at: now.toISOString(),
       checks: 0,
+      ...(rest.countsAsTry ? {} : { known: true }),
+      model: profile.model,
     });
   }
 
@@ -6439,7 +6455,7 @@ export class CompanyService {
       // The plan ran out: ask Mind Atlas for the windows now, so whoever it
       // is goes to sleep at once rather than at the next minute (ADR 0076).
       this.metrics = null;
-      await this.restAfterLimit(profile);
+      await this.restAfterLimit(profile, description?.error || reply);
     }
     const nothingSpent =
       usage === null || !Number(usage["totalTokens"] ?? usage["outputTokens"]);
@@ -6965,8 +6981,16 @@ export class CompanyService {
     const conversation = !turn.from && !turn.system;
     if (!carried && !turn.projectId && !conversation) return null;
     if (turn.retrospective || turn.noticeId) return null;
-    const tries = (turn.resumes ?? 0) + 1;
     const now = this.now();
+    const resting = await this.restingOf(profile);
+    const note = await this.store.restingNote(profile.id);
+    const limitHit = note?.window === LIMIT_HIT_WINDOW;
+    // Waiting until the time the limit's notice gave is not a failed try at
+    // guessing it, so it does not use one up (ADR 0211).
+    const told = limitHit && note.known === true && resting !== null;
+    const tries = told
+      ? Math.max(1, turn.resumes ?? 0)
+      : (turn.resumes ?? 0) + 1;
     if (tries > RESUME_TRIES) {
       await this.store.appendLog({
         from: OPENCEO_SPEAKER,
@@ -6975,10 +6999,8 @@ export class CompanyService {
       });
       return null;
     }
-    const resting = await this.restingOf(profile);
     // A rest nobody can confirm says nothing of when the plan comes back.
-    const guessed =
-      (await this.store.restingNote(profile.id))?.window === LIMIT_HIT_WINDOW;
+    const guessed = limitHit && !told;
     const until = resting?.until && !guessed ? Date.parse(resting.until) : NaN;
     // A minute after the plan comes back; not knowing when, a while later,
     // longer each time.

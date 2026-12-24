@@ -151,6 +151,10 @@ export interface RestNote {
   readonly at: string;
   /** How many times, after `until`, the window could not be confirmed. */
   readonly checks: number;
+  /** `until` is the time the limit's own notice gave (ADR 0211). */
+  readonly known?: boolean;
+  /** The model the limit stopped: another one may work now (ADR 0211). */
+  readonly model?: string;
 }
 
 /** Something said to somebody busy, to be said when they are free. */
@@ -488,7 +492,9 @@ export function isRestNote(value: unknown): value is RestNote {
     typeof one["at"] === "string" &&
     typeof one["checks"] === "number" &&
     Number.isInteger(one["checks"]) &&
-    one["checks"] >= 0
+    one["checks"] >= 0 &&
+    (one["known"] === undefined || typeof one["known"] === "boolean") &&
+    (one["model"] === undefined || typeof one["model"] === "string")
   );
 }
 

@@ -3634,6 +3634,8 @@ async function settledTurn(
 }
 
 const LIMIT_ERROR = "You've hit your session limit · resets 6pm (Asia/Tokyo)";
+/** The same with no time to read: nobody knows when it ends. */
+const LIMIT_ERROR_NO_TIME = "You've hit your session limit";
 
 async function limitCompany(bridge: LimitBridge) {
   const dir = await mkdtemp(join(tmpdir(), "openceo-company-"));
@@ -3673,7 +3675,7 @@ test("a plan limit the windows do not show still puts them to bed, so queued wor
   // The 5-hour and weekly windows read room: the limit was one model's.
   bridge.windows = claudeWindows(100);
   bridge.events = [{ kind: "lifecycle", status: "failed" }];
-  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR_NO_TIME };
   const app = await limitCompany(bridge);
   try {
     const kai = await app.service.hire({ ...hireSora, name: "カイ" });
@@ -3683,6 +3685,7 @@ test("a plan limit the windows do not show still puts them to bed, so queued wor
     const note = await app.store.restingNote(kai.id);
     assert.equal(note?.window, "plan-limit-hit");
     assert.equal(note?.until, "2026-10-19T12:15:00.000Z");
+    assert.equal(note?.known, undefined);
     assert.deepEqual((await app.service.view()).employees[0]?.resting, {
       until: "2026-10-19T12:15:00.000Z",
     });
@@ -3696,6 +3699,141 @@ test("a plan limit the windows do not show still puts them to bed, so queued wor
     app.advance(16 * 60_000);
     assert.equal((await app.service.view()).employees[0]?.resting, undefined);
     assert.equal(await app.store.restingNote(kai.id), null);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+/** Runs the resume that is due, and waits for the one its stop keeps. */
+async function stopAgain(
+  app: Awaited<ReturnType<typeof limitCompany>>,
+  employeeId: string,
+): Promise<Schedule | undefined> {
+  const [due] = await app.store.schedules();
+  assert.equal(await app.service.runDueSchedules(), 1);
+  await settledTurn(
+    app.store,
+    employeeId,
+    (one) => one.status === "failed" && one.resumes === due?.resume?.tries,
+  );
+  await app.service.idle();
+  const all = await app.store.schedules();
+  assert.equal(all.length, 1);
+  assert.notEqual(all[0]?.id, due?.id);
+  return all[0];
+}
+
+test("CO-226 a limit whose notice says when it resets is a rest until then, and waiting for it uses up no try", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+  const app = await limitCompany(bridge);
+  try {
+    const kai = await app.service.hire({ ...hireSora, name: "カイ" });
+    const first = await app.service.talk(kai.id, { text: "調べて" });
+    await first.done;
+    const note = await app.store.restingNote(kai.id);
+    assert.equal(note?.window, "plan-limit-hit");
+    // 6pm in Tokyo has gone by today (it is 9pm): tomorrow's.
+    assert.equal(note?.until, "2026-10-20T09:00:00.000Z");
+    assert.equal(note?.known, true);
+    let [resume] = await app.store.schedules();
+    assert.equal(resume?.at, "2026-10-20T09:01:00.000Z");
+    assert.equal(resume?.resume?.tries, 1);
+
+    // Not woken after 15 minutes to fail once more.
+    app.advance(16 * 60_000);
+    assert.deepEqual((await app.service.view()).employees[0]?.resting, {
+      until: "2026-10-20T09:00:00.000Z",
+    });
+    assert.equal(await app.service.runDueSchedules(), 0);
+    assert.equal(bridge.started.length, 1);
+
+    // Up once it has passed. The same limit again, day after day, never
+    // reaches the number of tries at which it is left to the owner.
+    app.advance(20 * 60 * 60_000 + 46 * 60_000);
+    assert.equal((await app.service.view()).employees[0]?.resting, undefined);
+    for (let day = 21; day <= 27; day += 1) {
+      resume = await stopAgain(app, kai.id);
+      assert.equal(resume?.at, `2026-10-${String(day)}T09:01:00.000Z`);
+      assert.equal(resume?.resume?.tries, 1);
+      app.advance(24 * 60 * 60_000);
+    }
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-226 a limit with no time to read is guessed at as before, and each guess is a try", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR_NO_TIME };
+  const app = await limitCompany(bridge);
+  try {
+    const kai = await app.service.hire({ ...hireSora, name: "カイ" });
+    const first = await app.service.talk(kai.id, { text: "調べて" });
+    await first.done;
+    const [resume] = await app.store.schedules();
+    assert.equal(resume?.at, "2026-10-19T12:15:00.000Z");
+    assert.equal(resume?.resume?.tries, 1);
+    app.advance(16 * 60_000);
+    const next = await stopAgain(app, kai.id);
+    assert.equal(next?.at, "2026-10-19T12:46:00.000Z");
+    assert.equal(next?.resume?.tries, 2);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-226 the window's own report goes before the time in the notice", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+  bridge.emptyAfter = claudeWindows(0, "2026-10-19T18:00:00.000Z");
+  const app = await limitCompany(bridge);
+  try {
+    const kai = await app.service.hire({ ...hireSora, name: "カイ" });
+    const first = await app.service.talk(kai.id, { text: "調べて" });
+    await first.done;
+    const note = await app.store.restingNote(kai.id);
+    assert.equal(note?.window, "claude-plan-seven-day");
+    assert.equal(note?.until, "2026-10-19T18:00:00.000Z");
+    assert.equal(note?.known, undefined);
+  } finally {
+    await app.cleanup();
+  }
+});
+
+test("CO-226 another model ends a limit's rest at once; a note without a model lasts as before", async () => {
+  const bridge = new LimitBridge();
+  bridge.windows = claudeWindows(100);
+  bridge.events = [{ kind: "lifecycle", status: "failed" }];
+  bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+  const app = await limitCompany(bridge);
+  try {
+    const kai = await app.service.hire({ ...hireSora, name: "カイ" });
+    const first = await app.service.talk(kai.id, { text: "調べて" });
+    await first.done;
+    const note = await app.store.restingNote(kai.id);
+    assert.equal(note?.model, kai.model);
+    assert.ok((await app.service.view()).employees[0]?.resting);
+    await app.store.updateProfile(kai.id, { model: "another-model" });
+    assert.equal((await app.service.view()).employees[0]?.resting, undefined);
+    assert.equal(await app.store.restingNote(kai.id), null);
+
+    // One kept before the model was: nothing says it was another's.
+    await app.store.saveRestingNote(kai.id, {
+      window: "plan-limit-hit",
+      until: "2026-10-19T12:15:00.000Z",
+      at: "2026-10-19T12:00:00.000Z",
+      checks: 0,
+    });
+    assert.deepEqual((await app.service.view()).employees[0]?.resting, {
+      until: "2026-10-19T12:15:00.000Z",
+    });
   } finally {
     await app.cleanup();
   }
@@ -5099,7 +5237,7 @@ test("after RESUME_TRIES stops in a row, it is left to the owner (ADR 0110)", as
   try {
     const sora = await app.service.hire(hireSora);
     bridge.events = [{ kind: "lifecycle", status: "failed" }];
-    bridge.final = { status: "failed", text: "", error: LIMIT_ERROR };
+    bridge.final = { status: "failed", text: "", error: LIMIT_ERROR_NO_TIME };
     // Nobody says when the window comes back.
     const first = await app.service.talk(sora.id, { text: "調べて" });
     await first.done;

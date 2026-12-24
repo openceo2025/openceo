@@ -14984,6 +14984,73 @@
         "Before the change, three focused regressions reproduced the unavailable no-request operation. Afterward six Python tests, 14 guide and R10 tests (including real Windows OCR with synthetic PNGs only), and ten owner-panel/relay regressions passed.",
         "Synthetic tests cover no request and zero, an untouched draft, busy transfers and current observations at start and write, moved/absent employees, paused/expired and wrong seats, mixed input rejection and an outdated private binding. No real account, browser, office or external service was used."
       ]
+    },
+    {
+      "id": "CO-226",
+      "status": "done",
+      "priority": 430,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-name-pattern=CO-226 packages/integrations/company/src/limit.test.ts packages/integrations/company/src/service.test.ts"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-226"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0110-the-owners-notes-of-11-02-to-11-05.md",
+        "docs/decisions/0161-who-used-the-plan-and-a-limit-the-windows-hide.md",
+        "docs/decisions/0211-a-rest-until-the-limit-says-it-resets.md"
+      ],
+      "title": "Somebody a plan's limit stopped rests until the time the notice gives",
+      "allowed_paths": [
+        "docs/decisions/0211-a-rest-until-the-limit-says-it-resets.md",
+        "docs/decisions/README.md",
+        "packages/integrations/company/src/limit.ts",
+        "packages/integrations/company/src/limit.test.ts",
+        "packages/integrations/company/src/records.ts",
+        "packages/integrations/company/src/service.ts",
+        "packages/integrations/company/src/service.test.ts",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-149"],
+      "outcome": "When the notice of a plan's limit says when it resets, the employee rests until then and the stopped turn is carried on a minute later, without using up one of the five tries after which it is left to the owner.",
+      "scope": [
+        "parseLimitReset and restAfterLimit in limit.ts, pure and independent of the PC's time zone",
+        "RestNote may say that its time is known and which model stopped; notes without either are read as before",
+        "restAfterLimit, restingOf and resumeFor in service.ts use them"
+      ],
+      "non_goals": [
+        "No notice to somebody else when the leader cannot work, and no shared out-of-credit mark",
+        "No earlier time for a kept resume when the model changes",
+        "No change when the notice has no time that can be read, or when a usage window reads empty"
+      ],
+      "invariants": ["INV-018"],
+      "acceptance_criteria": [
+        "A notice with a time gives a rest until that time and a resume one minute after it, with tries kept at 1 however many times the same limit stops it",
+        "A notice without one gives the 15-minute rest and the growing, counted resumes as before",
+        "An empty usage window goes before the notice's time",
+        "Another model ends the rest at once; a note without a model does not"
+      ],
+      "evidence": [
+        "Two existing tests that used a notice with a time to stand for an unknown one failed with the change and now use a notice without a time; their expectations are unchanged.",
+        "limit.test.ts and the CO-226 cases of service.test.ts pass with a fake bridge, a fixed clock and a temporary store; no provider or live company is used by the tests.",
+        "The pure functions were drafted by an outside agent from a specification without repository access, reviewed, and retyped here for the repository's compiler options."
+      ]
     }
   ]
 }
