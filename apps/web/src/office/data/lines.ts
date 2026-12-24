@@ -1329,6 +1329,9 @@ export const LINES = {
       label: "失敗して止まっている",
       say: "失敗しました。勝手にやり直さず、指示を待っています。",
     },
+    native_request_result: { label: "依頼結果を確認" },
+    native_request_failed: { label: "依頼の受付に失敗" },
+    native_request_unknown: { label: "依頼の結果不明・再送禁止" },
     starting: {
       label: "取りかかっている",
       say: "いま始めたところです。まだ具体的な作業には入っていません。",

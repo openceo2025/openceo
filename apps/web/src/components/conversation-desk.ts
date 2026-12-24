@@ -202,7 +202,7 @@ const guideResult: Record<
   NonNullable<NonNullable<Panel["duetGuide"]>["last"]>,
   string
 > = {
-  running: "このPCで単発確認を開始しました。Gmailへの送信ではありません。",
+  running: "このPCで依頼別の確認中です。Gmailへの送信ではありません。",
   "display-only": "専用枠の額を表示用に記録しました。依頼は変更していません。",
   "display-busy":
     "表示額は更新していません。依頼別の確認・受け渡し・照合の終了後に更新してください。",
@@ -210,7 +210,7 @@ const guideResult: Record<
     "確認額を表示用に記録。Gmailの認可を使っていないので依頼は未取得です。",
   "held-daily": "表示用に記録。24時間枠を確認できず、依頼は保留です。",
   refused:
-    "専用枠の確認で受付できませんでした。履歴の該当IDで理由を確認してください。",
+    "確認した依頼は受付できませんでした。履歴の該当IDで理由を確認してください。",
   cancelled: "確認を取り消しました。",
   unavailable:
     "確認画面を開けなかったか、ローカルでの読み取りを完了できませんでした。",
@@ -230,9 +230,9 @@ export function guidePresentation(guide?: Panel["duetGuide"], display = false) {
               "窓口と依頼の状態を確認できません。"),
         outcome:
           display && guide.last === "running"
-            ? "このPCで表示専用の確認を開始しました。依頼は受け取りません。"
+            ? "このPCで表示専用の確認中です。依頼は受け取りません。"
             : display && guide.last === "changed"
-              ? "窓口か確認時刻が変わったため、額を更新しませんでした。"
+              ? "額が更新されたかは未確認です。窓口の状態と右欄の確認時刻を照合してください。"
               : display && guide.last === "incomplete"
                 ? "登録先・公式表示・時刻を確認できず、額を更新しませんでした。"
                 : guide.last
@@ -251,17 +251,20 @@ function inFlight(job: WindowItem) {
 export function windowLabel(job: WindowItem, screen: QuotaWindow | null) {
   if (screen && job.state === "refused" && refusalLabel(job.error))
     return refusalLabel(job.error);
-  if (inFlight(job))
-    return job.visual === "created"
-      ? "依頼下書き作成済み・返信照合待ち"
-      : "下書き作成未確認・再発行禁止";
+  if (inFlight(job)) {
+    const what =
+      job.visual === "created"
+        ? "依頼下書き作成済み・返信照合待ち"
+        : "下書き作成未確認・再発行禁止";
+    return job.state === "unknown" ? what + "・結果不明・再送禁止" : what;
+  }
   if (job.state === "answered") return "回答あり（未検証）";
   if (screen && job.state === "draft")
     return !screen.live
-      ? "窓口停止中・受付対象は再開時に確認"
+      ? "この依頼は未送信・窓口の状態を確認"
       : job.screenEligible
         ? "窓口の受付対象・受取待ち"
-        : "窓口の対象外・未送信";
+        : "この依頼は窓口の対象外・未送信";
   return states[job.state] ?? unknown;
 }
 export function screenStatus(
@@ -289,7 +292,7 @@ export function screenStatus(
   if (items.some((j) => j.state === "draft" && j.screenEligible))
     return "受付対象あり。接続担当の本人・専用枠確認待ちです。まだ渡していません。";
   if (items.some((j) => j.state === "draft"))
-    return "窓口の対象外です。許可範囲と依頼文を確認してください。";
+    return "窓口の対象外の依頼があります。「依頼と返事」で該当する依頼を確認してください。";
   return "下書き窓口は待機中。接続担当の操作が必要です。";
 }
 export function windowSummary(
@@ -464,7 +467,8 @@ export function mountConversationDesk(
     readError = el("p"),
     note = el("p"),
     actions = el("div"),
-    jobs = el("div");
+    jobs = el("div"),
+    guides = el("div");
   let ageTimer = 0,
     markOld = () => {};
   const feedback = deskFeedback(readError, note);
@@ -479,7 +483,17 @@ export function mountConversationDesk(
   bar.className = "native-bar";
   bar.append(refresh, form);
   const recovery = el("div");
-  root.replaceChildren(readError, status, note, recovery, bar, actions, jobs);
+  guides.hidden = dot;
+  root.replaceChildren(
+    readError,
+    status,
+    guides,
+    note,
+    recovery,
+    bar,
+    actions,
+    jobs,
+  );
   let epoch = 0,
     expires = 0,
     visibleId = "";
@@ -820,14 +834,41 @@ export function mountConversationDesk(
     () => void run("duetRemove", { confirmed: true }),
   );
   windowForm.append(enrollment, freeze, restart, forget);
-  const makeGuide = (label: string, action: string) => ({
-    button: button(label, () => void run(action, { confirmed: true })),
-    hint: el("small"),
-    outcome: el("small"),
-  });
+  const makeGuide = (label: string, action: string) => {
+    const row = el("div"),
+      launch = button(label, () => void run(action, { confirmed: true })),
+      hint = el("small"),
+      outcome = el("small");
+    row.hidden = launch.disabled = true;
+    outcome.setAttribute("role", "status");
+    row.append(launch, hint, outcome);
+    return { row, button: launch, hint, outcome, running: false };
+  };
   const displayGuide = makeGuide("R10で残額の表示だけ更新", "duetDisplayGuide"),
     requestGuide = makeGuide("このPCでR10の確認画面を開く", "duetGuide");
-  if (!dot) actions.append(windowForm);
+  if (!dot) {
+    actions.append(windowForm);
+    guides.append(displayGuide.row, requestGuide.row);
+  }
+  function showGuideOutcome(
+    controls: ReturnType<typeof makeGuide>,
+    message: string,
+  ) {
+    if (controls.outcome.textContent !== message)
+      controls.outcome.textContent = message;
+  }
+  function drawGuide(
+    controls: ReturnType<typeof makeGuide>,
+    projection: Panel["duetGuide"],
+    display = false,
+  ) {
+    const description = guidePresentation(projection, display);
+    controls.row.hidden = !description;
+    controls.button.disabled = description?.disabled ?? true;
+    controls.hint.textContent = description?.hint ?? "";
+    controls.running = projection?.last === "running";
+    showGuideOutcome(controls, description?.outcome ?? "");
+  }
 
   let key = "";
   let replyAfterRefresh: Record<string, unknown> | undefined;
@@ -977,18 +1018,10 @@ export function mountConversationDesk(
       );
       if (p.reason) details.append(el("p", "手渡しについて　" + p.reason));
     } else status.replaceChildren(checked, title, count);
-    if (!dot)
-      for (const [controls, description] of [
-        [displayGuide, guidePresentation(p.duetDisplayGuide, true)],
-        [requestGuide, guidePresentation(p.duetGuide)],
-      ] as const) {
-        if (!description) continue;
-        controls.hint.textContent = description.hint;
-        controls.outcome.hidden = !description.outcome;
-        controls.outcome.textContent = description.outcome;
-        controls.button.disabled = description.disabled;
-        status.append(controls.button, controls.hint, controls.outcome);
-      }
+    if (!dot) {
+      drawGuide(displayGuide, p.duetDisplayGuide, true);
+      drawGuide(requestGuide, p.duetGuide);
+    }
     if (!dot && (!screen || c)) {
       manual.append(
         el(
@@ -1238,9 +1271,17 @@ export function mountConversationDesk(
   }
   async function run(action: string, values: Record<string, unknown> = {}) {
     if (stopped) return;
+    const guide =
+      action === "duetGuide"
+        ? requestGuide
+        : action === "duetDisplayGuide"
+          ? displayGuide
+          : null;
     if (busy) {
       if (action === "reply" && !replyAfterRefresh) replyAfterRefresh = values;
       else if (action === "view") pending = true;
+      else if (guide)
+        showGuideOutcome(guide, "更新中です。終わってから操作してください。");
       else tell("更新中です。終わってから操作してください。");
       return;
     }
@@ -1254,19 +1295,20 @@ export function mountConversationDesk(
       if ("panel" in r && r.panel) {
         draw(r.panel, action === "observe");
         feedback.read();
-        if (action !== "view")
+        // R10 is a live projection, not a sticky action note. A later read
+        // replaces it without clearing copy or delivery warnings.
+        if (action !== "view" && !guide)
           tell(
             action === "reply"
               ? "本人の返信を記録しました。"
-              : action === "duetGuide" || action === "duetDisplayGuide"
-                ? (action === "duetDisplayGuide"
-                    ? guidePresentation(r.panel.duetDisplayGuide, true)
-                    : guidePresentation(r.panel.duetGuide)
-                  )?.outcome ||
-                  "確認画面の結果は未確認です。右欄を更新して確かめてください。"
-                : "更新しました。",
+              : "更新しました。",
           );
         if (action === "observe") form.open = false;
+      } else if (guide) {
+        showGuideOutcome(
+          guide,
+          "確認画面の結果は未確認です。右欄を更新して確かめてください。",
+        );
       }
       if ("copy" in r && r.copy) {
         pending = true;
@@ -1328,18 +1370,26 @@ export function mountConversationDesk(
       if (stopped) return;
       const message = e instanceof Error ? e.message : "更新できません。";
       if (action !== "view") {
-        tell(
-          message +
-            (action === "copy"
-              ? " 送信権の確保は未確認です。再送せずIDを照合してください。"
-              : ""),
-        );
+        if (guide) showGuideOutcome(guide, message);
+        else
+          tell(
+            message +
+              (action === "copy"
+                ? " 送信権の確保は未確認です。再送せずIDを照合してください。"
+                : ""),
+          );
         pending = true;
       } else {
         feedback.read(message);
-        displayGuide.button.disabled = requestGuide.button.disabled = true;
+        for (const controls of [displayGuide, requestGuide]) {
+          controls.button.disabled = true;
+          if (controls.running)
+            showGuideOutcome(controls, "確認画面の現在の状態は未確認です。");
+        }
         markOld();
         if (e instanceof Error && e.name === "ConversationOffline") return;
+        for (const controls of [displayGuide, requestGuide])
+          drawGuide(controls, null);
         clearPacket();
         update?.([]);
         status.textContent = "再確認が必要です";

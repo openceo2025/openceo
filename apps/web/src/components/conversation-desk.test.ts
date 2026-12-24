@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ConversationResponse } from "@openceo/integration-company/client";
+import {
+  stubElement,
+  stubWindow,
+  type StubElement,
+} from "../office/engine/stub-dom.ts";
 import {
   activityRows,
   screenStatus,
   guidePresentation,
+  mountConversationDesk,
   windowSummary,
   windowLabel,
   deskFeedback,
@@ -12,6 +19,245 @@ import {
   usage,
   futureCandidate,
 } from "./conversation-desk.ts";
+
+type DeskPanel = NonNullable<
+  Extract<ConversationResponse, { panel?: unknown }>["panel"]
+>;
+type GuideView = NonNullable<DeskPanel["duetGuide"]>;
+
+test("CO-228 the mounted right pane replaces starts for both R10 buttons without erasing copy warnings", async (t) => {
+  // Match only the DOM operations this pane uses, not a real browser.
+  type Element = StubElement & {
+    open: boolean;
+    id: string;
+    isConnected: boolean;
+    value: string;
+    checked: boolean;
+    onclick?: () => void;
+    onchange?: () => void;
+    querySelector(selector: string): Element | null;
+    querySelectorAll(selector: string): Element[];
+  };
+  function element(tag: string): Element {
+    const node = stubElement(tag);
+    return Object.assign(node, {
+      open: false,
+      id: "",
+      value: "",
+      checked: false,
+      isConnected: true,
+      querySelectorAll(selector: string) {
+        const child = selector.startsWith(":scope > ");
+        const name = (child ? selector.slice(9) : selector).toUpperCase();
+        return (child ? node.children : node.descendants()).filter(
+          (one): one is Element => one.tagName === name,
+        );
+      },
+      querySelector(selector: string) {
+        return this.querySelectorAll(selector)[0] ?? null;
+      },
+    });
+  }
+  let poll = () => {};
+  let cadence = 0;
+  const mock = {
+    document: {
+      createElement: element,
+      addEventListener() {},
+      removeEventListener() {},
+      visibilityState: "visible",
+      hidden: false,
+    },
+    window: {
+      ...stubWindow(),
+      setTimeout: () => 1,
+      clearTimeout() {},
+      clearInterval() {},
+      setInterval(callback: () => void, ms: number) {
+        poll = callback;
+        cadence = ms;
+        return 2;
+      },
+    },
+  };
+  const restore: Array<() => void> = [];
+  let unmount = () => {};
+  t.after(() => {
+    try {
+      unmount();
+    } finally {
+      for (const restoreOne of restore) restoreOne();
+    }
+  });
+  for (const [key, value] of Object.entries(mock)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    restore.push(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const at = "2031-01-01T00:00:00Z",
+    expires = "2099-12-31T00:00:00Z";
+  const ready: GuideView = { state: "ready", last: null };
+  const running: GuideView = { state: "running", last: "running" };
+  const panel: DeskPanel = {
+    duetGuide: ready,
+    duetDisplayGuide: ready,
+    screen: { live: true, usage: null, paused: false, expires },
+    relay: false,
+    automatic: false,
+    restoreStopped: "",
+    continuous: false,
+    paused: false,
+    observed: "",
+    handoffs: [],
+    url: "https://claude.ai/duet",
+    items: [
+      {
+        id: "fixture",
+        body: "公開用の合成依頼",
+        visual: null,
+        screenEligible: true,
+        state: "draft",
+        at,
+        deadline: expires,
+        answer: "",
+        error: "",
+      },
+    ],
+    last: null,
+    active: null,
+    pc: null,
+    reserved: 0,
+    fresh: false,
+    reason: "",
+  };
+  const root = element("div");
+  const calls: string[] = [];
+  let offline = false;
+  unmount = mountConversationDesk(
+    root as unknown as HTMLElement,
+    { agency: "claude-duet", employeeId: "seat", room: "main" },
+    async (request) => {
+      const { action } = request as { action: string };
+      calls.push(action);
+      if (action === "copy") throw new Error("確認できませんでした。");
+      if (action === "view" && offline) {
+        const error = new Error("OpenCEO のサーバーに届きません。");
+        error.name = "ConversationOffline";
+        throw error;
+      }
+      if (action === "duetGuide") panel.duetGuide = running;
+      if (action === "duetDisplayGuide") panel.duetDisplayGuide = running;
+      return { panel };
+    },
+  );
+  const flush = async () =>
+    new Promise<void>((resolve) => setImmediate(resolve));
+  const words = () =>
+    root
+      .descendants()
+      .map((x) => x.textContent)
+      .join("\n");
+  const byText = (tag: string, text: string) => {
+    const node = root
+      .descendants()
+      .find((x) => x.tagName === tag && x.textContent === text);
+    assert.ok(node);
+    return node as Element;
+  };
+  await flush();
+  // An unrelated copy warning must survive an R10 launch and all subsequent reads.
+  const review = root
+    .descendants()
+    .find(
+      (x) => x.tagName === "LABEL" && x.textContent.includes("上記本文とID"),
+    );
+  const checkbox = review?.children[0] as Element;
+  checkbox.checked = true;
+  checkbox.onchange?.();
+  byText("BUTTON", "依頼文をコピー").onclick?.();
+  await flush();
+  assert.match(words(), /送信権の確保は未確認.*再送せず/u);
+
+  byText("BUTTON", "このPCでR10の確認画面を開く").onclick?.();
+  await flush();
+  assert.equal(calls.at(-1), "duetGuide");
+  assert.match(words(), /確認を開始しました|確認中です/u);
+  panel.duetGuide = { ...ready, last: "cancelled" };
+  poll();
+  await flush();
+  assert.match(words(), /確認を取り消しました/u);
+  assert.equal(
+    byText("SMALL", "確認を取り消しました。").getAttribute("role"),
+    "status",
+  );
+  assert.doesNotMatch(words(), /確認を開始しました|で依頼別の確認中/u);
+  assert.match(words(), /送信権の確保は未確認.*再送せず/u);
+
+  byText("BUTTON", "R10で残額の表示だけ更新").onclick?.();
+  await flush();
+  assert.equal(calls.at(-1), "duetDisplayGuide");
+  panel.duetDisplayGuide = { ...ready, last: "display-only" };
+  poll();
+  await flush();
+  assert.match(words(), /表示用に記録しました/u);
+  assert.doesNotMatch(words(), /確認を開始しました|で表示専用の確認中/u);
+
+  byText("BUTTON", "R10で残額の表示だけ更新").onclick?.();
+  await flush();
+  offline = true;
+  poll();
+  await flush();
+  assert.match(words(), /確認画面の現在の状態は未確認/u);
+  assert.doesNotMatch(words(), /で表示専用の確認中/u);
+  offline = false;
+  panel.duetDisplayGuide = { ...ready, last: "unavailable" };
+  poll();
+  await flush();
+  assert.match(words(), /ローカルでの読み取りを完了できませんでした/u);
+  assert.doesNotMatch(
+    words(),
+    /確認画面の現在の状態は未確認|表示用に記録しました/u,
+  );
+  assert.match(words(), /送信権の確保は未確認.*再送せず/u);
+  assert.equal(cadence, 10000);
+});
+
+test("CO-228 the window summary scopes ineligibility to the request and unknown to its ID", () => {
+  const now = Date.parse("2031-01-01T00:00:00Z");
+  const screen = {
+    live: true,
+    paused: false,
+    usage: null,
+    expires: "2031-01-02T00:00:00Z",
+  };
+  const ineligible = {
+    state: "draft",
+    visual: null,
+    screenEligible: false,
+  } as const;
+  assert.match(screenStatus(screen, [ineligible], now), /対象外の依頼/u);
+  assert.match(windowLabel(ineligible, screen), /この依頼.*対象外/u);
+  assert.match(
+    screenStatus({ ...screen, live: false, paused: true }, [ineligible], now),
+    /窓口は停止中/u,
+  );
+  assert.match(
+    screenStatus(
+      screen,
+      [{ ...ineligible, state: "unknown", visual: "created" }],
+      now,
+    ),
+    /結果不明.*再送禁止/u,
+  );
+  assert.match(
+    windowLabel({ ...ineligible, state: "unknown" }, null),
+    /結果不明.*再送禁止/u,
+  );
+});
+
 test("owner parses just the Duet credit line and never assumes a date or amount", () => {
   assert.deepEqual(
     usage(

@@ -15117,6 +15117,67 @@
         "The CO-227 cases of service.test.ts and outside-service.test.ts pass with fake bridges, fixed clocks and temporary stores; no provider or live company is used by the tests.",
         "The one resume known to have vanished left no reason, so that this is what happened to it is likely and not confirmed."
       ]
+    },
+    {
+      "id": "CO-228",
+      "status": "done",
+      "priority": 432,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-concurrency=1 apps/web/src/components/conversation-desk.test.ts apps/web/src/office/engine/company.test.ts"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-228"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0183-desktop-conversation-panel.md",
+        "docs/decisions/0210-duet-r10-display-without-request.md"
+      ],
+      "title": "Keep individual outcomes and the current R10 result distinct from a native seat stopping",
+      "allowed_paths": [
+        "apps/web/src/office/data/lines.ts",
+        "apps/web/src/office/engine/office.ts",
+        "apps/web/src/office/engine/company.test.ts",
+        "apps/web/src/components/conversation-desk.ts",
+        "apps/web/src/components/conversation-desk.test.ts",
+        "docs/development/duet-through-openceo.md",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-225"],
+      "outcome": "Refusing or cancelling an individual request no longer implies that a native Dot or Duet seat has stopped; expired form feedback follows the actual current result.",
+      "scope": [
+        "Display and accessible description of an outside employee in native mode with a per-request terminal turn",
+        "Separate current R10 feedback in the same owner panel from sticky delivery and copy warnings; scope out-of-window explanations to the affected requests"
+      ],
+      "non_goals": [
+        "No new features, permissions, storage, delivery, retry or polling changes",
+        "No live company, window, service or browser use"
+      ],
+      "invariants": ["INV-001", "INV-002", "INV-006"],
+      "acceptance_criteria": [
+        "Native refusal/cancellation or unclassified notice is not a seat-wide failure; known unknown delivery stays visible and forbids resending; genuine and ordinary failures remain visible",
+        "Both modes' start feedback clears or changes on a checked result, cancelled/failed or newly scoped view; server errors and independent no-resend warnings remain intelligible",
+        "The same office and owner panel are exercised with a synthetic DOM and fake records"
+      ],
+      "evidence": [
+        "Five focused regressions failed on the previous display. All 195 component and office checks passed on the revised display, including the real mounting entry points with synthetic records and a DOM stub.",
+        "Refused and cancelled notices, actual work and receipt failures, unknown delivery, both R10 actions, cancellation, completion, a temporary loss of status and failure preserve their distinct meanings. The polling interval, delivery, permissions and recorded state are unchanged. No live browser, office, service or personal data was used."
+      ]
     }
   ]
 }

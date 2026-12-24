@@ -6057,6 +6057,130 @@ for (const [agency, label, recipient] of [
     },
   );
 }
+
+for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
+  test(
+    "CO-228 " +
+      agency +
+      " seat uses the request notice without saying the whole seat has stopped",
+    (t) => {
+      const app = room();
+      t.after(() => app.office.destroy());
+      const receipt = turn({
+        id: "req",
+        reply: "社長の確認待ちの下書きです。未送信・本人未受理です。",
+      });
+      const error =
+        agency === "chatgpt-dot"
+          ? "本人の会話で依頼を拒否しました。"
+          : "社長が下書きを取り消しました。";
+      const result = turn({
+        id: "outside-req",
+        outsideRequestId: receipt.id,
+        runId: null,
+        system: true,
+        status: "failed",
+        error,
+      });
+      const e = employee({
+        tool: "outside",
+        agency,
+        state: "failed",
+        lastTurn: result,
+        questions: [
+          {
+            id: "thread",
+            title: "架空の依頼",
+            source: { origin: "owner" },
+            answers: [
+              { turn: receipt, seen: true, pages: [] },
+              { turn: result, seen: false, pages: [] },
+            ],
+          },
+        ],
+      });
+      app.show({
+        ...company([e], "recorded"),
+        nativeConversations: true,
+        viewer: "pc",
+      });
+      app.office.tap(DESK.x, DESK.y);
+      run(app, 0.2);
+      const visible = app
+        .find("office__labels")
+        .children.filter((el) => !el.hidden);
+      const seat = visible.find((el) =>
+        el.getAttribute("aria-label")?.startsWith(e.name + "："),
+      );
+      assert.ok(seat, "the opened seat must have an accessible description");
+      assert.match(seat.getAttribute("aria-label") ?? "", /依頼結果を確認/u);
+      assert.equal(seat.getAttribute("title"), seat.getAttribute("aria-label"));
+      assert.doesNotMatch(seat.textContent, /失敗して止まっている/u);
+      assert.ok(
+        app.line().includes(error),
+        "the individual result stays in the conversation",
+      );
+      assert.equal(app.office.activityOf(e.id), "native_request_result");
+    },
+  );
+}
+test("CO-228 some failed results really are unknown or work failures and must still warn", (t) => {
+  const app = room();
+  t.after(() => app.office.destroy());
+  const notice = turn({
+    id: "outside-unknown-req",
+    outsideRequestId: "req",
+    status: "failed",
+    error: "送信結果が不明です。再送せず同じIDを照合してください。",
+    system: true,
+  });
+  const e = employee({
+    tool: "outside",
+    agency: "claude-duet",
+    state: "failed",
+    lastTurn: notice,
+  });
+  const show = (one: EmployeeView, native = true) =>
+    app.show({
+      ...company([one], "recorded"),
+      nativeConversations: native,
+      viewer: "pc",
+    });
+  show(e);
+  const clock = { now: 0 };
+  run(app, 0.2, clock);
+  const seat = app
+    .find("office__labels")
+    .children.find(
+      (el) =>
+        !el.hidden && el.getAttribute("aria-label")?.startsWith(e.name + "："),
+    );
+  assert.match(seat?.getAttribute("aria-label") ?? "", /結果不明.*再送禁止/u);
+  app.office.tap(DESK.x, DESK.y);
+  assert.match(app.line(), /送信結果が不明.*再送せず/u);
+  const failed = turn({
+    status: "failed",
+    error: "ローカル処理で失敗しました。",
+    runId: "real-run",
+  });
+  show(employee({ state: "failed", lastTurn: failed }));
+  assert.equal(app.office.activityOf(e.id), "failed");
+  show({ ...e, lastTurn: failed });
+  assert.equal(app.office.activityOf(e.id), "failed");
+  show({
+    ...e,
+    lastTurn: turn({
+      status: "failed",
+      error: "本人への依頼を記録できませんでした。",
+    }),
+  });
+  assert.equal(app.office.activityOf(e.id), "native_request_failed");
+  show(e, false);
+  assert.equal(app.office.activityOf(e.id), "failed");
+  show({ ...e, state: "unavailable", reachable: false, reason: "休止中" });
+  assert.equal(app.office.activityOf(e.id), "unavailable");
+});
+
 test("native seats immediately mount one private panel, suppress legacy instructions and release on close", () => {
   const seen: string[] = [];
   const app = room({

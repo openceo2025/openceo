@@ -3036,11 +3036,38 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     return employee !== null && unreadTurn(employee) !== null;
   };
 
+  function unknownOutsideNotice(turn: TurnView | null) {
+    return Boolean(
+      turn?.outsideRequestId &&
+      turn.id === "outside-unknown-" + turn.outsideRequestId,
+    );
+  }
+
+  /** A failed notification from a native seat is a request outcome, not the state of the window. */
+  function nativeRequestActivity(employee: EmployeeView | null) {
+    if (
+      !companyView?.nativeConversations ||
+      employee?.tool !== "outside" ||
+      (employee.agency !== "chatgpt-dot" &&
+        employee.agency !== "claude-duet") ||
+      employee.state !== "failed"
+    )
+      return null;
+    const turn = employee.lastTurn;
+    if (turn?.runId) return null; // An actual run failure stays a failure.
+    if (unknownOutsideNotice(turn)) return "native_request_unknown";
+    if (turn?.status === "failed" && !turn.outsideRequestId)
+      return "native_request_failed";
+    return "native_request_result";
+  }
+
   /** What somebody is doing, according to the events that arrived. */
-  const activityOf = (employmentId: string): string =>
-    company
-      ? (employeeOf(employmentId)?.state ?? "idle")
-      : (onTheFloor(state.floor, employmentId)?.activity ?? "idle");
+  const activityOf = (employmentId: string): string => {
+    if (!company)
+      return onTheFloor(state.floor, employmentId)?.activity ?? "idle";
+    const employee = employeeOf(employmentId);
+    return nativeRequestActivity(employee) ?? employee?.state ?? "idle";
+  };
 
   /** How many runs somebody is holding. More than one is a busy desk. */
   const loadOf = (employmentId: string): number => {
@@ -4112,15 +4139,20 @@ export function mountOffice(options: MountOptions): OfficeHandle {
           label: "以前の受け箱の履歴",
           body: t.outsideRequestId ? t.reply || t.error : "当時の受付記録",
         };
-      if (result && t.id !== "outside-unknown-" + id) {
+      if (unknownOutsideNotice(t))
+        return {
+          label: "依頼の結果不明（通知時点）",
+          body: t.error || "再送せず、同じ依頼IDで照合してください。",
+        };
+      if (result) {
         if (result.state === "answered" && result.answer)
           return { label: "本人の回答（未検証）", body: result.answer };
         return {
           label: "本人への依頼",
           body:
-            result.windowLabel ||
-            result.error ||
-            "受付状況を確認してください。",
+            [
+              ...new Set([result.windowLabel, result.error].filter(Boolean)),
+            ].join("\n") || "受付状況を確認してください。",
         };
       }
       if (
@@ -9239,6 +9271,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
         (turn.status === "starting" || turn.status === "running")) ||
       // About to start work they took (11/07): said, so nobody asks again.
       employee.startingWork !== undefined ||
+      nativeRequestActivity(employee) === "native_request_unknown" ||
       unreadShown(npc) ||
       employee.approval !== null ||
       employee.fallen ||
@@ -9321,6 +9354,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
     const employee = company && !isCandidate(npc) ? employeeOf(npc.id) : null;
     if (!employee) return "";
     const words = LINES.company.status;
+    const request = nativeRequestActivity(employee);
     const turn = employee.lastTurn;
     const busy =
       turn !== null &&
@@ -9344,24 +9378,28 @@ export function mountOffice(options: MountOptions): OfficeHandle {
                 ? words.working
                 : employee.startingWork
                   ? words.starting
-                  : unreadShown(npc)
-                    ? words.replied
-                    : (employee.pending ?? []).some(
-                          (one) =>
-                            one.kind === "waiting" &&
-                            one.ownerAction &&
-                            !one.stale &&
-                            // Passed by the secretary (ADR 0171).
-                            !one.held,
-                        )
-                      ? words.needsOwner
-                      : // A wait out of date is shown in the talk, not over
-                        // their head (CO-108).
-                        (employee.pending ?? []).some(
-                            (one) => one.kind !== "waiting" || !one.stale,
+                  : request === "native_request_unknown"
+                    ? activityLabel(request)
+                    : unreadShown(npc)
+                      ? words.replied
+                      : (employee.pending ?? []).some(
+                            (one) =>
+                              one.kind === "waiting" &&
+                              one.ownerAction &&
+                              !one.stale &&
+                              // Passed by the secretary (ADR 0171).
+                              !one.held,
                           )
-                        ? words.open
-                        : words.idle;
+                        ? words.needsOwner
+                        : // A wait out of date is shown in the talk, not over
+                          // their head (CO-108).
+                          (employee.pending ?? []).some(
+                              (one) => one.kind !== "waiting" || !one.stale,
+                            )
+                          ? words.open
+                          : request
+                            ? activityLabel(request)
+                            : words.idle;
     return word;
   }
 
@@ -9767,7 +9805,7 @@ export function mountOffice(options: MountOptions): OfficeHandle {
       // The picture is pixels, so the words go with the name for a screen
       // reader and a hover.
       const said = unread
-        ? `${npc.name}：${LINES.company.unreadLabel}`
+        ? `${npc.name}：${LINES.company.unreadLabel}${activity === "native_request_unknown" ? "・" + activityLabel(activity) : ""}`
         : company && isCandidate(npc)
           ? npc.name
           : `${npc.name}：${doingLabel(npc)}`;
