@@ -15245,6 +15245,66 @@
       "evidence": [
         "The ADR 0213 cases of outside-service.test.ts pass with fake connectors, fixed clocks and temporary stores; the earlier refusal test now connects dot first. No provider, live company or outside service is used."
       ]
+    },
+    {
+      "id": "CO-238",
+      "status": "done",
+      "priority": 436,
+      "milestone": "M4",
+      "agent_suitability": "high_effort",
+      "risk": "medium",
+      "external_effects": "forbidden",
+      "verification": [
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "node --test --test-name-pattern=\"ADR 0213\" packages/integrations/company/src/outside-service.test.ts"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run gate"
+        },
+        {
+          "cwd": ".",
+          "network": "forbidden",
+          "command": "corepack pnpm run task:verify CO-238"
+        }
+      ],
+      "blocked_reason": null,
+      "docs_to_read": [
+        "docs/decisions/0213-implementation-falls-back-to-our-employees.md"
+      ],
+      "title": "Take back a request to dot or Duet only when one of ours can take the work, and never build a stopped colleague's request twice",
+      "allowed_paths": [
+        "docs/decisions/0213-implementation-falls-back-to-our-employees.md",
+        "packages/integrations/company/src/conversations.ts",
+        "packages/integrations/company/src/outside-service.test.ts",
+        "packages/integrations/company/src/service.ts",
+        "tasks/backlog.json"
+      ],
+      "depends_on": ["CO-235"],
+      "outcome": "A request OpenCEO took back itself no longer counts as a refusal, so a free dot or Duet is asked first for the next work. A handoff card also looks at what the stopped colleague asked them: it waits while that is built, and is handed on as bringing the answer in once it is there. A request is taken back only after the assignee is known to be able to take the work.",
+      "scope": [
+        "A withdrawn mark on the stored request, read by the implementation gate",
+        "The stopped colleague among the askers for a handoff card",
+        "The withdrawal moved behind the checks of starting a turn"
+      ],
+      "non_goals": [
+        "No change to how words are read as implementation, integration or naming somebody",
+        "No change to how a real refusal or an expiry counts for 24 hours",
+        "No change to approvals or permissions, and no new delivery to dot or Duet"
+      ],
+      "invariants": ["INV-006"],
+      "acceptance_criteria": [
+        "After a withdrawal, different work is refused internally while dot or Duet is free, also after a restart",
+        "A card is refused while dot or Duet builds what the stopped colleague asked for, and once the answer is in unless it is to bring it in",
+        "When the assignee is busy or Mind Atlas cannot be reached, the earlier request stands",
+        "When the run fails to start after the withdrawal, the reply says nobody is building it"
+      ],
+      "evidence": [
+        "The new ADR 0213 cases of outside-service.test.ts failed before the change and pass after it, with fake connectors, fixed clocks and temporary stores. No provider, live company or outside service is used."
+      ]
     }
   ]
 }

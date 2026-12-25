@@ -4738,6 +4738,7 @@ export class CompanyService {
       );
     }
 
+    await ask.beforeKept?.();
     const heard = await this.store.remember(
       profile.id,
       from
@@ -6827,6 +6828,7 @@ export class CompanyService {
    * minutes); and always when it is bringing their code in and checking it,
    * or when the owner named who implements. Taking work on never builds it
    * twice: a request still untaken is taken back, one taken is waited for.
+   * With a card, what the stopped colleague asked them counts as well.
    */
   private async implementationGate(
     caller: HiredEmployee,
@@ -6881,19 +6883,27 @@ export class CompanyService {
     const now = this.now().getTime();
     const leave = await this.store.onLeave();
     const askers = new Set([caller.id, assignee.id]);
+    const stopped = card ? await this.store.employee(card.employeeId) : null;
+    if (card) askers.add(card.employeeId);
     const mine: {
       id: string;
       employeeId: string;
       state: string;
       error: string;
+      withdrawn: boolean;
+      from: string;
       at: number;
     }[] = [];
     for (const one of await this.outside.conversations.requests()) {
       if (!implementers.some((who) => who.id === one.employeeId)) continue;
       const turn = await this.store.turn(one.id);
       if (!turn?.from || !askers.has(turn.from)) continue;
-      mine.push({ ...one, at: Date.parse(turn.startedAt) });
+      mine.push({ ...one, from: turn.from, at: Date.parse(turn.startedAt) });
     }
+    // Since when the card's work ran: what was asked in it is this work.
+    const ran = card ? await this.store.turn(card.turnId) : null;
+    const first = ran?.resumeOf ? await this.store.turn(ran.resumeOf) : null;
+    const began = Date.parse((first ?? ran)?.startedAt ?? "");
     const waits: string[] = [];
     const usable: string[] = [];
     const why: string[] = [];
@@ -6914,9 +6924,13 @@ export class CompanyService {
       let reason = "";
       for (const r of pending) {
         const minutes = Math.max(0, Math.floor((now - r.at) / 60000));
+        const theirName =
+          card && r.from === card.employeeId ? (stopped?.name ?? "同僚") : "";
         if (r.state === "accepted") {
           waits.push(
-            `${one.name} が${String(minutes)}分前の依頼を受け取って作っています。二重に作らないため、答えを待ってください。届いた答えを組み込んで確かめるのは、社内でできます。`,
+            theirName
+              ? `${one.name} が、止まった ${theirName} の${String(minutes)}分前の依頼を受け取って作っています。二重に作らないため、答えを待ってください。答えは ${theirName} に届き、会社の会話にも残ります。届いたら「${one.name} の回答を組み込んで、動作を確かめて」と書いて引き継げます。`
+              : `${one.name} が${String(minutes)}分前の依頼を受け取って作っています。二重に作らないため、答えを待ってください。届いた答えを組み込んで確かめるのは、社内でできます。`,
           );
           continue;
         }
@@ -6927,7 +6941,7 @@ export class CompanyService {
             ((r.state === "draft" || r.state === "waiting") && !seat))
         ) {
           waits.push(
-            `${one.name} への${String(minutes)}分前の依頼が、まだ受け取られていません。30分たっても受け取られなければ、社内で実装できます。それまで重ねて頼まず、待ってください。`,
+            `${one.name} への${theirName ? `、止まった ${theirName} の` : ""}${String(minutes)}分前の依頼が、まだ受け取られていません。30分たっても受け取られなければ、社内で実装できます。それまで重ねて頼まず、待ってください。`,
           );
           continue;
         }
@@ -6939,7 +6953,22 @@ export class CompanyService {
               ? "頼んで30分たっても受け取られない"
               : seat.replace(/。$/u, "");
       }
-      const latest = theirs.at(-1);
+      // Asked in the card's work and answered: what is left is rule 3.
+      if (
+        card &&
+        theirs.some(
+          (r) =>
+            r.from === card.employeeId &&
+            r.state === "answered" &&
+            r.at >= began &&
+            r.at <= Date.parse(card.at),
+        )
+      )
+        waits.push(
+          `止まった ${stopped?.name ?? "同僚"} が ${one.name} に頼んだ答えがもう届いています（会社の会話にあります）。同じものを作り直さず、「${one.name} の回答を組み込んで、動作を確かめて」と書いて引き継いでください。`,
+        );
+      // What we took back ourselves says nothing about whether they can.
+      const latest = theirs.filter((r) => !r.withdrawn).at(-1);
       if (
         !reason &&
         !pending.length &&
@@ -12046,21 +12075,23 @@ export class CompanyService {
     const gate = await this.implementationGate(caller, colleague, asked, card);
     if ("refused" in gate)
       return { answered: false, reply: "", reason: gate.refused };
-    if (
-      gate.withdraw.length &&
-      !(await this.outside.serial(() =>
+    // Taken back last, once somebody here can take the work: otherwise the
+    // request would be gone and nobody would build it (ADR 0213).
+    let tookBack = false;
+    const takeBack = async (): Promise<string> => {
+      if (!gate.withdraw.length) return "";
+      const reach = await this.reach(colleague, true);
+      if (!reach.ok) return reach.reason;
+      tookBack = await this.outside.serial(() =>
         this.outside.conversations.withdraw(
           gate.withdraw,
           "社内の社員が引き取ったので取り下げました。",
         ),
-      ))
-    )
-      return {
-        answered: false,
-        reply: "",
-        reason:
-          "dot か Duet が、たったいま先の依頼を受け取りました。二重に作らないため、答えを待ってください。",
-      };
+      );
+      return tookBack
+        ? ""
+        : "dot か Duet が、たったいま先の依頼を受け取りました。二重に作らないため、答えを待ってください。";
+    };
     said.note = gate.note;
     const request = card ? await this.handoffRequest(card, asked) : asked;
     // Asked by the owner in the conversation this comes from: the owner's
@@ -12073,6 +12104,8 @@ export class CompanyService {
         ? { said: asking.said, at: this.now().toISOString(), turnId: asking.id }
         : undefined;
     if (self) {
+      const kept = await takeBack();
+      if (kept) return { answered: false, reply: "", reason: kept };
       // The caller is still in this conversation: their work begins as soon
       // as it ends (ADR 0074).
       // A colleague's talk led to it: they hear how it ended, as if they had
@@ -12164,9 +12197,19 @@ export class CompanyService {
         from: caller,
         work: project,
         ...(granted ? { granted } : {}),
+        beforeKept: async () => {
+          const kept = await takeBack();
+          if (kept) throw new ServiceRefusal(kept, 409);
+        },
       });
       if (started.turn.status === "failed")
-        return { answered: false, reply: "", reason: started.turn.error };
+        return {
+          answered: false,
+          reply: "",
+          reason: tookBack
+            ? `${started.turn.error}（先の dot・Duet への依頼は取り下げ済みで、今はだれも作っていません。もう一度、頼むか回してください）`
+            : started.turn.error,
+        };
       if (isOutside(colleague.tool))
         return {
           answered: !started.turn.reply.includes("下書き"),
@@ -13978,6 +14021,11 @@ interface TurnAsk {
    * turn, so the same words are not said again (ADR 0212).
    */
   readonly onKept?: () => void;
+  /**
+   * Called once nothing here keeps them from taking the words, before
+   * anything is kept: what it throws refuses the turn (ADR 0213).
+   */
+  readonly beforeKept?: () => Promise<void>;
 }
 
 /** How many of the work since a conversation it is told of (ADR 0112). */

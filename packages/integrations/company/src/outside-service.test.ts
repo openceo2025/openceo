@@ -3302,6 +3302,176 @@ test("ADR 0213: a stopped colleague's implementation card is handed on by the sa
   assert.equal(cards.handoffs[0]?.takenBy, team.haru.id);
 });
 
+test("ADR 0213: what we took back is not a refusal, so dot is asked first for the next work", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  await team.port.observe(team.fresh());
+  await team.ask("減算の関数を実装して");
+  assert.ok(await team.port.claim(team.fresh()));
+  team.later(31 * 60000);
+  await team.port.observe(team.fresh());
+  const taken = await team.assign("カイ", "減算の関数を実装して");
+  assert.ok(taken.answered, taken.reason);
+  await f.service.idle();
+  team.later(60000);
+  await team.port.observe(team.fresh());
+  const next = await team.assign("ハル", "別の画面を実装して");
+  assert.equal(next.answered, false);
+  assert.match(next.reason, /空いている そと に先に頼んで/u);
+  // After a restart too: the mark is kept with the request.
+  const again = f.boot().service;
+  await again.conversationPort().observe(team.fresh());
+  assert.match(
+    (
+      await again.assignWork(team.token, {
+        name: "ハル",
+        project: team.project.id,
+        request: "別の画面を実装して",
+      })
+    ).reason,
+    /空いている そと に先に頼んで/u,
+  );
+});
+
+outsideTest(
+  "ADR 0213: a card is not handed on while dot or Duet builds what the stopped colleague asked for",
+  async (f) => {
+    const team = await implementTeam(f);
+    await team.port.observe(team.fresh());
+    const kai = await f.store.toolToken(team.kai.id);
+    await f.store.saveTurn({
+      id: "stopped-turn",
+      employeeId: team.kai.id,
+      said: "加算の関数を実装して",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: "2026-01-01T00:00:00.000Z",
+      status: "failed",
+      reply: "",
+      error: "",
+      runId: null,
+    });
+    await f.service.askColleague(kai, {
+      name: f.worker.name,
+      message: "加算の関数を実装して",
+    });
+    const packet = await team.port.claim(team.fresh());
+    assert.ok(packet);
+    await team.port.result({ ...packet, state: "accepted" });
+    await f.store.saveCompanyRecord("handoffs", {
+      handoffs: [
+        {
+          id: "card-2",
+          employeeId: team.kai.id,
+          turnId: "stopped-turn",
+          at: "2026-01-01T00:00:00.000Z",
+          reason: "limit",
+          said: "加算の関数を実装して",
+          projectId: team.project.id,
+          commits: [],
+          left: [],
+          last: "",
+        },
+      ],
+    });
+    const hand = (request: string) =>
+      team.assign("ハル", request, { handoff: "card-2" });
+    await team.port.observe(team.fresh());
+    const building = await hand("続きをお願いします");
+    assert.equal(building.answered, false);
+    assert.match(building.reason, /カイ の.*受け取って作っています/u);
+    // Not seen any more, it may still be building.
+    team.later(2 * 60000);
+    assert.match(
+      (await hand("続きをお願いします")).reason,
+      /受け取って作っています/u,
+    );
+    // Its answer is in: nobody is asked for the same thing again.
+    assert.equal(
+      await team.port.result({
+        ...packet,
+        state: "answered",
+        answer: "できました",
+      }),
+      true,
+    );
+    await team.port.observe(team.fresh());
+    const back = await hand("続きをお願いします");
+    assert.equal(back.answered, false);
+    assert.match(back.reason, /答えがもう届いています/u);
+    assert.equal(f.bridge.started.length, 0, "nobody built it twice");
+    const bringing = await hand("そとの回答を組み込んで、動作を確かめて");
+    assert.ok(bringing.answered, bringing.reason);
+  },
+);
+
+test("ADR 0213: a request is taken back only once somebody here can take the work", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  await team.port.observe(team.fresh());
+  await team.ask("減算の関数を実装して");
+  const packet = await team.port.claim(team.fresh());
+  assert.ok(packet);
+  team.later(31 * 60000);
+  await team.port.observe(team.fresh());
+  const state = async () =>
+    (await team.port.status()).jobs.find((j) => j.id === packet.id)?.state;
+  const before = await state();
+  assert.notEqual(before, "refused");
+
+  // Busy with something else.
+  await f.store.saveTurn({
+    id: "haru-busy",
+    employeeId: team.haru.id,
+    said: "資料を読んで",
+    startedAt: new Date(
+      Date.parse("2026-01-01T00:00:00Z") + 31 * 60000,
+    ).toISOString(),
+    finishedAt: null,
+    status: "running",
+    reply: "",
+    error: "",
+    runId: null,
+  });
+  const busy = await team.assign("ハル", "減算の関数を実装して");
+  assert.equal(busy.answered, false);
+  assert.match(busy.reason, /まだ前の話に答えています/u);
+  assert.equal(await state(), before, "the request to dot still stands");
+
+  // Mind Atlas cannot be reached: nobody could start.
+  const capabilities = f.bridge.capabilities.bind(f.bridge);
+  f.bridge.capabilities = () => Promise.reject(new Error("down"));
+  const down = await team.assign("カイ", "減算の関数を実装して");
+  assert.equal(down.answered, false);
+  assert.equal(await state(), before, "the request to dot still stands");
+  f.bridge.capabilities = capabilities;
+
+  // The run itself fails to start, after it was taken back: said plainly.
+  const startRun = f.bridge.startRun.bind(f.bridge);
+  f.bridge.startRun = () => Promise.reject(new Error("down"));
+  const failed = await team.assign("カイ", "減算の関数を実装して");
+  assert.equal(failed.answered, false);
+  assert.match(failed.reason, /取り下げ済みで、今はだれも作っていません/u);
+  assert.equal(await state(), "refused");
+  f.bridge.startRun = startRun;
+});
+
+test("ADR 0213: taking on work here takes back the request to dot", async (t) => {
+  const f = await fixture("chatgpt-dot");
+  t.after(f.close);
+  const team = await implementTeam(f);
+  await team.port.observe(team.fresh());
+  await team.ask("減算の関数を実装して");
+  assert.ok(await team.port.claim(team.fresh()));
+  team.later(31 * 60000);
+  await team.port.observe(team.fresh());
+  // To themselves: the work begins when this conversation ends.
+  const own = await team.assign("ソラ", "減算の関数を実装して");
+  assert.ok(own.answered, own.reason);
+  assert.equal((await team.port.status()).jobs[0]?.state, "refused");
+});
+
 for (const agency of ["chatgpt-dot", "claude-duet"] as const) {
   test(`ADR 0213: ${agency} on the owner's desk counts only once its seat is registered`, async (t) => {
     const f = await fixture(agency, true);

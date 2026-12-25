@@ -165,6 +165,8 @@ interface Job extends Address {
   answer?: string;
   error?: string;
   recorded?: boolean;
+  /** Taken back by us, not refused by them (ADR 0213). */
+  withdrawn?: boolean;
 }
 interface Ledger {
   desks?: OwnerDesk[];
@@ -234,7 +236,8 @@ function validJob(j: Job) {
     ].includes(j.state) &&
     (j.state !== "answered" || typeof j.answer === "string") &&
     (j.error === undefined || typeof j.error === "string") &&
-    (j.recorded === undefined || typeof j.recorded === "boolean")
+    (j.recorded === undefined || typeof j.recorded === "boolean") &&
+    (j.withdrawn === undefined || typeof j.withdrawn === "boolean")
   );
 }
 function dedicatedRefusal(o: Observation, now: number) {
@@ -486,6 +489,7 @@ export class Conversations {
             ? ("unknown" as const)
             : j.state,
       error: j.error ?? "",
+      withdrawn: j.withdrawn === true,
     }));
   }
   /**
@@ -510,6 +514,7 @@ export class Conversations {
     for (const j of jobs)
       if (j && j.state !== "refused") {
         refuse(j, reason);
+        j.withdrawn = true;
         delete j.recorded;
       }
     await this.save(data);
